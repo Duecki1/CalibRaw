@@ -121,44 +121,130 @@ pub fn birefnet_model_presence(
 }
 
 /// Runs BiRefNet over the full frame, then once more over the subject's
-/// bounding crop for finer boundary detail: always for `High` with standard
-/// memory, and at every quality when the subject is small in the frame.
+/// bounding crop for finer boundary detail: for `High` with standard memory
+/// when the crop magnifies the subject, and at every quality when the subject
+/// is small in the frame.
+///
+/// The returned mask keeps at least the model's native resolution (`edge` on
+/// the longer side, preserving aspect ratio) so a small fallback preview source
+/// never discards BiRefNet's native boundary sharpness.
 pub(super) fn subject_mask(
     model_path: &Path,
     image: &ImageBuffer<Rgba<u8>, Vec<u8>>,
     quality: SubjectMaskQuality,
     precision: SubjectModelPrecision,
-) -> Result<Vec<u8>> {
-    let (width, height) = image.dimensions();
+) -> Result<(u32, u32, Vec<u8>)> {
+    let (img_w, img_h) = image.dimensions();
     let model = quality.ai_model(precision);
     let spec = model.spec();
     let edge = spec.input.edge();
+    let (out_w, out_h) = subject_output_dimensions(img_w, img_h, edge);
     let crop_refinement =
         subject_crop_refinement_enabled(quality.crop_refinement(), CAPABILITIES.memory);
     // Both passes share one session, so a one-shot session loads only once.
-    let mut mask = with_model_session(
+    let mask = with_model_session(
         model,
         model_path,
         spec.session,
         mask_model_retention(true),
         |session| {
-            let mut mask = infer_birefnet(session, image, edge, image.dimensions())?;
-            let crop = mask_refine::mask_crop_above(&mask, width, height, 5, 0.15)
-                .filter(|&crop| crop_refinement || is_small_subject(crop, width, height));
+            let mut mask = infer_birefnet(session, image, edge, (out_w, out_h))?;
+            let crop =
+                mask_refine::mask_crop_above(&mask, out_w, out_h, 32, 0.20).filter(|&crop| {
+                    let small = is_small_subject(crop, out_w, out_h);
+                    small || (crop_refinement && crop_magnifies(crop, out_w, out_h))
+                });
             if let Some(crop) = crop {
-                let crop_image =
-                    image::imageops::crop_imm(image, crop.x, crop.y, crop.width, crop.height)
-                        .to_image();
+                let src_crop = map_crop_to_source(crop, (out_w, out_h), (img_w, img_h));
+                let crop_image = image::imageops::crop_imm(
+                    image,
+                    src_crop.x,
+                    src_crop.y,
+                    src_crop.width,
+                    src_crop.height,
+                )
+                .to_image();
                 let crop_alpha =
-                    infer_birefnet(session, &crop_image, edge, crop_image.dimensions())?;
-                mask_refine::merge_crop_pass(&mut mask, width, crop, &crop_alpha, 8);
+                    infer_birefnet(session, &crop_image, edge, (crop.width, crop.height))?;
+                let feather = ((crop.width.min(crop.height) as f32) * 0.015)
+                    .round()
+                    .clamp(4.0, 24.0) as u32;
+                if is_small_subject(crop, out_w, out_h) {
+                    // Guard against an empty crop collapse when the full-frame pass had foreground.
+                    if crop_alpha.iter().any(|&a| a >= 128) {
+                        mask_refine::merge_crop_pass(
+                            &mut mask,
+                            out_w,
+                            out_h,
+                            crop,
+                            &crop_alpha,
+                            feather,
+                        );
+                    }
+                } else {
+                    let band_radius = ((crop.width.min(crop.height) as f32) * 0.03)
+                        .round()
+                        .clamp(8.0, 32.0) as u16;
+                    mask_refine::merge_crop_boundary_band(
+                        &mut mask,
+                        out_w,
+                        out_h,
+                        crop,
+                        &crop_alpha,
+                        band_radius,
+                        feather,
+                        0.65,
+                    );
+                }
             }
             Ok(mask)
         },
     )?;
-    mask_refine::guided_filter_color(image.as_raw(), &mut mask, width, height, 8, 1e-4)?;
-    mask_refine::harden_model_alpha(&mut mask);
-    Ok(mask)
+    Ok((out_w, out_h, mask))
+}
+
+/// Output mask dimensions for BiRefNet: `image`'s dimensions when its long edge
+/// is already at least `edge`, otherwise scaled up to `edge` on the long side
+/// (preserving aspect ratio) so BiRefNet's native output is never downsampled.
+fn subject_output_dimensions(width: u32, height: u32, edge: u32) -> (u32, u32) {
+    let long = width.max(height);
+    if long == 0 || long >= edge {
+        return (width, height);
+    }
+    let scale = edge as f32 / long as f32;
+    (
+        (width as f32 * scale).round().max(1.0) as u32,
+        (height as f32 * scale).round().max(1.0) as u32,
+    )
+}
+
+/// Maps `crop` from mask coordinates `mask_size` into source image coordinates
+/// `source_size` (identity when the two sizes match).
+fn map_crop_to_source(crop: MaskCrop, mask_size: (u32, u32), source_size: (u32, u32)) -> MaskCrop {
+    if mask_size == source_size {
+        return crop;
+    }
+    let sx = source_size.0 as f32 / mask_size.0.max(1) as f32;
+    let sy = source_size.1 as f32 / mask_size.1.max(1) as f32;
+    let x0 = ((crop.x as f32 * sx).floor() as u32).min(source_size.0.saturating_sub(1));
+    let y0 = ((crop.y as f32 * sy).floor() as u32).min(source_size.1.saturating_sub(1));
+    let x1 = (((crop.x + crop.width) as f32 * sx).ceil() as u32).clamp(x0 + 1, source_size.0);
+    let y1 = (((crop.y + crop.height) as f32 * sy).ceil() as u32).clamp(y0 + 1, source_size.1);
+    MaskCrop {
+        x: x0,
+        y: y0,
+        width: x1 - x0,
+        height: y1 - y0,
+    }
+}
+
+/// Whether running a second BiRefNet pass over `crop` yields at least 1.5x
+/// linear magnification on at least one axis; avoids a redundant second pass
+/// on full-frame subjects where cropping drops scene context without adding
+/// resolution.
+fn crop_magnifies(crop: MaskCrop, width: u32, height: u32) -> bool {
+    u64::from(crop.width) * 3 <= u64::from(width) * 2
+        || u64::from(crop.height) * 3 <= u64::from(height) * 2
 }
 
 const fn subject_crop_refinement_enabled(requested: bool, memory: MemoryClass) -> bool {
@@ -293,8 +379,9 @@ fn restore_birefnet_output(
     let output =
         ImageBuffer::<Luma<f32>, Vec<f32>>::from_raw(output_width, output_height, probabilities)
             .context("invalid BiRefNet output buffer")?;
+    // Triangle (bilinear) avoids Lanczos3 ringing on sharp 0->1 mask transitions.
     let resized =
-        image::imageops::resize(&output, target_width, target_height, FilterType::Lanczos3);
+        image::imageops::resize(&output, target_width, target_height, FilterType::Triangle);
     Ok(resized
         .into_raw()
         .par_iter()

@@ -60,13 +60,16 @@ pub(super) fn select_sam_candidate(
                 (1.0 - probability) * 0.16
             };
         }
-        let (outside_focus, focus_fill, area_ratio) =
-            candidate_focus_statistics(logits, width, height, prompt_set.focus, cache);
-        score -= outside_focus * 0.95;
-        score += focus_fill.min(0.75) * 0.22;
-        score -= (area_ratio - 2.0).clamp(0.0, 5.0) * 0.10;
+        // Trust SAM's predicted IoU and prompt agreement without penalizing
+        // whole-object extensions beyond the user's stroke; only guard against
+        // candidates that flood nearly the entire crop or hug all borders.
+        let fill_fraction =
+            logits.iter().filter(|&&value| value > 0.0).count() as f32 / plane as f32;
+        if fill_fraction > 0.88 {
+            score -= ((fill_fraction - 0.88) / 0.12) * 0.35;
+        }
         let border = candidate_border_fraction(logits, width, height);
-        score -= border * 0.20;
+        score -= border * 0.25;
         if score > best_score {
             best_score = score;
             best_index = candidate;
@@ -83,55 +86,6 @@ pub(super) fn select_sam_candidate(
         probabilities,
         selected_logits,
     })
-}
-
-fn candidate_focus_statistics(
-    logits: &[f32],
-    width: usize,
-    height: usize,
-    focus: ObjectPromptFocus,
-    cache: &ObjectInferenceCache,
-) -> (f32, f32, f32) {
-    let to_output_x = |normalized: f32| {
-        ((normalized.clamp(0.0, 1.0) * cache.source_width as f32 - cache.crop.x as f32)
-            / cache.crop.width.max(1) as f32
-            * width as f32)
-            .clamp(0.0, width as f32)
-    };
-    let to_output_y = |normalized: f32| {
-        ((normalized.clamp(0.0, 1.0) * cache.source_height as f32 - cache.crop.y as f32)
-            / cache.crop.height.max(1) as f32
-            * height as f32)
-            .clamp(0.0, height as f32)
-    };
-    let min_x = to_output_x(focus.min[0]);
-    let max_x = to_output_x(focus.max[0]);
-    let min_y = to_output_y(focus.min[1]);
-    let max_y = to_output_y(focus.max[1]);
-    let focus_area = ((max_x - min_x).max(1.0) * (max_y - min_y).max(1.0)).max(1.0);
-
-    let mut active = 0usize;
-    let mut inside = 0usize;
-    for y in 0..height {
-        for x in 0..width {
-            if logits[y * width + x] <= 0.0 {
-                continue;
-            }
-            active += 1;
-            let px = x as f32 + 0.5;
-            let py = y as f32 + 0.5;
-            if px >= min_x && px <= max_x && py >= min_y && py <= max_y {
-                inside += 1;
-            }
-        }
-    }
-    if active == 0 {
-        return (1.0, 0.0, 0.0);
-    }
-    let outside_fraction = (active - inside) as f32 / active as f32;
-    let focus_fill = inside as f32 / focus_area;
-    let area_ratio = active as f32 / focus_area;
-    (outside_fraction, focus_fill, area_ratio)
 }
 
 fn candidate_border_fraction(logits: &[f32], width: usize, height: usize) -> f32 {

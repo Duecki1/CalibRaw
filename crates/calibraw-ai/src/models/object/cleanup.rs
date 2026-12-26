@@ -89,23 +89,31 @@ pub(super) fn keep_prompt_connected_component(
     }
 
     fill_enclosed_component_holes(&mut keep, width_usize, height_usize);
-    let background = keep.iter().map(|selected| !*selected).collect::<Vec<_>>();
-    let near_background = dilate_component_band(&background, width_usize, height_usize, 3);
-    let soft_band = dilate_component_band(&keep, width_usize, height_usize, 10);
+    // Keep solid 1.0 opacity deep inside the selected component (so low-logit
+    // SAM Tiny interiors never turn patchy grey), smoothly ramp over 2 px to
+    // the boundary, and taper within 2 px outside (at 256x256) so distant blobs
+    // drop cleanly without a wide ghost halo or discontinuous jump.
+    let background: Vec<bool> = keep.iter().map(|selected| !*selected).collect();
+    let dist_inside =
+        crate::models::mask_refine::l1_distance_field(&background, width_usize, height_usize);
+    let dist_outside =
+        crate::models::mask_refine::l1_distance_field(&keep, width_usize, height_usize);
     probabilities
         .into_iter()
         .enumerate()
         .map(|(index, probability)| {
             if keep[index] {
-                if near_background[index] {
-                    probability.max(0.82)
-                } else {
-                    1.0
+                match dist_inside[index] {
+                    1 => probability,
+                    2 => 0.5 * (probability + 1.0),
+                    _ => 1.0,
                 }
-            } else if soft_band[index] {
-                probability.min(0.49)
             } else {
-                0.0
+                match dist_outside[index] {
+                    1 => probability.min(0.49),
+                    2 => probability.min(0.49) * 0.35,
+                    _ => 0.0,
+                }
             }
         })
         .collect()
@@ -178,53 +186,6 @@ fn fill_enclosed_component_holes(selected: &mut [bool], width: usize, height: us
     }
 }
 
-/// 4-connected (L1 / Manhattan) dilation within `radius` pixels, computed via
-/// an exact separable L1 distance transform (parallel horizontal row sweeps +
-/// contiguous SIMD-friendly vertical sweeps) instead of a `VecDeque` BFS.
-fn dilate_component_band(selected: &[bool], width: usize, height: usize, radius: u16) -> Vec<bool> {
-    if width == 0 || height == 0 {
-        return Vec::new();
-    }
-    let mut distance: Vec<u16> = selected
-        .par_iter()
-        .map(|&is_selected| if is_selected { 0 } else { u16::MAX })
-        .collect();
-    distance.par_chunks_mut(width).for_each(|row| {
-        for x in 1..width {
-            let left = row[x - 1].saturating_add(1);
-            if left < row[x] {
-                row[x] = left;
-            }
-        }
-        for x in (0..width - 1).rev() {
-            let right = row[x + 1].saturating_add(1);
-            if right < row[x] {
-                row[x] = right;
-            }
-        }
-    });
-    for y in 1..height {
-        let (prev_rows, cur_rows) = distance.split_at_mut(y * width);
-        let prev = &prev_rows[(y - 1) * width..];
-        let cur = &mut cur_rows[..width];
-        for (dst, &above) in cur.iter_mut().zip(prev) {
-            *dst = (*dst).min(above.saturating_add(1));
-        }
-    }
-    for y in (0..height - 1).rev() {
-        let (cur_rows, next_rows) = distance.split_at_mut((y + 1) * width);
-        let cur = &mut cur_rows[y * width..];
-        let next = &next_rows[..width];
-        for (dst, &below) in cur.iter_mut().zip(next) {
-            *dst = (*dst).min(below.saturating_add(1));
-        }
-    }
-    distance
-        .into_par_iter()
-        .map(|value| value <= radius)
-        .collect()
-}
-
 fn nearest_foreground(
     probabilities: &[f32],
     width: usize,
@@ -280,78 +241,79 @@ fn neighbors4(
     values.into_iter().take(count)
 }
 
-pub(super) fn edge_aware_refine(
-    mut mask: Vec<f32>,
-    width: u32,
-    height: u32,
-    rgba: &[u8],
+/// Upsamples SAM's 256×256 probabilities onto `crop_rgba` and aligns edges to
+/// the photo's RGB silhouette using the streaming 3-channel RGB guided filter
+/// (He, Sun & Tang, ECCV 2010 / TPAMI 2013, §3.5) at up to `MAX_REFINE_EDGE`
+/// resolution so CPU time and memory stay bounded even on large crops.
+pub(super) fn refine_object_crop_mask(
+    sam_probs: &[f32],
+    sam_width: u32,
+    sam_height: u32,
+    crop_rgba: &ImageBuffer<Rgba<u8>, Vec<u8>>,
     strength: f32,
-) -> Vec<f32> {
+) -> Result<Vec<u8>> {
+    const MAX_REFINE_EDGE: u32 = 1024;
     let strength = strength.clamp(0.0, 1.0);
-    if strength <= 0.001 || rgba.len() != width as usize * height as usize * 4 {
-        return mask;
+    let (crop_width, crop_height) = crop_rgba.dimensions();
+    if strength <= 0.001 || crop_width == 0 || crop_height == 0 {
+        return Ok(resize_probability_u8(
+            sam_probs,
+            sam_width,
+            sam_height,
+            crop_width,
+            crop_height,
+        ));
     }
-    let radius = (2.0 + strength * 4.0).round() as i32;
-    let iterations = 2;
-    let sigma_space = radius.max(1) as f32 * 0.75;
-    let sigma_color = 0.04 + (1.0 - strength) * 0.10;
-    let inv_two_sigma_color_sq = 1.0 / (2.0 * sigma_color * sigma_color);
-    let span = (2 * radius + 1) as usize;
-    let mut spatial_weights = vec![0.0f32; span * span];
-    for dy in -radius..=radius {
-        for dx in -radius..=radius {
-            let spatial = (dx * dx + dy * dy) as f32;
-            let idx = (dy + radius) as usize * span + (dx + radius) as usize;
-            spatial_weights[idx] = (-spatial / (2.0 * sigma_space * sigma_space)).exp();
-        }
-    }
-    let width_usize = width as usize;
-    let height_usize = height as usize;
 
-    for _ in 0..iterations {
-        let source = mask.clone();
-        mask.par_chunks_mut(width_usize)
-            .enumerate()
-            .for_each(|(y, row)| {
-                for (x, output) in row.iter_mut().enumerate() {
-                    let index = y * width_usize + x;
-                    let value = source[index];
-                    if !(0.02..=0.98).contains(&value) {
-                        continue;
-                    }
-                    let base = index * 4;
-                    let base_rgb = [
-                        rgba[base] as f32 / 255.0,
-                        rgba[base + 1] as f32 / 255.0,
-                        rgba[base + 2] as f32 / 255.0,
-                    ];
-                    let mut weighted = 0.0;
-                    let mut total = 0.0;
-                    for dy in -radius..=radius {
-                        let ny = (y as i32 + dy).clamp(0, height_usize as i32 - 1) as usize;
-                        let spatial_row = &spatial_weights[(dy + radius) as usize * span..];
-                        for dx in -radius..=radius {
-                            let nx = (x as i32 + dx).clamp(0, width_usize as i32 - 1) as usize;
-                            let neighbor = ny * width_usize + nx;
-                            let rgb_index = neighbor * 4;
-                            let dr = rgba[rgb_index] as f32 / 255.0 - base_rgb[0];
-                            let dg = rgba[rgb_index + 1] as f32 / 255.0 - base_rgb[1];
-                            let db = rgba[rgb_index + 2] as f32 / 255.0 - base_rgb[2];
-                            let color = dr * dr + dg * dg + db * db;
-                            let weight = spatial_row[(dx + radius) as usize]
-                                * (-color * inv_two_sigma_color_sq).exp();
-                            weighted += source[neighbor] * weight;
-                            total += weight;
-                        }
-                    }
-                    if total > 0.0 {
-                        let filtered = weighted / total;
-                        *output = value + (filtered - value) * (0.45 + strength * 0.45);
-                    }
-                }
-            });
+    let long_edge = crop_width.max(crop_height);
+    let owned_scaled;
+    let work_rgba = if long_edge > MAX_REFINE_EDGE {
+        let scale = MAX_REFINE_EDGE as f32 / long_edge as f32;
+        let work_w = (crop_width as f32 * scale).round().max(1.0) as u32;
+        let work_h = (crop_height as f32 * scale).round().max(1.0) as u32;
+        owned_scaled = image::imageops::resize(crop_rgba, work_w, work_h, FilterType::Triangle);
+        &owned_scaled
+    } else {
+        crop_rgba
+    };
+    let (work_w, work_h) = work_rgba.dimensions();
+    let mut values = resize_f32(sam_probs, sam_width, sam_height, work_w, work_h);
+
+    // Radius spans ~1.0–2.5 SAM output texels in working pixels so the local
+    // linear colour model covers SAM's 256x256 boundary transition.
+    let texel = work_w.max(work_h) as f32 / sam_width.max(sam_height).max(1) as f32;
+    let radius = ((texel * (1.0 + 1.5 * strength)).round() as usize).clamp(2, 12);
+    let rel_eps = 0.07 - 0.04 * strength;
+    let floor_eps = 1e-4;
+    crate::models::mask_refine::guided_filter_rgb_f32(
+        work_rgba.as_raw(),
+        &mut values,
+        work_w,
+        work_h,
+        radius,
+        rel_eps,
+        floor_eps,
+    )?;
+
+    // Gently tighten residual upsampling haze without introducing harsh stair-steps.
+    values.par_iter_mut().for_each(|v| {
+        *v = ((*v - 0.06) / 0.88).clamp(0.0, 1.0);
+    });
+
+    if work_w == crop_width && work_h == crop_height {
+        Ok(values
+            .par_iter()
+            .map(|&value| (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)
+            .collect())
+    } else {
+        Ok(resize_probability_u8(
+            &values,
+            work_w,
+            work_h,
+            crop_width,
+            crop_height,
+        ))
     }
-    mask
 }
 
 pub(super) fn resize_probability_u8(

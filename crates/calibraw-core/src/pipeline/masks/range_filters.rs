@@ -195,7 +195,7 @@ pub(super) fn refine_depth_coverage<L: Fn(usize) -> [f32; 3] + Sync>(
                 }
             }
         },
-        fit_depth_coverage,
+        |means| fit_rgb_coverage(means, DEPTH_GUIDED_REL_EPSILON, DEPTH_GUIDED_FLOOR_EPSILON),
         || {
             let mut reader = guide.reader();
             let mut colors = vec![[0.0f32; 3]; width];
@@ -211,11 +211,84 @@ pub(super) fn refine_depth_coverage<L: Fn(usize) -> [f32; 3] + Sync>(
     );
 }
 
-/// The terms `a` (red, green, blue) and `b` of [`refine_depth_coverage`] from a window's means:
-/// of coverage `p` and the colour channels, of each channel times `p`, and of the products of
-/// the channels.
-fn fit_depth_coverage(
+/// Refines `coverage` (`width` × `height`, in `[0, 1]`) against 8-bit sRGB
+/// `rgba` pixels using a 3-channel RGB guided filter (He, Sun & Tang, "Guided
+/// Image Filtering", ECCV 2010 / TPAMI 2013, §3.5) with contrast-scaled
+/// regularization `eps = (rel_eps * mean_level)^2 + floor_eps`.
+///
+/// Uses the streaming row-band box-filter implementation in `guided_filter`,
+/// keeping peak temporary memory proportional to one row band rather than 13
+/// full-frame float planes. No-op if `radius == 0` or dimensions mismatch.
+pub fn guided_filter_rgb_rgba(
+    rgba: &[u8],
+    coverage: &mut [f32],
+    width: usize,
+    height: usize,
+    radius: usize,
+    rel_eps: f32,
+    floor_eps: f32,
+) {
+    let pixels = width.saturating_mul(height);
+    if radius == 0 || pixels == 0 || coverage.len() != pixels || rgba.len() != pixels * 4 {
+        return;
+    }
+    let rel_eps = rel_eps.max(0.0);
+    let floor_eps = floor_eps.max(1e-8);
+    guided_filter(
+        coverage,
+        width,
+        radius,
+        || {
+            move |y: usize, coverage: &[f32], products: &mut [[f32; 13]]| {
+                let row = &rgba[y * width * 4..(y + 1) * width * 4];
+                for ((products, pixel), &p) in
+                    products.iter_mut().zip(row.chunks_exact(4)).zip(coverage)
+                {
+                    let r = pixel[0] as f32 * (1.0 / 255.0);
+                    let g = pixel[1] as f32 * (1.0 / 255.0);
+                    let b = pixel[2] as f32 * (1.0 / 255.0);
+                    *products = [
+                        p,
+                        r,
+                        g,
+                        b,
+                        r * p,
+                        g * p,
+                        b * p,
+                        r * r,
+                        r * g,
+                        r * b,
+                        g * g,
+                        g * b,
+                        b * b,
+                    ];
+                }
+            }
+        },
+        |means| fit_rgb_coverage(means, rel_eps, floor_eps),
+        || {
+            move |y: usize, terms: &[[f32; 4]], coverage: &mut [f32]| {
+                let row = &rgba[y * width * 4..(y + 1) * width * 4];
+                for ((value, pixel), [ar, ag, ab, offset]) in
+                    coverage.iter_mut().zip(row.chunks_exact(4)).zip(terms)
+                {
+                    let r = pixel[0] as f32 * (1.0 / 255.0);
+                    let g = pixel[1] as f32 * (1.0 / 255.0);
+                    let b = pixel[2] as f32 * (1.0 / 255.0);
+                    *value = (ar * r + ag * g + ab * b + offset).clamp(0.0, 1.0);
+                }
+            }
+        },
+    );
+}
+
+/// The terms `a` (red, green, blue) and `b` of 3-channel RGB guided filtering
+/// from a window's means: of coverage `p` and the colour channels, of each
+/// channel times `p`, and of the products of the channels.
+fn fit_rgb_coverage(
     [p, r, g, b, rp, gp, bp, rr, rg, rb, gg, gb, bb]: &[Lanes; 13],
+    rel_eps: f32,
+    floor_eps: f32,
 ) -> [Lanes; 4] {
     let mut terms = [[0.0f32; _]; 4];
     let [out_r, out_g, out_b, out_offset] = &mut terms;
@@ -223,7 +296,7 @@ fn fit_depth_coverage(
         let (mr, mg, mb, mp) = (r[i], g[i], b[i], p[i]);
 
         let level = (mr + mg + mb) * (1.0 / 3.0);
-        let eps = (DEPTH_GUIDED_REL_EPSILON * level).powi(2) + DEPTH_GUIDED_FLOOR_EPSILON;
+        let eps = (rel_eps * level).powi(2) + floor_eps;
 
         let srr = (rr[i] - mr * mr).max(0.0) + eps;
         let srg = rg[i] - mr * mg;

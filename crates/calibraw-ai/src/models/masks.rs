@@ -237,9 +237,11 @@ fn infer_ai_mask(
             }
         }
         AiMaskModel::Subject => {
-            let mask =
+            let (mask_w, mask_h, mask) =
                 subject::subject_mask(&model_path, &image, subject_quality, subject_precision)?;
-            AiMaskResult::Probability(mask_image(&image, mask)?)
+            AiMaskResult::Probability(
+                MaskImage::new(mask_w, mask_h, mask).context("invalid subject mask image")?,
+            )
         }
     };
     calibraw_core::diagnostics::record(format!(

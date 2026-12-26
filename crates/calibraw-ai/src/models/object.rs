@@ -345,10 +345,10 @@ fn infer_object_mask(
                     && cache.crop == crop
             })
             .cloned();
-        let (resized, features, previous_logits) = if let Some(cache) = cached {
+        let (features, previous_logits) = if let Some(cache) = cached {
             let can_reuse_logits = strokes_extend(&cache.prompt_strokes, &request.strokes)
                 && (cache.prompt_brush_size - request.brush_size).abs() <= f32::EPSILON;
-            (None, cache, can_reuse_logits)
+            (cache, can_reuse_logits)
         } else {
             let crop_view =
                 image::imageops::crop_imm(&source, crop.x, crop.y, crop.width, crop.height);
@@ -365,12 +365,12 @@ fn infer_object_mask(
                 request.source_height,
                 crop,
             )?;
-            (Some(resized), encoded, false)
+            (encoded, false)
         };
         let decoded = decode_sam_mask(&mut sessions, &features, &prompt_set, previous_logits)?;
         let touches_border =
             mask_touches_crop_border(&decoded.probabilities, decoded.width, decoded.height);
-        last_result = Some((crop, resized, features, decoded));
+        last_result = Some((crop, features, decoded));
         if !touches_border
             || expansion == 2
             || crop_is_full(crop, request.source_width, request.source_height)
@@ -380,7 +380,7 @@ fn infer_object_mask(
     }
     drop(sessions);
 
-    let (crop, resized_guidance, mut cache, decoded) =
+    let (crop, mut cache, decoded) =
         last_result.context("SAM 2.1 produced no object-mask candidate")?;
     let selected = keep_prompt_connected_component(
         decoded.probabilities,
@@ -391,46 +391,15 @@ fn infer_object_mask(
         request.source_height,
         crop,
     );
-    let refined = if request.edge_refine.clamp(0.0, 1.0) <= 0.001 {
-        selected
-    } else {
-        let resized_guidance = resized_guidance.unwrap_or_else(|| {
-            let crop_view =
-                image::imageops::crop_imm(&source, crop.x, crop.y, crop.width, crop.height);
-            image::imageops::resize(
-                &*crop_view,
-                SAM21_MODEL_SIZE,
-                SAM21_MODEL_SIZE,
-                FilterType::Lanczos3,
-            )
-        });
-        let refine_guidance = if decoded.width == resized_guidance.width()
-            && decoded.height == resized_guidance.height()
-        {
-            resized_guidance
-        } else {
-            image::imageops::resize(
-                &resized_guidance,
-                decoded.width,
-                decoded.height,
-                FilterType::Lanczos3,
-            )
-        };
-        edge_aware_refine(
-            selected,
-            decoded.width,
-            decoded.height,
-            refine_guidance.as_raw(),
-            request.edge_refine,
-        )
-    };
-    let crop_mask = resize_probability_u8(
-        &refined,
+    let crop_rgba =
+        image::imageops::crop_imm(&source, crop.x, crop.y, crop.width, crop.height).to_image();
+    let crop_mask = refine_object_crop_mask(
+        &selected,
         decoded.width,
         decoded.height,
-        crop.width,
-        crop.height,
-    );
+        &crop_rgba,
+        request.edge_refine,
+    )?;
     let mut full_mask = vec![0u8; request.source_width as usize * request.source_height as usize];
     for y in 0..crop.height as usize {
         let source_start = y * crop.width as usize;

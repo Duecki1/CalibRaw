@@ -1,4 +1,5 @@
 use anyhow::Result;
+use calibraw_core::pipeline::masks::guided_filter_rgb_rgba;
 use rayon::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,9 +74,14 @@ pub(super) fn expand_crop(crop: MaskCrop, width: u32, height: u32, expand: f32) 
     }
 }
 
+/// Blends `refined` (`crop.width` × `crop.height`) into `base` (`full_width` ×
+/// `full_height`), feathering only along interior crop boundaries. Crop edges
+/// that touch the photo border keep weight 1.0 so subjects reaching the frame
+/// edge are not faded back to the coarse pass.
 pub(super) fn merge_crop_pass(
     base: &mut [u8],
-    width: u32,
+    full_width: u32,
+    full_height: u32,
     crop: MaskCrop,
     refined: &[u8],
     feather: u32,
@@ -86,20 +92,28 @@ pub(super) fn merge_crop_pass(
     {
         return;
     }
-    for y in 0..crop.height as usize {
-        for x in 0..crop.width as usize {
-            let edge = x
-                .min(y)
-                .min(crop.width as usize - 1 - x)
-                .min(crop.height as usize - 1 - y) as u32;
-            let weight = if feather == 0 {
-                1.0
-            } else {
-                (edge + 1) as f32 / feather as f32
-            }
-            .min(1.0);
-            let source = y * crop.width as usize + x;
-            let target = (crop.y as usize + y) * width as usize + crop.x as usize + x;
+    let touch_left = crop.x == 0;
+    let touch_top = crop.y == 0;
+    let touch_right = crop.x.saturating_add(crop.width) >= full_width;
+    let touch_bottom = crop.y.saturating_add(crop.height) >= full_height;
+    let cw = crop.width as usize;
+    let ch = crop.height as usize;
+    let fw = full_width as usize;
+    for y in 0..ch {
+        for x in 0..cw {
+            let weight = crop_interior_weight(
+                x,
+                y,
+                cw,
+                ch,
+                touch_left,
+                touch_top,
+                touch_right,
+                touch_bottom,
+                feather,
+            );
+            let source = y * cw + x;
+            let target = (crop.y as usize + y) * fw + crop.x as usize + x;
             base[target] = (base[target] as f32 * (1.0 - weight) + refined[source] as f32 * weight)
                 .round()
                 .clamp(0.0, 255.0) as u8;
@@ -107,20 +121,239 @@ pub(super) fn merge_crop_pass(
     }
 }
 
-/// Color-guided local linear filtering of an 8-bit mask (`guided_filter`).
-pub(super) fn guided_filter_color(
+/// Blends `refined` into `base` only within `band_radius` pixels of `base`'s
+/// silhouette contour AND within `band_radius` of `refined`'s own foreground,
+/// provided the two masks agree (`IoU >= min_agreement`).
+///
+/// Mirrors `people::foreground::refine`: a crop pass that loses surrounding
+/// scene context (e.g. a cropped perch or background) cannot amputate a limb
+/// the full-frame pass found or invent disconnected foreground far from it,
+/// while boundary pixels where both passes agree get full crop-pass detail.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn merge_crop_boundary_band(
+    base: &mut [u8],
+    full_width: u32,
+    full_height: u32,
+    crop: MaskCrop,
+    refined: &[u8],
+    band_radius: u16,
+    feather: u32,
+    min_agreement: f32,
+) {
+    let cw = crop.width as usize;
+    let ch = crop.height as usize;
+    let fw = full_width as usize;
+    let pixels = cw.saturating_mul(ch);
+    if pixels == 0 || refined.len() != pixels || band_radius == 0 {
+        return;
+    }
+
+    let mut intersection = 0u64;
+    let mut union = 0u64;
+    let mut base_fg = vec![false; pixels];
+    let mut refined_fg = vec![false; pixels];
+    for y in 0..ch {
+        let base_row = (crop.y as usize + y) * fw + crop.x as usize;
+        let crop_row = y * cw;
+        for x in 0..cw {
+            let b = base[base_row + x] >= 128;
+            let r = refined[crop_row + x] >= 128;
+            base_fg[crop_row + x] = b;
+            refined_fg[crop_row + x] = r;
+            intersection += u64::from(b && r);
+            union += u64::from(b || r);
+        }
+    }
+    if union == 0 || (intersection as f32 / union as f32) < min_agreement {
+        return;
+    }
+
+    let mut base_contour = vec![false; pixels];
+    for y in 0..ch {
+        let row = y * cw;
+        for x in 0..cw {
+            let idx = row + x;
+            let fg = base_fg[idx];
+            if (x > 0 && base_fg[idx - 1] != fg)
+                || (x + 1 < cw && base_fg[idx + 1] != fg)
+                || (y > 0 && base_fg[idx - cw] != fg)
+                || (y + 1 < ch && base_fg[idx + cw] != fg)
+            {
+                base_contour[idx] = true;
+            }
+        }
+    }
+
+    let dist_contour = l1_distance_field(&base_contour, cw, ch);
+    let dist_refined = l1_distance_field(&refined_fg, cw, ch);
+
+    let touch_left = crop.x == 0;
+    let touch_top = crop.y == 0;
+    let touch_right = crop.x.saturating_add(crop.width) >= full_width;
+    let touch_bottom = crop.y.saturating_add(crop.height) >= full_height;
+    let inner_band = (band_radius as f32 * 0.75).max(1.0);
+    let outer_band = band_radius as f32;
+    let ramp = (outer_band - inner_band).max(1.0);
+
+    for y in 0..ch {
+        let base_row = (crop.y as usize + y) * fw + crop.x as usize;
+        let crop_row = y * cw;
+        for x in 0..cw {
+            let idx = crop_row + x;
+            let d = dist_contour[idx].max(dist_refined[idx]);
+            if d > band_radius {
+                continue;
+            }
+            let band_weight = if (d as f32) <= inner_band {
+                1.0
+            } else {
+                ((outer_band - d as f32) / ramp).clamp(0.0, 1.0)
+            };
+            let edge_weight = crop_interior_weight(
+                x,
+                y,
+                cw,
+                ch,
+                touch_left,
+                touch_top,
+                touch_right,
+                touch_bottom,
+                feather,
+            );
+            let weight = band_weight * edge_weight;
+            let target = base_row + x;
+            base[target] = (base[target] as f32 * (1.0 - weight) + refined[idx] as f32 * weight)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn crop_interior_weight(
+    x: usize,
+    y: usize,
+    cw: usize,
+    ch: usize,
+    touch_left: bool,
+    touch_top: bool,
+    touch_right: bool,
+    touch_bottom: bool,
+    feather: u32,
+) -> f32 {
+    if feather == 0 {
+        return 1.0;
+    }
+    let mut edge = u32::MAX;
+    if !touch_left {
+        edge = edge.min(x as u32);
+    }
+    if !touch_top {
+        edge = edge.min(y as u32);
+    }
+    if !touch_right {
+        edge = edge.min((cw - 1 - x) as u32);
+    }
+    if !touch_bottom {
+        edge = edge.min((ch - 1 - y) as u32);
+    }
+    if edge == u32::MAX {
+        1.0
+    } else {
+        ((edge + 1) as f32 / feather as f32).min(1.0)
+    }
+}
+
+/// Exact separable Manhattan (L1) distance transform from `seeds` in
+/// `O(width * height)` using parallel horizontal sweeps and contiguous
+/// vertical sweeps.
+pub(super) fn l1_distance_field(seeds: &[bool], width: usize, height: usize) -> Vec<u16> {
+    if width == 0 || height == 0 {
+        return Vec::new();
+    }
+    let mut dist: Vec<u16> = seeds
+        .par_iter()
+        .map(|&s| if s { 0 } else { u16::MAX })
+        .collect();
+    dist.par_chunks_mut(width).for_each(|row| {
+        for x in 1..width {
+            let left = row[x - 1].saturating_add(1);
+            if left < row[x] {
+                row[x] = left;
+            }
+        }
+        for x in (0..width - 1).rev() {
+            let right = row[x + 1].saturating_add(1);
+            if right < row[x] {
+                row[x] = right;
+            }
+        }
+    });
+    for y in 1..height {
+        let (prev_rows, cur_rows) = dist.split_at_mut(y * width);
+        let prev = &prev_rows[(y - 1) * width..];
+        let cur = &mut cur_rows[..width];
+        for (dst, &above) in cur.iter_mut().zip(prev) {
+            *dst = (*dst).min(above.saturating_add(1));
+        }
+    }
+    for y in (0..height - 1).rev() {
+        let (cur_rows, next_rows) = dist.split_at_mut((y + 1) * width);
+        let cur = &mut cur_rows[y * width..];
+        let next = &next_rows[..width];
+        for (dst, &below) in cur.iter_mut().zip(next) {
+            *dst = (*dst).min(below.saturating_add(1));
+        }
+    }
+    dist
+}
+
+/// Three-channel RGB guided filtering of `values` (`width` × `height`, `[0, 1]`)
+/// against 8-bit sRGB `rgba` (He, Sun & Tang, "Guided Image Filtering", ECCV
+/// 2010 / TPAMI 2013, §3.5), delegating to `calibraw-core`'s streaming row-band
+/// implementation with contrast-scaled regularization
+/// `eps = (rel_eps * mean_level)^2 + floor_eps`.
+pub(super) fn guided_filter_rgb_f32(
+    rgba: &[u8],
+    values: &mut [f32],
+    width: u32,
+    height: u32,
+    radius: usize,
+    rel_eps: f32,
+    floor_eps: f32,
+) -> Result<()> {
+    let pixels = width as usize * height as usize;
+    anyhow::ensure!(
+        rgba.len() == pixels * 4 && values.len() == pixels,
+        "guided-filter image dimensions mismatch"
+    );
+    guided_filter_rgb_rgba(
+        rgba,
+        values,
+        width as usize,
+        height as usize,
+        radius,
+        rel_eps,
+        floor_eps,
+    );
+    Ok(())
+}
+
+/// Three-channel RGB guided filtering of an 8-bit mask (`guided_filter_rgb_f32`).
+pub(super) fn guided_filter_rgb_u8(
     rgba: &[u8],
     alpha: &mut [u8],
     width: u32,
     height: u32,
-    radius: u32,
-    epsilon: f32,
+    radius: usize,
+    rel_eps: f32,
+    floor_eps: f32,
 ) -> Result<()> {
     let mut values = alpha
         .par_iter()
-        .map(|&value| value as f32 / 255.0)
+        .map(|&value| value as f32 * (1.0 / 255.0))
         .collect::<Vec<_>>();
-    guided_filter(rgba, &mut values, width, height, radius, epsilon)?;
+    guided_filter_rgb_f32(rgba, &mut values, width, height, radius, rel_eps, floor_eps)?;
     alpha
         .par_iter_mut()
         .zip(values.par_iter())
@@ -128,202 +361,4 @@ pub(super) fn guided_filter_color(
             *alpha = (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
         });
     Ok(())
-}
-
-/// Color-guided local linear filtering (He et al., "Guided Image Filtering"):
-/// within each window of `radius` pixels, `values` are modelled as a linear
-/// function of the guide, so their edges move onto the photo's edges while
-/// regions of even colour are averaged. The RGB image is reduced to its
-/// perceptual luminance for the linear model, which retains color edges
-/// without allocating a prohibitively large three-channel covariance image for
-/// full-resolution photos. `epsilon` regularizes the model against guide
-/// texture, in squared luminance units. The result is not clamped.
-pub(super) fn guided_filter(
-    rgba: &[u8],
-    values: &mut [f32],
-    width: u32,
-    height: u32,
-    radius: u32,
-    epsilon: f32,
-) -> Result<()> {
-    anyhow::ensure!(
-        rgba.len() == width as usize * height as usize * 4,
-        "guided-filter image dimensions mismatch"
-    );
-    guided_filter_by_luminance(
-        &luminance_guide(rgba),
-        values,
-        width,
-        height,
-        radius,
-        epsilon,
-    )
-}
-
-/// The perceptual luminance, in [0, 1], of 8-bit RGBA pixels: the guide
-/// `guided_filter` models values against.
-pub(super) fn luminance_guide(rgba: &[u8]) -> Vec<f32> {
-    rgba.par_chunks_exact(4)
-        .map(|pixel| {
-            (0.2126 * pixel[0] as f32 + 0.7152 * pixel[1] as f32 + 0.0722 * pixel[2] as f32) / 255.0
-        })
-        .collect()
-}
-
-/// `guided_filter` with a precomputed luminance `guide`, one value per pixel.
-pub(super) fn guided_filter_by_luminance(
-    guide: &[f32],
-    values: &mut [f32],
-    width: u32,
-    height: u32,
-    radius: u32,
-    epsilon: f32,
-) -> Result<()> {
-    let pixels = width as usize * height as usize;
-    anyhow::ensure!(
-        guide.len() == pixels && values.len() == pixels,
-        "guided-filter image dimensions mismatch"
-    );
-    if pixels == 0 {
-        return Ok(());
-    }
-    let (width, height, radius) = (width as usize, height as usize, radius as usize);
-    let mut workspace = vec![0.0; pixels];
-    let mut mean_values = values.to_vec();
-    box_mean_in_place(&mut mean_values, &mut workspace, width, height, radius);
-    let mut mean_guide = guide.to_vec();
-    box_mean_in_place(&mut mean_guide, &mut workspace, width, height, radius);
-    let mut corr_guide = guide
-        .par_iter()
-        .map(|&value| value * value)
-        .collect::<Vec<_>>();
-    box_mean_in_place(&mut corr_guide, &mut workspace, width, height, radius);
-    let mut corr_guide_values = guide
-        .par_iter()
-        .zip(values.par_iter())
-        .map(|(&guide, &value)| guide * value)
-        .collect::<Vec<_>>();
-    box_mean_in_place(
-        &mut corr_guide_values,
-        &mut workspace,
-        width,
-        height,
-        radius,
-    );
-    let eps = epsilon.max(1e-8);
-    corr_guide
-        .par_iter_mut()
-        .zip(corr_guide_values.par_iter_mut())
-        .zip(mean_guide.par_iter())
-        .zip(mean_values.par_iter())
-        .for_each(|(((cg, cgv), &mg), &mv)| {
-            let variance = (*cg - mg * mg).max(0.0);
-            let a = (*cgv - mg * mv) / (variance + eps);
-            *cg = a;
-            *cgv = mv - a * mg;
-        });
-    box_mean_in_place(&mut corr_guide, &mut workspace, width, height, radius);
-    box_mean_in_place(
-        &mut corr_guide_values,
-        &mut workspace,
-        width,
-        height,
-        radius,
-    );
-    values
-        .par_iter_mut()
-        .zip(corr_guide.par_iter())
-        .zip(corr_guide_values.par_iter())
-        .zip(guide.par_iter())
-        .for_each(|(((value, &a), &b), &g)| {
-            *value = a * g + b;
-        });
-    Ok(())
-}
-
-/// Converts the model's broad uncertainty band into a hard-looking but still
-/// anti-aliased boundary. This happens at the native mask resolution, before
-/// the preview atlas can introduce visible stair-steps.
-pub(super) fn harden_model_alpha(alpha: &mut [u8]) {
-    alpha.par_iter_mut().for_each(|value| {
-        let probability = *value as f32 / 255.0;
-        let hardened = smoothstep(0.20, 0.80, probability);
-        *value = (hardened * 255.0 + 0.5) as u8;
-    });
-}
-
-fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
-    let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-/// Mean over a (2 × `radius` + 1)² box, shrunk at the image's borders.
-/// Rows run in parallel; the vertical pass keeps one running sum per column
-/// and walks the image row by row, which reads memory in order.
-fn box_mean_in_place(
-    values: &mut [f32],
-    workspace: &mut [f32],
-    width: usize,
-    height: usize,
-    radius: usize,
-) {
-    debug_assert_eq!(values.len(), width * height);
-    values
-        .par_chunks(width)
-        .zip(workspace.par_chunks_mut(width))
-        .for_each(|(row, means)| {
-            let mut sum = row[..radius.min(width - 1) + 1].iter().sum::<f32>();
-            for x in 0..width {
-                let left = x.saturating_sub(radius);
-                let right = (x + radius).min(width - 1);
-                means[x] = sum / (right - left + 1) as f32;
-                if x >= radius {
-                    sum -= row[x - radius];
-                }
-                if x + radius + 1 < width {
-                    sum += row[x + radius + 1];
-                }
-            }
-        });
-    // Parallelize the vertical pass in row bands: each band warms up its own
-    // `width`-element running sum and streams `workspace` in sequential row
-    // order, keeping L1 locality while scaling across CPU cores.
-    const VERTICAL_BAND_ROWS: usize = 256;
-    let band_rows = VERTICAL_BAND_ROWS.max(radius.saturating_mul(2).saturating_add(1));
-    values
-        .par_chunks_mut(band_rows * width)
-        .enumerate()
-        .for_each(|(band_index, band_values)| {
-            let y_start = band_index * band_rows;
-            let y_end = y_start + band_values.len() / width;
-            let mut sums = vec![0.0f32; width];
-            let init_top = y_start.saturating_sub(radius);
-            let init_bottom = (y_start + radius).min(height - 1);
-            for y in init_top..=init_bottom {
-                for (sum, value) in sums.iter_mut().zip(&workspace[y * width..(y + 1) * width]) {
-                    *sum += value;
-                }
-            }
-            for (local_y, y) in (y_start..y_end).enumerate() {
-                let top = y.saturating_sub(radius);
-                let bottom = (y + radius).min(height - 1);
-                let count = (bottom - top + 1) as f32;
-                let dst = &mut band_values[local_y * width..(local_y + 1) * width];
-                for (mean, sum) in dst.iter_mut().zip(&sums) {
-                    *mean = sum / count;
-                }
-                if y >= radius {
-                    let leaving = &workspace[(y - radius) * width..(y - radius + 1) * width];
-                    for (sum, value) in sums.iter_mut().zip(leaving) {
-                        *sum -= value;
-                    }
-                }
-                if y + radius + 1 < height {
-                    let entering = &workspace[(y + radius + 1) * width..(y + radius + 2) * width];
-                    for (sum, value) in sums.iter_mut().zip(entering) {
-                        *sum += value;
-                    }
-                }
-            }
-        });
 }

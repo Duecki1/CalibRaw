@@ -54,6 +54,7 @@ pub use layers::MaskRegion;
 pub use names::MaskNames;
 pub use output::{MaskOutput, MaskOutputError};
 use probability::*;
+pub use range_filters::guided_filter_rgb_rgba;
 use range_filters::*;
 use raster::*;
 pub use raster::{

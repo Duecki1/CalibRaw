@@ -22,7 +22,8 @@ impl CalibRawApp {
         (self.ai.needs_preview_memory || self.preview.fitted_released())
             && (self.content_job_active()
                 || self.ai.update.is_some()
-                || self.content_consent_open())
+                || self.content_consent_open()
+                || self.captured_source_feeds_models())
     }
 
     /// Whether the previews are in the way of a model. False where the system

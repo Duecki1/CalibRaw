@@ -92,7 +92,7 @@ pub(super) fn refine_object_edges(
         .iter()
         .map(|probability| (probability.clamp(0.0, 1.0) * 255.0).round() as u8)
         .collect::<Vec<_>>();
-    merge_crop_pass(mask, width, crop, &refined_crop, 0);
+    merge_crop_pass(mask, width, height, crop, &refined_crop, 0);
     Ok(())
 }
 

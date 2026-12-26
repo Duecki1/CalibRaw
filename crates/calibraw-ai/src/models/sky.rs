@@ -138,22 +138,29 @@ fn second_look(
     doubtful.settle(sky, second)
 }
 
-/// `sky` at the size of `image`, its edges moved onto the photo's.
+/// `sky` at the size of `image`, its edges aligned onto the photo's RGB edges
+/// with a scale-invariant 3-channel RGB guided filter.
 pub(super) fn at_photo_edges(
     sky: &MaskImage,
     image: &ImageBuffer<Rgba<u8>, Vec<u8>>,
 ) -> Result<Vec<u8>> {
+    let sky_long = sky.width.max(sky.height).max(1) as f32;
+    let photo_long = image.width().max(image.height()).max(1) as f32;
+    // Span ~1.5 sky-model texels so the linear colour model covers the upscaled
+    // transition without bleeding across distant rooftops or tree limbs.
+    let radius = ((1.5 * photo_long / sky_long).round() as usize).clamp(2, 10);
     let sky = GrayImage::from_raw(sky.width, sky.height, sky.pixels.to_vec())
         .context("the sky mask does not match its size")?;
     let mut mask =
         image::imageops::resize(&sky, image.width(), image.height(), FilterType::Triangle)
             .into_raw();
-    mask_refine::guided_filter_color(
+    mask_refine::guided_filter_rgb_u8(
         image.as_raw(),
         &mut mask,
         image.width(),
         image.height(),
-        8,
+        radius,
+        0.05,
         1e-4,
     )?;
     Ok(mask)

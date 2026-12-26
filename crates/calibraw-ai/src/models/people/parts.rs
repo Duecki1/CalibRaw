@@ -219,9 +219,9 @@ pub(super) fn plane_mask(crop: [f32; 4], plane: Vec<u8>, image: &RgbaView<'_>) -
         guide.extend_from_slice(&image.as_raw()[start..start + width as usize * 4]);
     }
     // About two model pixels: enough to move a boundary onto the photo's
-    // edge, too little to bleed into a neighbouring part.
-    let radius = (width.max(height) / 512).clamp(2, 8);
-    mask_refine::guided_filter_color(&guide, &mut alpha, width, height, radius, 1e-4)?;
+    // colour edge, too little to bleed into a neighbouring part.
+    let radius = ((width.max(height) / 512) as usize).clamp(2, 8);
+    mask_refine::guided_filter_rgb_u8(&guide, &mut alpha, width, height, radius, 0.05, 1e-4)?;
 
     let mut mask = vec![0u8; photo_width * image.height() as usize];
     for (row, source) in alpha.chunks_exact(width as usize).enumerate() {

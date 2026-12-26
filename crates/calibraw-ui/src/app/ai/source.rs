@@ -44,12 +44,28 @@ pub(crate) struct MaskSourceCapture {
     waiting: Vec<MaskSourceUse>,
 }
 
-enum CaptureWork {
-    /// Not started: `in_fitted_graph` waits until no other render has it.
-    Queued {
-        in_fitted_graph: bool,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CaptureMode {
+    /// Build a temporary dedicated graph of the photo up to `max_edge`.
+    /// When `release_previews_first` is true (low-RAM mobile devices feeding AI
+    /// models), open preview graphs are dropped first so the temporary graph
+    /// runs within the freed GPU budget without coexisting with previews.
+    OwnGraph {
+        max_edge: u32,
+        release_previews_first: bool,
     },
-    Running(mpsc::Receiver<Result<MaskRgbImage, CaptureError>>),
+    /// Reuse the active fitted preview graph (low-RAM non-AI range captures,
+    /// or fallback if `OwnGraph` hits `OverBudget`).
+    FittedGraph,
+}
+
+enum CaptureWork {
+    /// Not started: waits until required preview state is ready.
+    Queued(CaptureMode),
+    Running {
+        mode: CaptureMode,
+        receiver: mpsc::Receiver<Result<MaskRgbImage, CaptureError>>,
+    },
 }
 
 pub(in crate::app) enum CaptureError {
@@ -104,6 +120,7 @@ struct OwnGraphCapture {
     full_raw: Arc<LoadedRaw>,
     exposure: ExposureParams,
     remove: Arc<RemoveEditState>,
+    max_edge: u32,
 }
 
 impl OwnGraphCapture {
@@ -112,7 +129,7 @@ impl OwnGraphCapture {
         if full_raw.uses_highlight_model(&self.exposure) {
             full_raw.prime_highlight_model(&self.exposure);
         }
-        let source_edge = ai_mask_source_proxy_edge(full_raw.width, full_raw.height);
+        let source_edge = ai_mask_source_proxy_edge(full_raw.width, full_raw.height, self.max_edge);
         let raw = if full_raw.width.max(full_raw.height) <= source_edge {
             Arc::clone(full_raw)
         } else {
@@ -145,13 +162,18 @@ impl OwnGraphCapture {
             }
         })?;
         gpu.pace_submissions(true);
-        render_mask_source(
+        let captured = render_mask_source(
             &gpu,
             &self.device,
             &self.queue,
             &params,
             RemoveSceneContext::full_frame(&self.remove, full_raw, &self.exposure),
-        )
+        );
+        // Drop the temporary capture graph and drain device work before
+        // returning so its GPU memory is freed before an AI model loads.
+        drop(gpu);
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        captured
     }
 }
 
@@ -171,10 +193,53 @@ impl CalibRawApp {
         false
     }
 
+    /// Chooses the mask-source capture mode for `feeds_models` given device
+    /// capabilities and current free memory.
+    fn choose_mask_source_mode(&self, feeds_models: bool) -> CaptureMode {
+        if !self.caps().constrained_memory() {
+            return CaptureMode::OwnGraph {
+                max_edge: AI_MASK_SOURCE_MAX_EDGE,
+                release_previews_first: false,
+            };
+        }
+        if !self.memory_is_short_for_models() {
+            // High-RAM phones (e.g. 8-12 GB) run a 2048 px capture beside previews.
+            return CaptureMode::OwnGraph {
+                max_edge: AI_MASK_SOURCE_MAX_EDGE_CONSTRAINED_HIGH,
+                release_previews_first: false,
+            };
+        }
+        if feeds_models {
+            // Low-RAM tablets/phones (e.g. 4 GB M11) release previews first,
+            // capture a 1536 px source in the freed GPU budget, and drop the
+            // temporary capture graph before loading the ONNX model.
+            CaptureMode::OwnGraph {
+                max_edge: AI_MASK_SOURCE_MAX_EDGE_CONSTRAINED_LOW,
+                release_previews_first: true,
+            }
+        } else {
+            CaptureMode::FittedGraph
+        }
+    }
+
+    fn mask_source_use_feeds_models(&self, then: &MaskSourceUse) -> bool {
+        match then {
+            MaskSourceUse::Generated(_) | MaskSourceUse::People(_) | MaskSourceUse::Object(_) => {
+                true
+            }
+            MaskSourceUse::AiUpdate => self.masks.stack.content_dependencies().needs_ai(),
+            MaskSourceUse::Ranges
+            | MaskSourceUse::PeopleComposes
+            | MaskSourceUse::PeopleChips
+            | MaskSourceUse::ObjectStrokes => false,
+        }
+    }
+
     /// Has the next frame capture the mask source, after which `then`
     /// continues.
     pub(in crate::app) fn queue_mask_source(&mut self, then: MaskSourceUse) {
-        let in_fitted_graph = self.caps().constrained_memory();
+        let feeds_models = self.mask_source_use_feeds_models(&then);
+        let initial_mode = self.choose_mask_source_mode(feeds_models);
         let document_id = self.persistence.document_generation;
         let capture = self
             .masks
@@ -182,11 +247,17 @@ impl CalibRawApp {
             .get_or_insert_with(|| MaskSourceCapture {
                 document_id,
                 asked: Instant::now(),
-                work: CaptureWork::Queued { in_fitted_graph },
+                work: CaptureWork::Queued(initial_mode),
                 waiting: Vec::new(),
             });
         if !capture.waiting.contains(&then) {
             capture.waiting.push(then);
+            // If a low-RAM capture was queued for Ranges (FittedGraph) and an
+            // AI model joins before it starts, upgrade to the 1536 px AI mode.
+            if feeds_models && matches!(capture.work, CaptureWork::Queued(CaptureMode::FittedGraph))
+            {
+                capture.work = CaptureWork::Queued(initial_mode);
+            }
             self.egui_ctx.request_repaint();
         }
     }
@@ -213,19 +284,34 @@ impl CalibRawApp {
 
     fn start_mask_source_capture(&mut self, frame: &eframe::Frame) {
         let Some(MaskSourceCapture {
-            work: CaptureWork::Queued { in_fitted_graph },
+            work: CaptureWork::Queued(mode),
             ..
         }) = self.masks.source_capture
         else {
             return;
         };
-        if in_fitted_graph && (self.preview.fitted_rendering() || self.released_preview_returns()) {
-            return;
-        }
-        let started = if in_fitted_graph {
-            self.capture_in_fitted_graph(frame)
-        } else {
-            self.capture_in_own_graph(frame)
+        let started = match mode {
+            CaptureMode::FittedGraph => {
+                if self.preview.fitted_rendering() || self.released_preview_returns() {
+                    return;
+                }
+                self.capture_in_fitted_graph(frame)
+            }
+            CaptureMode::OwnGraph {
+                max_edge,
+                release_previews_first,
+            } => {
+                if release_previews_first {
+                    self.ai.needs_preview_memory = true;
+                    self.yield_preview_memory_to_ai(frame);
+                    self.platform.release_free_memory();
+                    if self.preview.fitted_rendering() || self.preview.pipeline().is_some() {
+                        self.egui_ctx.request_repaint();
+                        return;
+                    }
+                }
+                self.capture_in_own_graph(frame, max_edge)
+            }
         };
         let receiver = started.unwrap_or_else(|error| {
             // Reported by the next frame, like a capture that failed.
@@ -235,29 +321,24 @@ impl CalibRawApp {
             receiver
         });
         if let Some(capture) = self.masks.source_capture.as_mut() {
-            capture.work = CaptureWork::Running(receiver);
+            capture.work = CaptureWork::Running { mode, receiver };
         }
     }
 
     /// Whether a model runs once the source being captured is there.
-    fn captured_source_feeds_models(&self) -> bool {
+    pub(super) fn captured_source_feeds_models(&self) -> bool {
         self.masks.source_capture.as_ref().is_some_and(|capture| {
-            capture.waiting.iter().any(|then| match then {
-                MaskSourceUse::Generated(_)
-                | MaskSourceUse::People(_)
-                | MaskSourceUse::Object(_) => true,
-                MaskSourceUse::AiUpdate => self.masks.stack.content_dependencies().needs_ai(),
-                MaskSourceUse::Ranges
-                | MaskSourceUse::PeopleComposes
-                | MaskSourceUse::PeopleChips
-                | MaskSourceUse::ObjectStrokes => false,
-            })
+            capture
+                .waiting
+                .iter()
+                .any(|then| self.mask_source_use_feeds_models(then))
         })
     }
 
     fn capture_in_own_graph(
         &self,
         frame: &eframe::Frame,
+        max_edge: u32,
     ) -> Result<mpsc::Receiver<Result<MaskRgbImage, CaptureError>>, String> {
         let render_state = frame
             .wgpu_render_state()
@@ -280,6 +361,7 @@ impl CalibRawApp {
             full_raw,
             exposure: self.develop.exposure.source_reference(),
             remove: Arc::clone(&self.inpaint.edits),
+            max_edge,
         };
         Ok(spawn_ui_worker(&self.egui_ctx, move || capture.run()))
     }
@@ -329,10 +411,11 @@ impl CalibRawApp {
         if capture.document_id != self.persistence.document_generation {
             return;
         }
-        let CaptureWork::Running(receiver) = &capture.work else {
+        let CaptureWork::Running { mode, receiver } = &capture.work else {
             self.masks.source_capture = Some(capture);
             return;
         };
+        let running_mode = *mode;
         let result = match receiver.try_recv() {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) => {
@@ -352,13 +435,40 @@ impl CalibRawApp {
                 }
             }
             Err(CaptureError::OverBudget(reason)) => {
-                calibraw_core::diagnostics::record(format!(
-                    "Dedicated AI mask-source graph exceeded the coexistence budget; using the active preview graph: {reason}"
-                ));
-                capture.work = CaptureWork::Queued {
-                    in_fitted_graph: true,
+                let next_mode = match running_mode {
+                    CaptureMode::OwnGraph {
+                        max_edge,
+                        release_previews_first: true,
+                    } if max_edge > AI_MASK_SOURCE_FALLBACK_EDGE => Some(CaptureMode::OwnGraph {
+                        max_edge: AI_MASK_SOURCE_FALLBACK_EDGE,
+                        release_previews_first: true,
+                    }),
+                    CaptureMode::OwnGraph {
+                        max_edge,
+                        release_previews_first: false,
+                    } if self.caps().constrained_memory()
+                        && max_edge > AI_MASK_SOURCE_MAX_EDGE_CONSTRAINED_LOW =>
+                    {
+                        Some(CaptureMode::OwnGraph {
+                            max_edge: AI_MASK_SOURCE_MAX_EDGE_CONSTRAINED_LOW,
+                            release_previews_first: false,
+                        })
+                    }
+                    CaptureMode::OwnGraph {
+                        release_previews_first: false,
+                        ..
+                    } => Some(CaptureMode::FittedGraph),
+                    _ => None,
                 };
-                self.masks.source_capture = Some(capture);
+                if let Some(next_mode) = next_mode {
+                    calibraw_core::diagnostics::record(format!(
+                        "Dedicated AI mask-source graph exceeded the GPU budget ({reason}); retrying with {next_mode:?}"
+                    ));
+                    capture.work = CaptureWork::Queued(next_mode);
+                    self.masks.source_capture = Some(capture);
+                } else {
+                    self.give_up_mask_source(&capture.waiting, Some(reason));
+                }
             }
             Err(CaptureError::Failed(error)) => {
                 self.give_up_mask_source(&capture.waiting, Some(error));

@@ -17,8 +17,6 @@ pub(super) fn strokes_extend(
 pub(super) enum ObjectPromptKind {
     Foreground,
     Background,
-    BoxTopLeft,
-    BoxBottomRight,
 }
 
 impl ObjectPromptKind {
@@ -26,8 +24,6 @@ impl ObjectPromptKind {
         match self {
             Self::Foreground => 1.0,
             Self::Background => 0.0,
-            Self::BoxTopLeft => 2.0,
-            Self::BoxBottomRight => 3.0,
         }
     }
 
@@ -50,15 +46,6 @@ pub(super) struct ObjectPrompt {
 pub(super) struct ObjectPromptFocus {
     pub(super) min: [f32; 2],
     pub(super) max: [f32; 2],
-}
-
-impl ObjectPromptFocus {
-    fn contains(self, point: [f32; 2]) -> bool {
-        point[0] >= self.min[0]
-            && point[0] <= self.max[0]
-            && point[1] >= self.min[1]
-            && point[1] <= self.max[1]
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -90,9 +77,16 @@ pub(super) fn sampled_object_prompts(
         );
     }
 
+    // Send only the user's positive and explicit negative stroke points to SAM
+    // 2.1 (Ravi et al., "SAM 2", 2024). Synthetic box / negative guard points
+    // tightly wrapping a user's interior stroke frequently land on other parts
+    // of the same object (heads, faces, limbs) and amputate them.
     let focus = object_prompt_focus(&foreground_points, brush_size, source_width, source_height);
-    let foreground_budget = limit.saturating_sub(10).clamp(1, 16);
-    let background_budget = limit.saturating_sub(foreground_budget + 2).min(6);
+    let background_budget = explicit_background_points
+        .len()
+        .min(limit / 3)
+        .min(limit.saturating_sub(1));
+    let foreground_budget = limit.saturating_sub(background_budget).clamp(1, 24);
     let mut prompts = evenly_sample(&foreground_points, foreground_budget)
         .into_iter()
         .map(|point| ObjectPrompt {
@@ -108,51 +102,6 @@ pub(super) fn sampled_object_prompts(
                 kind: ObjectPromptKind::Background,
             }),
     );
-
-    if prompts.len() + 2 <= limit {
-        prompts.push(ObjectPrompt {
-            point: focus.min,
-            kind: ObjectPromptKind::BoxTopLeft,
-        });
-        prompts.push(ObjectPrompt {
-            point: focus.max,
-            kind: ObjectPromptKind::BoxBottomRight,
-        });
-    }
-
-    let width = source_width.max(1) as f32;
-    let height = source_height.max(1) as f32;
-    let image_min = source_width.min(source_height).max(1) as f32;
-    let radius_x = brush_size.clamp(f32::EPSILON, 0.5) * image_min / width;
-    let radius_y = brush_size.clamp(f32::EPSILON, 0.5) * image_min / height;
-    let gap_x = (radius_x * 0.85).max(6.0 / width);
-    let gap_y = (radius_y * 0.85).max(6.0 / height);
-    let center = [
-        (focus.min[0] + focus.max[0]) * 0.5,
-        (focus.min[1] + focus.max[1]) * 0.5,
-    ];
-    let guards = [
-        [focus.min[0] - gap_x, focus.min[1] - gap_y],
-        [center[0], focus.min[1] - gap_y],
-        [focus.max[0] + gap_x, focus.min[1] - gap_y],
-        [focus.min[0] - gap_x, center[1]],
-        [focus.max[0] + gap_x, center[1]],
-        [focus.min[0] - gap_x, focus.max[1] + gap_y],
-        [center[0], focus.max[1] + gap_y],
-        [focus.max[0] + gap_x, focus.max[1] + gap_y],
-    ];
-    for guard in guards {
-        if prompts.len() >= limit {
-            break;
-        }
-        let point = [guard[0].clamp(0.0, 1.0), guard[1].clamp(0.0, 1.0)];
-        if !focus.contains(point) {
-            prompts.push(ObjectPrompt {
-                point,
-                kind: ObjectPromptKind::Background,
-            });
-        }
-    }
 
     ObjectPromptSet { prompts, focus }
 }
@@ -224,9 +173,9 @@ pub(super) fn object_crop_for_prompts(
     let center_y = ((focus.min[1] + focus.max[1]) * 0.5 * height as f32).clamp(0.0, height as f32);
     let bounds_w = (focus.max[0] - focus.min[0]).max(0.0) * width as f32;
     let bounds_h = (focus.max[1] - focus.min[1]).max(0.0) * height as f32;
-    let minimum = width.min(height) as f32 * 0.16;
-    let factor = if expansion == 0 { 1.5 } else { 2.3 };
-    let mut edge = bounds_w.max(bounds_h).max(minimum).max(96.0) * factor;
+    let minimum = width.min(height) as f32 * 0.20;
+    let factor = if expansion == 0 { 1.8 } else { 2.6 };
+    let mut edge = bounds_w.max(bounds_h).max(minimum).max(128.0) * factor;
     edge = edge.min(width.max(height) as f32);
     let crop_width = edge.round().clamp(1.0, width as f32) as u32;
     let crop_height = edge.round().clamp(1.0, height as f32) as u32;
