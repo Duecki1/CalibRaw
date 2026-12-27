@@ -11,8 +11,9 @@ import android.view.KeyEvent;
  * Tells the native side whether a hardware keyboard is attached and what its layout types on
  * the keys whose character differs between layouts, so shortcut labels name the keys the user
  * sees. It reports again when the configuration changes (the manifest's configChanges lists
- * keyboard and keyboardHidden, so attaching one does not recreate the activity) and when an
- * input device is added, removed or changed, which includes a new layout for a keyboard.
+ * keyboard, keyboardHidden and, for a keyboard with a D-pad, navigation, so attaching one does not
+ * recreate the activity) and when an input device is added, removed or changed, which includes a
+ * new layout for a keyboard.
  */
 final class HardwareKeyboard implements InputManager.InputDeviceListener {
     /**
