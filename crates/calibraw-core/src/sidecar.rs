@@ -66,7 +66,7 @@ pub const SIDECAR_SCHEMA_VERSION: u32 = 16;
 /// Mixed into a developed thumbnail's saved fingerprint. Changing it renders
 /// every edited thumbnail again, so a rendering change that is slight at
 /// thumbnail size, or limited to some photos, keeps it and decides per photo
-/// instead (`thumbnail_cache::rendered_as_in_1_6`).
+/// instead (`thumbnail_cache::rendered_as_in_1_6`, [`render_fingerprint`]).
 const DEVELOPED_THUMBNAIL_CACHE_VERSION_SALT: u64 = 0x4155_5241_5700_000c;
 /// The salt 1.6 saved developed thumbnails with.
 ///

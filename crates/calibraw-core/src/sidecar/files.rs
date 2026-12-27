@@ -484,11 +484,17 @@ pub fn read_bounded(path: &Path) -> Result<Vec<u8>, SidecarError> {
     Ok(bytes)
 }
 
+/// Mixed into the fingerprint of an edit that removes hot pixels: up to 1.6.1
+/// the library stored its thumbnail with them, so it renders again. The iOS
+/// library renders none and shows the camera's preview until the next edit.
+const HOT_PIXELS_REMOVED: &[u8] = b"hot-pixels-removed";
+
 /// Fingerprint only sidecar content that can affect rendered pixels.
 /// Review metadata, accumulated editing time and the edit fingerprints
 /// intentionally do not invalidate thumbnails.
 pub fn render_fingerprint(bytes: &[u8]) -> Result<u64, String> {
     let canonical = if let Ok(mut document) = serde_json::from_slice::<serde_json::Value>(bytes) {
+        let removes_hot_pixels = document["edits"]["exposure"]["hot_pixel_removal"] == true;
         if let Some(object) = document.as_object_mut() {
             for field in [
                 "review",
@@ -499,8 +505,12 @@ pub fn render_fingerprint(bytes: &[u8]) -> Result<u64, String> {
                 object.remove(field);
             }
         }
-        serde_json::to_vec(&document)
-            .map_err(|error| format!("could not fingerprint edit sidecar: {error}"))?
+        let mut canonical = serde_json::to_vec(&document)
+            .map_err(|error| format!("could not fingerprint edit sidecar: {error}"))?;
+        if removes_hot_pixels {
+            canonical.extend_from_slice(HOT_PIXELS_REMOVED);
+        }
+        canonical
     } else {
         bytes.to_vec()
     };
