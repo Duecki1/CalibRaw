@@ -13,6 +13,11 @@ use crate::pipeline::PersistentGpuPipelineCache;
 /// or 2.4 MB of finished 8-bit rows for a 4,688 px wide output.
 const ENCODE_QUEUE_ROWS: usize = 128;
 
+/// Set once the GPU finished finite rows into ones that are not, so that the next exports do
+/// not try it again. An Adreno 610 (HONOR ELN-W09, driver of 2022-02-18, compiler
+/// EV031.32.02.17) reports such rows in sRGB exports with geometry (issue #245).
+static GPU_FINISH_FAULTY: AtomicBool = AtomicBool::new(false);
+
 pub(super) fn render_geometry_output<W: Write + Send>(
     context: ExportContext<'_>,
     request: ExportRequest<'_>,
@@ -90,7 +95,6 @@ pub(super) fn render_geometry_output<W: Write + Send>(
         0,
         window.height as usize,
     );
-    let wait = GpuWait::Watched(&mut watch_gpu);
     let gpu_finish = gpu_output_finish(
         context.device,
         &request,
@@ -101,39 +105,79 @@ pub(super) fn render_geometry_output<W: Write + Send>(
         protection.as_ref(),
         pipeline_cache.as_deref(),
     );
-    let (encoding, finishing) = match gpu_finish {
+    let mut written_rows = 0;
+    let mut gpu_failed = false;
+    let on_gpu = match gpu_finish {
         Some(mut finish) => {
             let writing = resample_and_encode(
                 context,
                 &footprint,
                 source,
                 &mut finish,
-                wait,
+                GpuWait::Watched(&mut watch_gpu),
                 pipeline_cache.as_deref(),
                 |row| {
                     output
                         .write_all(&row_format.unpack_finished(row))
-                        .context("write output row")
+                        .context("write output row")?;
+                    written_rows += 1;
+                    Ok(())
                 },
-            )?;
-            (writing, "finished on the GPU, written")
+            );
+            match writing {
+                Err(error) if error.is::<NonFiniteOutput>() => {
+                    calibraw_core::diagnostics::record(format!(
+                        "The GPU found NaN or infinity finishing the export after {written_rows} of {} rows; the CPU finishes the rest",
+                        window.height,
+                    ));
+                    gpu_failed = true;
+                    None
+                }
+                writing => Some(writing?),
+            }
         }
+        None => None,
+    };
+    let (encoding, finishing) = match on_gpu {
+        Some(writing) => (writing, "finished on the GPU, written"),
         None => {
             let mut output_sharpen =
                 FinalSizeOutputSharpen::new(window.width, sharpen_strength, row_format)
                     .with_watermark(watermark)
                     .with_protection(protection);
             let output_transform = request.color.transform.as_ref();
+            // What the GPU finished before it failed is in the file already.
+            let row_bytes = window.width as usize * row_format.bytes_per_pixel();
+            let output = &mut SkipStart {
+                output,
+                skip: written_rows * row_bytes,
+            };
+            let mut checked_rows = 0;
+            let mut non_finite = 0;
             let mut rows = LinearRows::new(context.device, &footprint)?;
             let encoding = resample_and_encode(
                 context,
                 &footprint,
                 source,
                 &mut rows,
-                wait,
+                GpuWait::Watched(&mut watch_gpu),
                 pipeline_cache.as_deref(),
-                |row| output_sharpen.push_row(row, output_transform, row_format, output),
-            )?;
+                |row| {
+                    if gpu_failed {
+                        checked_rows += 1;
+                        non_finite += row.iter().filter(|value| !value.is_finite()).count();
+                    }
+                    output_sharpen.push_row(row, output_transform, row_format, output)
+                },
+            );
+            if gpu_failed {
+                GPU_FINISH_FAULTY.fetch_or(non_finite == 0 && encoding.is_ok(), Ordering::Relaxed);
+                calibraw_core::diagnostics::record(format!(
+                    "Values that are not finite in the rows the GPU was given to finish: {non_finite} in {checked_rows} of {} rows",
+                    window.height,
+                ));
+            }
+            let encoding = encoding?;
             let started = Instant::now();
             output_sharpen.finish(output_transform, row_format, output)?;
             (encoding + started.elapsed(), "sharpened and encoded")
@@ -154,10 +198,31 @@ pub(super) fn render_geometry_output<W: Write + Send>(
     Ok(())
 }
 
+/// Passes on all but the first `skip` bytes it is given.
+struct SkipStart<'a, W> {
+    output: &'a mut W,
+    skip: usize,
+}
+
+impl<W: Write> Write for SkipStart<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.skip > 0 {
+            let skipped = self.skip.min(bytes.len());
+            self.skip -= skipped;
+            return Ok(skipped);
+        }
+        self.output.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.output.flush()
+    }
+}
+
 /// The finishing of the rows of `request`'s window on the GPU: an sRGB 8- or 16-bit export's.
 /// `None`, with the reason recorded, when the CPU finishes them: other output spaces have no
-/// GPU encoding, a float master is neither sharpened nor encoded, and a device without room
-/// for the pass still exports.
+/// GPU encoding, a float master is neither sharpened nor encoded, a device without room for
+/// the pass still exports, and one whose pass failed does not run it again.
 #[allow(clippy::too_many_arguments)]
 fn gpu_output_finish<'a>(
     device: &wgpu::Device,
@@ -173,6 +238,12 @@ fn gpu_output_finish<'a>(
     if !request.color.is_srgb() {
         calibraw_core::diagnostics::record(
             "Export rows are finished on the CPU: the GPU encodes sRGB only",
+        );
+        return None;
+    }
+    if GPU_FINISH_FAULTY.load(Ordering::Relaxed) {
+        calibraw_core::diagnostics::record(
+            "Export rows are finished on the CPU: the GPU pass failed in an earlier export",
         );
         return None;
     }

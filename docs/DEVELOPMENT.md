@@ -958,9 +958,12 @@ sharpened, watermarked and encoded there (`pipeline/gpu/output_finish.rs`,
 packed RGBA. GPU `exp`, `log2` and `pow` differ from the CPU's by a few ULP, so a
 sample can differ from the CPU path by one 8-bit level, or a few 16-bit levels.
 A finishing pipeline that cannot be created falls back to the CPU and records
-why. Other output spaces, float masters and exports without geometry finish on
-the CPU: ordered batches of 32 rows across CPU cores, each pixel retaining the
-serial calculation order. Rows are finished on their own thread while the GPU
+why, and one that finds a pixel that is NaN or infinite leaves the rows from its
+band on to the CPU. The diagnostics then say how many values of the rows it read
+were not finite: none in all rows means the pass is at fault, and later exports
+skip it until the app restarts. Other output spaces, float masters and exports without
+geometry finish on the CPU: ordered batches of 32 rows across CPU cores, each
+pixel retaining the serial calculation order. Rows are finished on their own thread while the GPU
 renders the next band of tiles, or resamples the next band of output; without
 geometry this holds a second band of tiles when the memory allowance has room
 for it. A single JPEG

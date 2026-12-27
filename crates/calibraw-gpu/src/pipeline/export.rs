@@ -11,8 +11,8 @@ use super::{
 };
 use super::{
     export_mask_atlas_edge_limit, resample_geometry, ExportTileShape, FinishOverlay,
-    FinishProtection, FinishedSamples, GeometryFootprint, GeometrySource, LinearRows, OutputFinish,
-    OutputFinishSpec, ResampledBands, PREVIEWED_PROFILE_BYTES,
+    FinishProtection, FinishedSamples, GeometryFootprint, GeometrySource, LinearRows,
+    NonFiniteOutput, OutputFinish, OutputFinishSpec, ResampledBands, PREVIEWED_PROFILE_BYTES,
 };
 use anyhow::{Context, Result};
 use calibraw_core::file_ops::{move_file_to_free_name, replace_file, sync_parent_directory};

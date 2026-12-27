@@ -82,7 +82,8 @@ pub(crate) use geometry_resample::{
 };
 pub use histogram::{PreviewHistogram, PreviewHistogramGpu};
 pub(crate) use output_finish::{
-    FinishOverlay, FinishProtection, FinishedSamples, OutputFinish, OutputFinishSpec,
+    FinishOverlay, FinishProtection, FinishedSamples, NonFiniteOutput, OutputFinish,
+    OutputFinishSpec,
 };
 use output_parts::{
     scene_part_lights, BuildRevision, OutputInputs, OutputPart, OutputResume, OutputStart,
