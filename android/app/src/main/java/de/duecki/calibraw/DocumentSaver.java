@@ -1,6 +1,7 @@
 package de.duecki.calibraw;
 
 import android.app.Activity;
+import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -8,6 +9,9 @@ import android.provider.OpenableColumns;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 
@@ -65,21 +69,72 @@ final class DocumentSaver {
     }
 
     private void copy(String cachedPath, Uri uri) {
-        File cached = new File(cachedPath);
+        String location = "";
+        String error = "";
+        try {
+            write(new File(cachedPath), uri);
+            location = queryName(uri);
+        } catch (Exception failure) {
+            error = failure.toString();
+        } finally {
+            deleteQuietly(cachedPath);
+        }
+        String saved = location;
+        String failed = error;
+        activity.runOnUiThread(() -> callbacks.onDocumentSaved(saved, failed));
+    }
+
+    private void write(File cached, Uri uri) throws IOException {
         try (InputStream input = new FileInputStream(cached);
-                OutputStream output = activity.getContentResolver().openOutputStream(uri, "w")) {
+                OutputStream output = openEmptied(uri)) {
             if (output == null) {
                 throw new IllegalStateException("Android storage could not open " + uri);
             }
             BoundedStreams.copy(
                     input, output, cached.length(), "The file changed while it was saved");
-            String location = queryName(uri);
-            activity.runOnUiThread(() -> callbacks.onDocumentSaved(location, ""));
-        } catch (Exception error) {
-            String message = error.toString();
-            activity.runOnUiThread(() -> callbacks.onDocumentSaved("", message));
-        } finally {
-            deleteQuietly(cachedPath);
+            if (sizeOf(output) > cached.length()) {
+                throw new IOException(
+                        "The storage app kept the end of the replaced file. Save under a new name");
+            }
+        }
+    }
+
+    /**
+     * Opens `uri` for writing with nothing left of its old content. The dialog also returns a file
+     * the person chose to replace, and "w" may keep what a longer one holds past the new end, as
+     * Android's own storage provider does. A provider that refuses "wt" gets "w", and its file is
+     * emptied here. Providers differ in what they do with a mode (ContentResolver.openOutputStream),
+     * and a file another app serves (StorageManager.openProxyFileDescriptor) cannot be emptied, so
+     * `write` compares the size afterwards.
+     */
+    private OutputStream openEmptied(Uri uri) throws FileNotFoundException {
+        ContentResolver resolver = activity.getContentResolver();
+        try {
+            return resolver.openOutputStream(uri, "wt");
+        } catch (FileNotFoundException
+                | IllegalArgumentException
+                | UnsupportedOperationException refused) {
+            OutputStream output = resolver.openOutputStream(uri, "w");
+            if (output instanceof FileOutputStream) {
+                try {
+                    ((FileOutputStream) output).getChannel().truncate(0);
+                } catch (IOException ignored) {
+                    // A pipe, which has no old content, or a file another app serves.
+                }
+            }
+            return output;
+        }
+    }
+
+    /** The size of the file `output` writes to; 0 for a pipe or when it is not known. */
+    private static long sizeOf(OutputStream output) {
+        if (!(output instanceof FileOutputStream)) {
+            return 0L;
+        }
+        try {
+            return ((FileOutputStream) output).getChannel().size();
+        } catch (IOException unknown) {
+            return 0L;
         }
     }
 
