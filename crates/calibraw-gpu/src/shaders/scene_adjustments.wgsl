@@ -479,7 +479,7 @@ fn prepare_scene_node(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     // and colour edit, in the DNG SDK's order. Tone analysis and the haze grid
     // measure the profiled scene before it.
     rgb = Profile::apply_optional_profile_look(rgb);
-    textureStore(adjustment_base_out, pos, vec4<f32>(rgb, 1.0));
+    textureStore(adjustment_base_out, pos, vec4<f32>(Common::finite_light(rgb), 1.0));
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -491,7 +491,7 @@ fn apply_scene_tone_node(@builtin(global_invocation_id) dispatch_gid: vec3<u32>)
 
     rgb = apply_capture_sharpening_at(pos, rgb);
     rgb = Tonemap::apply_basic_tone(rgb, pos);
-    textureStore(local_effects_out, pos, vec4<f32>(rgb, 1.0));
+    textureStore(local_effects_out, pos, vec4<f32>(Common::finite_light(rgb), 1.0));
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -501,5 +501,5 @@ fn apply_local_scene_tone_node(@builtin(global_invocation_id) dispatch_gid: vec3
     let pos = vec2<i32>(i32(gid.x), i32(gid.y));
     var rgb = adjustment_base_at(pos);
     rgb = apply_local_scene_tone_nodes(pos, rgb);
-    textureStore(local_effects_out, pos, vec4<f32>(rgb, 1.0));
+    textureStore(local_effects_out, pos, vec4<f32>(Common::finite_light(rgb), 1.0));
 }

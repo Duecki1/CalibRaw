@@ -528,7 +528,7 @@ fn capture_multiply_v(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
                 }
             }
         }
-        estimate = estimate * blurred;
+        estimate = min(estimate * blurred, Common::HALF_FLOAT_MAX);
     }
     textureStore(capture_write, pos, vec4<f32>(center.x, center.y, estimate, center.z));
 }
@@ -569,7 +569,7 @@ fn capture_apply(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     if mask > 0.0 && y >= CAPTURE_YMIN {
         let estimate = mix(state.w, state.z, Common::camera_uniforms.capture_sharpening.w);
         let sharpened = mix(y, estimate, mask);
-        rgb = rgb * (sharpened / y);
+        rgb = Common::finite_light(rgb * (sharpened / y));
     }
     textureStore(capture_write, pos, vec4<f32>(rgb, scene.w));
 }
