@@ -92,11 +92,14 @@ impl CalibRawApp {
                         tr("Sky model artifact"),
                         format!("{ARTIFACTS_URL}/{folder}"),
                     ),
-                    details: format!(
+                    details: tr_fmt(
                         "{name} runs locally on the image scaled to {edge} pixels and produces \
                          a sky probability mask. License: {license}.",
-                        name = model.name,
-                        edge = quality.input_edge(),
+                        &[
+                            ("name", &model.name),
+                            ("edge", &quality.input_edge()),
+                            ("license", &license),
+                        ],
                     ),
                     terms: None,
                     restore: None,
@@ -120,11 +123,11 @@ impl CalibRawApp {
                     purpose: tr("estimate scene depth for depth masks and effects"),
                     details_id: "depth-download-details",
                     artifact: (tr("Depth model artifact"), format!("{ARTIFACTS_URL}/da3")),
-                    details: format!(
+                    details: tr_fmt(
                         "{name} runs locally on the image scaled to {edge} pixels on its \
                          longer side and produces metric depth, sky and derived surface normals. \
                          License: Apache-2.0.",
-                        name = depth_model.name,
+                        &[("name", &depth_model.name), ("edge", &edge)],
                     ),
                     terms: None,
                     restore: None,
@@ -277,9 +280,7 @@ impl CalibRawApp {
                 terms: None,
                 restore: Some(AiRestorePrompt {
                     title: tr("Re-apply AI denoise?"),
-                    explanation: "AI denoise is turned on for this image, but there is no saved \
-                                  AI-denoise result for it. Applying it runs Greycard on this \
-                                  device again, which can take a few minutes.",
+                    explanation: tr("AI denoise is turned on for this image, but there is no saved AI-denoise result for it. Applying it runs Greycard on this device again, which can take a few minutes."),
                     accept: tr("Re-apply"),
                     decline: tr("Turn off AI denoise"),
                 }),

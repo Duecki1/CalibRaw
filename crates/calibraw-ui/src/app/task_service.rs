@@ -143,7 +143,9 @@ impl CalibRawApp {
     ) {
         // A question to the person stops the task until they are back.
         let waiting = self.task_service.away
-            && (self.ai.consent.is_some() || self.batch_edits_question().is_some());
+            && (self.ai.consent.is_some()
+                || self.batch_edits_question().is_some()
+                || self.library.asks_about_adjustments());
         match shown.filter(|_| !waiting) {
             Some(shown) => self.follow_task(&shown),
             None => {

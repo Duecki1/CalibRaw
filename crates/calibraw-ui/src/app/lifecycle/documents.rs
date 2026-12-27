@@ -707,9 +707,11 @@ impl CalibRawApp {
 
         let (title, explanation) = match dialog.format {
             UnsupportedFormat::Unknown => (
-                "Unsupported RAW file",
-                "CalibRaw could not decode this file with the available RAW decoders. \
-                 The camera or RAW variant may not be supported yet.",
+                tr("Unsupported RAW file"),
+                tr(
+                    "CalibRaw could not decode this file with the available RAW decoders. \
+                    The camera or RAW variant may not be supported yet.",
+                ),
             ),
             UnsupportedFormat::NikonHighEfficiency => (
                 tr("Nikon HE and HE* not supported"),

@@ -250,6 +250,11 @@ impl LibraryState {
         });
     }
 
+    /// Whether a dialog asks which adjustments to copy, or how to paste them.
+    pub(crate) fn asks_about_adjustments(&self) -> bool {
+        self.adjustment_copy_dialog.is_some() || self.adjustment_paste_dialog.is_some()
+    }
+
     pub(crate) fn asset_transfer_in_progress(&self) -> bool {
         self.asset_transfer_receiver.is_some()
     }
