@@ -204,6 +204,14 @@ pub fn set_gamepad_handler(handler: fn(GamepadInput)) {
     crate::platform_impl::set_gamepad_handler(handler);
 }
 
+/// CalibRaw patch: sets the function that reports the display's density in
+/// dots per inch, asked whenever the scale factor is. Without one, or while it
+/// returns `None`, the scale factor comes from the native configuration.
+/// Only the first call sets it.
+pub fn set_density_source(source: fn() -> Option<u32>) {
+    crate::platform_impl::set_density_source(source);
+}
+
 pub mod activity {
     // We enable the `"native-activity"` feature just so that we can build the
     // docs, but it'll be very confusing for users to see the docs with that

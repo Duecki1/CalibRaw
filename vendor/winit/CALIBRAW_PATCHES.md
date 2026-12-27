@@ -57,6 +57,19 @@ was written; remove it when one ships.
 Upstream 0.30 names gamepad buttons `Key::Unidentified`, which egui drops, and
 has no event for joystick axes. Nothing changes unless a handler is set.
 
+## Android: display density
+
+- `src/platform/android.rs`: `set_density_source`, a public function.
+- `src/platform_impl/android/mod.rs`: with a source set, the scale factor comes
+  from it, not from the native configuration.
+
+android-activity 0.6 reads the density from the `AssetManager` NativeActivity
+got when it was created. An activity that handles a new display size itself
+(`android:configChanges` with `density`) gets new resources, and the old
+`AssetManager` keeps the old density, so the interface kept its scale until the
+app was started again. CalibRaw passes on `Configuration.densityDpi` from Java.
+Nothing changes unless a source is set.
+
 ## Android: mouse hover and wheel
 
 - `src/platform_impl/android/mod.rs`: `ACTION_HOVER_ENTER` and

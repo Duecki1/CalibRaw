@@ -46,6 +46,13 @@ pub(crate) fn set_gamepad_handler(handler: fn(GamepadInput)) {
     let _ = GAMEPAD_HANDLER.set(handler);
 }
 
+/// CalibRaw patch: see `crate::platform::android::set_density_source`.
+static DENSITY_SOURCE: OnceLock<fn() -> Option<u32>> = OnceLock::new();
+
+pub(crate) fn set_density_source(source: fn() -> Option<u32>) {
+    let _ = DENSITY_SOURCE.set(source);
+}
+
 /// The game controller button of `keycode`, for the `KEYCODE_BUTTON_*` codes
 /// a gamepad sends.
 fn gamepad_button(keycode: Keycode) -> Option<GamepadButton> {
@@ -1258,7 +1265,11 @@ impl MonitorHandle {
     }
 
     pub fn scale_factor(&self) -> f64 {
-        self.app.config().density().map(|dpi| dpi as f64 / 160.0).unwrap_or(1.0)
+        let reported = DENSITY_SOURCE.get().and_then(|source| source());
+        reported
+            .or_else(|| self.app.config().density())
+            .map(|dpi| dpi as f64 / 160.0)
+            .unwrap_or(1.0)
     }
 
     pub fn refresh_rate_millihertz(&self) -> Option<u32> {

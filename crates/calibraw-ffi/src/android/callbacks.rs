@@ -47,6 +47,16 @@ pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnKeyboard
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_de_duecki_calibraw_CalibRawActivity_nativeOnDensityChanged<'local>(
+    _unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    density_dpi: jni::sys::jint,
+) {
+    DENSITY_DPI.store(density_dpi, Ordering::Release);
+    request_repaint();
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_de_duecki_calibraw_HardwareKeyboard_nativeOnChanged<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,

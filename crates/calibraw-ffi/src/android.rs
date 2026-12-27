@@ -211,6 +211,7 @@ static SYSTEM_INSET_BOTTOM_PX: AtomicI32 = AtomicI32::new(0);
 /// Height of the soft keyboard from the bottom of the window in pixels, 0
 /// while it is hidden.
 static KEYBOARD_INSET_BOTTOM_PX: AtomicI32 = AtomicI32::new(0);
+static DENSITY_DPI: AtomicI32 = AtomicI32::new(0);
 static HARDWARE_KEYBOARD: Mutex<HardwareKeyboard> = Mutex::new(HardwareKeyboard {
     attached: false,
     layout: None,
@@ -329,6 +330,14 @@ pub fn system_bar_insets_points(pixels_per_point: f32) -> [f32; 4] {
 /// while it is hidden.
 pub fn keyboard_inset_points(pixels_per_point: f32) -> f32 {
     KEYBOARD_INSET_BOTTOM_PX.load(Ordering::Acquire).max(0) as f32 / pixels_per_point.max(0.5)
+}
+
+/// The density of the display the activity is on, in dots per inch, as Java
+/// last reported it.
+pub fn display_density_dpi() -> Option<u32> {
+    u32::try_from(DENSITY_DPI.load(Ordering::Acquire))
+        .ok()
+        .filter(|dpi| *dpi > 0)
 }
 
 /// The hardware keyboard as Java's `HardwareKeyboard` last reported it.

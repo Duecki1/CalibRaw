@@ -160,6 +160,7 @@ struct AndroidPlatform {
 impl AndroidPlatform {
     fn new(app: AndroidApp, task_running: Arc<AtomicBool>) -> Arc<Self> {
         winit::platform::android::set_gamepad_handler(queue_gamepad_input);
+        winit::platform::android::set_density_source(calibraw_ffi::display_density_dpi);
         Arc::new(Self { app, task_running })
     }
 }

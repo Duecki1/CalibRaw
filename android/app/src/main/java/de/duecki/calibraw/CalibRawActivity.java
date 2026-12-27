@@ -114,6 +114,7 @@ public final class CalibRawActivity extends NativeActivity {
         updateRequestedOrientation(getResources().getConfiguration());
         hardwareKeyboard = new HardwareKeyboard(this);
         hardwareKeyboard.report(getResources().getConfiguration());
+        nativeOnDensityChanged(getResources().getConfiguration().densityDpi);
         // Before NativeActivity starts Rust, which asks for it.
         Intent launch = getIntent();
         if (launch != null && launch.getBooleanExtra(
@@ -279,6 +280,8 @@ public final class CalibRawActivity extends NativeActivity {
 
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
+        // Before NativeActivity tells Rust, which then asks for the density.
+        nativeOnDensityChanged(newConfig.densityDpi);
         super.onConfigurationChanged(newConfig);
         updateRequestedOrientation(newConfig);
         hardwareKeyboard.report(newConfig);
@@ -544,6 +547,7 @@ public final class CalibRawActivity extends NativeActivity {
     private static native boolean nativeOnBackRequested();
     private static native void nativeOnSystemInsetsChanged(int left, int top, int right, int bottom);
     private static native void nativeOnKeyboardInsetChanged(int bottom);
+    private static native void nativeOnDensityChanged(int densityDpi);
     private static native void nativeOnFilePicked(
             String cachedPath,
             String displayName,
