@@ -666,9 +666,9 @@ fn binomial5_weight(offset: i32) -> f32 {
 // The largest finite value of the half-float work textures.
 const HALF_FLOAT_MAX: f32 = 65504.0;
 
-/// Light a work texture can hold. Exposure, tone and sharpening can lift bright light
-/// past the largest half float, as which previews store it, and infinity would spread
-/// through every pass that averages around it.
+/// Light a work texture can hold. Exposure, tone, sharpening and effects can lift bright
+/// light past the largest half float, as which previews store it, and infinity would
+/// spread through every pass that averages around it.
 fn finite_light(rgb: vec3<f32>) -> vec3<f32> {
     return clamp(rgb, vec3<f32>(-HALF_FLOAT_MAX), vec3<f32>(HALF_FLOAT_MAX));
 }

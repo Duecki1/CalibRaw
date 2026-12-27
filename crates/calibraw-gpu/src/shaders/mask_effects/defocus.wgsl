@@ -720,7 +720,7 @@ fn defocus_add_pixel(
 // may show of the bin beyond the source's own share, and the centroid. The
 // gather then weighs a source by its aperture alone. The energy is given in
 // units of the nominal disc's area (`scale`), which keeps it near the colour's
-// own range for half floats.
+// own range for half floats; the boost of a bright light may still pass it.
 fn defocus_store_side(
     texel: vec2<i32>,
     layer: u32,
@@ -731,7 +731,8 @@ fn defocus_store_side(
     total: f32,
     scale: f32,
 ) {
-    textureStore(defocus_sources_out, texel, layer, energy * (scale / total));
+    let stored = energy * (scale / total);
+    textureStore(defocus_sources_out, texel, layer, vec4<f32>(Common::finite_light(stored.rgb), stored.w));
     textureStore(
         defocus_sources_out,
         texel,
