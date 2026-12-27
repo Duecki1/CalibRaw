@@ -400,8 +400,8 @@ pub(crate) struct InpaintState {
     pub(crate) alignment: RetouchAlignment,
     pub(crate) source_point: Option<[f32; 2]>,
     pub(crate) source_pick_active: bool,
-    /// The primary press that placed the source, or lacked one, is still held;
-    /// it must not continue as a stroke.
+    /// The primary press that placed the source is still held; it must not
+    /// continue as a stroke.
     pub(crate) source_placement_press: bool,
     pub(crate) aligned_offset: Option<[f32; 2]>,
     pub(crate) edits: Arc<RemoveEditState>,

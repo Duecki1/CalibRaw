@@ -226,7 +226,8 @@ impl CalibRawApp {
             self.ui.announcements.push(message);
         }
         if !self.task_may_show_toast() {
-            self.ui.announcements.show(ctx);
+            let area = self.unobscured_area(ctx);
+            self.ui.announcements.show(ctx, area);
         }
     }
 

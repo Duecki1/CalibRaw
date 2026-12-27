@@ -41,7 +41,9 @@ impl Announcements {
         self.shown.retain(|shown| shown.message != message);
     }
 
-    pub(crate) fn show(&mut self, ctx: &egui::Context) {
+    /// Shows the messages under the top bar of `area`, the part of the window
+    /// clear of system bars.
+    pub(crate) fn show(&mut self, ctx: &egui::Context, area: egui::Rect) {
         if self.shown.is_empty() {
             return;
         }
@@ -67,12 +69,13 @@ impl Announcements {
             return;
         }
 
-        let top = moduwu_design::Metrics::of(ctx).toolbar_height + 20.0;
-        let width = (ctx.content_rect().width() - 48.0).clamp(1.0, MAX_WIDTH);
+        let top = area.top() + moduwu_design::Metrics::of(ctx).toolbar_height + 20.0;
+        let width = (area.width() - 48.0).clamp(1.0, MAX_WIDTH);
         egui::Area::new(egui::Id::new("announcements"))
             .order(egui::Order::Foreground)
             .interactable(false)
-            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, top))
+            .pivot(egui::Align2::CENTER_TOP)
+            .fixed_pos(egui::pos2(area.center().x, top))
             .show(ctx, |ui| {
                 ui.set_max_width(width);
                 ui.vertical_centered(|ui| {
