@@ -1,14 +1,15 @@
 //! Sidecars and AI results for content-URI documents.
 
 use super::*;
+use calibraw_core::sidecar::{PhotoCompanion, SIDECAR_SUFFIX};
 
-/// The sidecar writes this process made: how many, and for each photo URI the
+/// The sidecar writes this process made: how many, and for each photo the
 /// count its latest write made. A library listing taken before a write does
 /// not show it.
 #[derive(Default)]
 struct SidecarWrites {
     count: u64,
-    latest: HashMap<String, u64>,
+    latest: HashMap<LibraryPhoto, u64>,
 }
 
 static SIDECAR_WRITES: OnceLock<Mutex<SidecarWrites>> = OnceLock::new();
@@ -23,11 +24,11 @@ fn sidecar_writes() -> std::sync::MutexGuard<'static, SidecarWrites> {
 
 /// Every change this process makes to a sidecar or an XMP sidecar passes
 /// through here.
-pub(super) fn note_sidecar_written(raw_uri: &str) {
+pub(super) fn note_sidecar_written(photo: &LibraryPhoto) {
     let mut writes = sidecar_writes();
     writes.count += 1;
     let count = writes.count;
-    writes.latest.insert(raw_uri.to_owned(), count);
+    writes.latest.insert(photo.clone(), count);
 }
 
 /// How many sidecar writes this process has made; taken before listing a
@@ -37,70 +38,70 @@ pub fn sidecar_write_count() -> u64 {
 }
 
 /// Whether this process wrote the photo's sidecar after `count` was taken.
-pub fn sidecar_written_since(raw_uri: &str, count: u64) -> bool {
+pub fn sidecar_written_since(photo: &LibraryPhoto, count: u64) -> bool {
     sidecar_writes()
         .latest
-        .get(raw_uri)
+        .get(photo)
         .is_some_and(|&written| written > count)
 }
 
+/// What the name of the file `suffix` stands for adds to the photo's name, for
+/// the edits of `photo`.
+fn versioned_suffix(photo: &LibraryPhoto, suffix: &str) -> String {
+    calibraw_core::sidecar::version_suffix(photo.copy, suffix)
+}
+
 /// Where the RAW's AI-denoise result lives, next to its sidecar.
-pub fn ai_denoise_result_path(
-    app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
-) -> Result<PathBuf, String> {
-    with_storage_manager(app, |env, storage_manager| {
-        let raw_uri = env.new_string(raw_uri)?;
-        let display_name = env.new_string(display_name)?;
-        let object = env
-            .call_method(
-                storage_manager,
-                jni::jni_str!("aiDenoiseResultPath"),
-                jni::jni_sig!((JString, JString) -> JString),
-                &[JValue::Object(&raw_uri), JValue::Object(&display_name)],
-            )?
-            .l()?;
-        let path = env.cast_local::<JString>(object)?;
-        Ok(PathBuf::from(path.to_string()))
-    })
-    .map_err(|error| format!("could not locate the Android AI-denoise result: {error:#}"))
+pub fn ai_denoise_result_path(app: &AndroidApp, photo: &LibraryPhoto) -> Result<PathBuf, String> {
+    photo_companion_path(app, photo, PhotoCompanion::AiDenoise)
 }
 
 /// Where the RAW's people analysis lives, next to its sidecar.
-pub fn people_analysis_path(
+pub fn people_analysis_path(app: &AndroidApp, photo: &LibraryPhoto) -> Result<PathBuf, String> {
+    photo_companion_path(app, photo, PhotoCompanion::PeopleAnalysis)
+}
+
+/// The local file native code reads and writes for `companion`.
+fn photo_companion_path(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
+    companion: PhotoCompanion,
 ) -> Result<PathBuf, String> {
     with_storage_manager(app, |env, storage_manager| {
-        let raw_uri = env.new_string(raw_uri)?;
-        let display_name = env.new_string(display_name)?;
-        let object = env
-            .call_method(
-                storage_manager,
-                jni::jni_str!("peopleAnalysisPath"),
-                jni::jni_sig!((JString, JString) -> JString),
-                &[JValue::Object(&raw_uri), JValue::Object(&display_name)],
-            )?
-            .l()?;
-        let path = env.cast_local::<JString>(object)?;
-        Ok(PathBuf::from(path.to_string()))
+        let raw_uri = env.new_string(&photo.raw_uri)?;
+        let display_name = env.new_string(&photo.display_name)?;
+        let suffix = env.new_string(versioned_suffix(photo, companion.suffix()))?;
+        let value = env.call_method(
+            storage_manager,
+            jni::jni_str!("photoCompanionPath"),
+            jni::jni_sig!((JString, JString, JString) -> JString),
+            &[
+                JValue::Object(&raw_uri),
+                JValue::Object(&display_name),
+                JValue::Object(&suffix),
+            ],
+        )?;
+        java_string(env, value)
     })
-    .map_err(|error| format!("could not locate the Android people analysis: {error:#}"))
+    .map(PathBuf::from)
+    .map_err(|error| {
+        format!(
+            "could not locate the Android {} file: {error:#}",
+            companion.suffix()
+        )
+    })
 }
 
 fn call_companion_method(
     app: &AndroidApp,
     method: impl AsRef<jni::strings::JNIStr>,
-    raw_uri: &str,
-    display_name: &str,
-    companion: calibraw_core::sidecar::PhotoCompanion,
+    photo: &LibraryPhoto,
+    companion: PhotoCompanion,
 ) -> jni::errors::Result<()> {
     with_storage_manager(app, |env, storage_manager| {
-        let raw_uri = env.new_string(raw_uri)?;
-        let display_name = env.new_string(display_name)?;
-        let suffix = env.new_string(companion.suffix())?;
+        let raw_uri = env.new_string(&photo.raw_uri)?;
+        let display_name = env.new_string(&photo.display_name)?;
+        let suffix = env.new_string(versioned_suffix(photo, companion.suffix()))?;
         env.call_method(
             storage_manager,
             method,
@@ -119,33 +120,24 @@ fn call_companion_method(
 /// copy a large file, so it is called off the UI thread.
 pub fn fetch_photo_companion(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
-    companion: calibraw_core::sidecar::PhotoCompanion,
+    photo: &LibraryPhoto,
+    companion: PhotoCompanion,
 ) -> Result<(), String> {
-    call_companion_method(
-        app,
-        jni::jni_str!("fetchPhotoCompanion"),
-        raw_uri,
-        display_name,
-        companion,
-    )
-    .map_err(|error| format!("{error:#}"))
+    call_companion_method(app, jni::jni_str!("fetchPhotoCompanion"), photo, companion)
+        .map_err(|error| format!("{error:#}"))
 }
 
 /// Stores what was written at the companion's local path in the photo's
 /// folder. May copy a large file, so it is called off the UI thread.
 pub fn publish_photo_companion(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
-    companion: calibraw_core::sidecar::PhotoCompanion,
+    photo: &LibraryPhoto,
+    companion: PhotoCompanion,
 ) -> Result<(), String> {
     call_companion_method(
         app,
         jni::jni_str!("publishPhotoCompanion"),
-        raw_uri,
-        display_name,
+        photo,
         companion,
     )
     .map_err(|error| format!("{error:#}"))
@@ -153,14 +145,13 @@ pub fn publish_photo_companion(
 
 pub fn photo_companion_exists(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
-    companion: calibraw_core::sidecar::PhotoCompanion,
+    photo: &LibraryPhoto,
+    companion: PhotoCompanion,
 ) -> Result<bool, String> {
     with_storage_manager(app, |env, storage_manager| {
-        let raw_uri = env.new_string(raw_uri)?;
-        let display_name = env.new_string(display_name)?;
-        let suffix = env.new_string(companion.suffix())?;
+        let raw_uri = env.new_string(&photo.raw_uri)?;
+        let display_name = env.new_string(&photo.display_name)?;
+        let suffix = env.new_string(versioned_suffix(photo, companion.suffix()))?;
         env.call_method(
             storage_manager,
             jni::jni_str!("hasPhotoCompanion"),
@@ -178,19 +169,10 @@ pub fn photo_companion_exists(
 
 /// Deletes a file kept next to the RAW once the saved edit no longer uses it.
 /// A failure only leaves a stale file behind, so it is logged.
-fn remove_unused_companion(
-    app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
-    companion: calibraw_core::sidecar::PhotoCompanion,
-) {
-    if let Err(error) = call_companion_method(
-        app,
-        jni::jni_str!("removePhotoCompanion"),
-        raw_uri,
-        display_name,
-        companion,
-    ) {
+fn remove_unused_companion(app: &AndroidApp, photo: &LibraryPhoto, companion: PhotoCompanion) {
+    if let Err(error) =
+        call_companion_method(app, jni::jni_str!("removePhotoCompanion"), photo, companion)
+    {
         log::warn!("could not remove {}: {error:#}", companion.suffix());
     }
 }
@@ -201,41 +183,39 @@ fn remove_unused_companion(
 /// sidecar's.
 pub fn reset_android_adjustments(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
     editing_time_override_ms: Option<u64>,
     camera_match: bool,
 ) -> Result<(), String> {
-    let metadata = load_android_sidecar_metadata(app, raw_uri, display_name)
-        .map_err(|error| error.to_string())?;
+    let metadata = load_android_sidecar_metadata(app, photo).map_err(|error| error.to_string())?;
     let review = resolve_android_review(
         app,
-        raw_uri,
-        display_name,
+        photo,
         metadata.as_ref().map(|metadata| metadata.review),
         None,
     );
     let editing_time_ms = editing_time_override_ms
         .unwrap_or_else(|| metadata.map_or(0, |metadata| metadata.editing_time_ms));
     // An unreadable edit state has no camera look to keep.
-    let previous = load_android(app, raw_uri, display_name).ok().flatten();
+    let previous = load_android(app, photo).ok().flatten();
     let edits = calibraw_core::sidecar::reset_edit_state(
         previous.as_ref().map(|loaded| &loaded.edits),
         camera_match,
     );
-    if review == calibraw_core::sidecar::PhotoReview::default()
+    // A virtual copy exists as long as its sidecar does.
+    if photo.copy.is_none()
+        && review == calibraw_core::sidecar::PhotoReview::default()
         && editing_time_ms == 0
         && edits.camera_match.is_off()
     {
-        return remove_raw_sidecar(app, raw_uri, display_name);
+        return remove_raw_sidecar(app, photo);
     }
     // Reset, the photo is back at a start: the defaults with its camera look.
     let start =
         calibraw_core::sidecar::EditFingerprint::of(&edits).map_err(|error| error.to_string())?;
     save_android_with_review_and_editing_time(
         app,
-        raw_uri,
-        display_name,
+        photo,
         edits,
         review,
         editing_time_ms,
@@ -243,7 +223,7 @@ pub fn reset_android_adjustments(
         None,
     )
     .map_err(|error| error.to_string())?;
-    clear_developed_thumbnail_cache(app, raw_uri);
+    clear_developed_thumbnail_cache(app, photo);
     Ok(())
 }
 
@@ -252,18 +232,15 @@ pub fn reset_android_adjustments(
 /// `editing_time_override_ms` when given, else the sidecar's.
 pub fn restore_android_edits(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
     edits: calibraw_core::sidecar::EditState,
     start: calibraw_core::sidecar::SidecarStart,
     editing_time_override_ms: Option<u64>,
 ) -> Result<(), String> {
-    let metadata = load_android_sidecar_metadata(app, raw_uri, display_name)
-        .map_err(|error| error.to_string())?;
+    let metadata = load_android_sidecar_metadata(app, photo).map_err(|error| error.to_string())?;
     let review = resolve_android_review(
         app,
-        raw_uri,
-        display_name,
+        photo,
         metadata.as_ref().map(|metadata| metadata.review),
         None,
     );
@@ -271,8 +248,7 @@ pub fn restore_android_edits(
         .unwrap_or_else(|| metadata.map_or(0, |metadata| metadata.editing_time_ms));
     save_android_with_review_and_editing_time(
         app,
-        raw_uri,
-        display_name,
+        photo,
         edits,
         review,
         editing_time_ms,
@@ -280,12 +256,12 @@ pub fn restore_android_edits(
         None,
     )
     .map_err(|error| error.to_string())?;
-    clear_developed_thumbnail_cache(app, raw_uri);
+    clear_developed_thumbnail_cache(app, photo);
     Ok(())
 }
 
-pub(super) fn clear_developed_thumbnail_cache(app: &AndroidApp, raw_uri: &str) {
-    if let Ok(cache_path) = developed_thumbnail_cache_path(app, raw_uri) {
+pub(super) fn clear_developed_thumbnail_cache(app: &AndroidApp, photo: &LibraryPhoto) {
+    if let Ok(cache_path) = developed_thumbnail_cache_path(app, photo) {
         let fingerprint_path = fingerprint_path(&cache_path);
         let _ = fs::remove_file(cache_path);
         let _ = fs::remove_file(fingerprint_path);
@@ -294,17 +270,21 @@ pub(super) fn clear_developed_thumbnail_cache(app: &AndroidApp, raw_uri: &str) {
 
 pub fn materialize_raw_sidecar(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
 ) -> Result<Option<PathBuf>, String> {
     let path = with_storage_manager(app, |env, storage_manager| {
-        let raw_uri = env.new_string(raw_uri)?;
-        let display_name = env.new_string(display_name)?;
+        let raw_uri = env.new_string(&photo.raw_uri)?;
+        let display_name = env.new_string(&photo.display_name)?;
+        let suffix = env.new_string(versioned_suffix(photo, SIDECAR_SUFFIX))?;
         let value = env.call_method(
             storage_manager,
             jni::jni_str!("materializeRawSidecar"),
-            jni::jni_sig!((JString, JString) -> JString),
-            &[JValue::Object(&raw_uri), JValue::Object(&display_name)],
+            jni::jni_sig!((JString, JString, JString) -> JString),
+            &[
+                JValue::Object(&raw_uri),
+                JValue::Object(&display_name),
+                JValue::Object(&suffix),
+            ],
         )?;
         java_string(env, value)
     })
@@ -326,44 +306,26 @@ pub fn create_raw_sidecar_cache(app: &AndroidApp) -> Result<PathBuf, String> {
     non_empty_path(path, "Android returned no sidecar cache path")
 }
 
+/// Replaces the sidecar of `photo` with the file at `cached_path` and returns
+/// where it was saved.
 pub fn publish_raw_sidecar(
     app: &AndroidApp,
     cached_path: &std::path::Path,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
 ) -> Result<String, String> {
-    let cached_path = cached_path
-        .to_str()
-        .ok_or_else(|| "Android sidecar cache path is not valid UTF-8".to_owned())?;
-    let published = with_storage_manager(app, |env, storage_manager| {
-        let cached_path = env.new_string(cached_path)?;
-        let raw_uri = env.new_string(raw_uri)?;
-        let display_name = env.new_string(display_name)?;
-        let value = env.call_method(
-            storage_manager,
-            jni::jni_str!("publishRawSidecar"),
-            jni::jni_sig!((JString, JString, JString) -> JString),
-            &[
-                JValue::Object(&cached_path),
-                JValue::Object(&raw_uri),
-                JValue::Object(&display_name),
-            ],
-        )?;
-        java_string(env, value)
-    })
-    .map_err(|error| format!("could not publish Android RAW sidecar: {error:#}"));
+    let published = publish_sidecar_as(app, cached_path, photo, SIDECAR_SUFFIX)
+        .map_err(|error| format!("could not publish Android RAW sidecar: {error}"));
     // Even a failed publish may have replaced the sidecar.
-    note_sidecar_written(raw_uri);
+    note_sidecar_written(photo);
     published
 }
 
-/// Saves the file at `cached_path` beside the photo, under its name with
-/// `suffix`, and returns where.
-fn publish_raw_sidecar_copy(
+/// Saves the file at `cached_path` beside the photo, as the `suffix` file of
+/// the edits of `photo`, and returns where.
+fn publish_sidecar_as(
     app: &AndroidApp,
     cached_path: &std::path::Path,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
     suffix: &str,
 ) -> Result<String, String> {
     let cached_path = cached_path
@@ -371,12 +333,12 @@ fn publish_raw_sidecar_copy(
         .ok_or_else(|| "Android sidecar cache path is not valid UTF-8".to_owned())?;
     with_storage_manager(app, |env, storage_manager| {
         let cached_path = env.new_string(cached_path)?;
-        let raw_uri = env.new_string(raw_uri)?;
-        let display_name = env.new_string(display_name)?;
-        let suffix = env.new_string(suffix)?;
+        let raw_uri = env.new_string(&photo.raw_uri)?;
+        let display_name = env.new_string(&photo.display_name)?;
+        let suffix = env.new_string(versioned_suffix(photo, suffix))?;
         let value = env.call_method(
             storage_manager,
-            jni::jni_str!("publishRawSidecarCopy"),
+            jni::jni_str!("publishRawSidecar"),
             jni::jni_sig!((JString, JString, JString, JString) -> JString),
             &[
                 JValue::Object(&cached_path),
@@ -387,7 +349,7 @@ fn publish_raw_sidecar_copy(
         )?;
         java_string(env, value)
     })
-    .map_err(|error| format!("could not keep a copy of the Android RAW sidecar: {error:#}"))
+    .map_err(|error| format!("{error:#}"))
 }
 
 /// A private copy of a sidecar in the app's cache, deleted when dropped.
@@ -397,10 +359,9 @@ impl CachedSidecar {
     /// A copy of the photo's sidecar; `None` when it has none.
     fn of_photo(
         app: &AndroidApp,
-        raw_uri: &str,
-        display_name: &str,
+        photo: &LibraryPhoto,
     ) -> Result<Option<Self>, calibraw_core::sidecar::SidecarError> {
-        materialize_raw_sidecar(app, raw_uri, display_name)
+        materialize_raw_sidecar(app, photo)
             .map(|path| path.map(Self))
             .map_err(calibraw_core::sidecar::SidecarError::Platform)
     }
@@ -435,67 +396,51 @@ impl Drop for CachedSidecar {
 /// `None` when the photo has no sidecar.
 fn read_android_sidecar<T>(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
     decode: impl FnOnce(&[u8]) -> Result<T, calibraw_core::sidecar::SidecarError>,
 ) -> Result<Option<T>, calibraw_core::sidecar::SidecarError> {
-    CachedSidecar::of_photo(app, raw_uri, display_name)?
+    CachedSidecar::of_photo(app, photo)?
         .map(|sidecar| sidecar.read(decode))
         .transpose()
 }
 
 pub fn load_android(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
 ) -> Result<Option<calibraw_core::sidecar::LoadedSidecar>, calibraw_core::sidecar::SidecarError> {
-    read_android_sidecar(app, raw_uri, display_name, calibraw_core::sidecar::decode)
+    read_android_sidecar(app, photo, calibraw_core::sidecar::decode)
 }
 
 /// The photo's sidecar with its [`calibraw_core::sidecar::render_fingerprint`],
 /// both from one read, for rendering its edits; `None` when it has none.
 pub fn load_android_sidecar_for_render(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
 ) -> Result<
     Option<(calibraw_core::sidecar::LoadedSidecar, u64)>,
     calibraw_core::sidecar::SidecarError,
 > {
-    read_android_sidecar(
-        app,
-        raw_uri,
-        display_name,
-        calibraw_core::sidecar::decode_for_render,
-    )
+    read_android_sidecar(app, photo, calibraw_core::sidecar::decode_for_render)
 }
 
 /// The photo's review, editing time and start; `None` when it has no
 /// sidecar.
 pub fn load_android_sidecar_metadata(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
 ) -> Result<Option<calibraw_core::sidecar::SidecarMetadata>, calibraw_core::sidecar::SidecarError> {
-    read_android_sidecar(
-        app,
-        raw_uri,
-        display_name,
-        calibraw_core::sidecar::decode_sidecar_metadata,
-    )
+    read_android_sidecar(app, photo, calibraw_core::sidecar::decode_sidecar_metadata)
 }
 
 /// What the library grid needs from the photo's sidecar; `None` when it has
 /// none.
 pub fn load_android_sidecar_summary(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
 ) -> Result<Option<calibraw_core::sidecar::SidecarSummary>, calibraw_core::sidecar::SidecarError> {
     read_android_sidecar(
         app,
-        raw_uri,
-        display_name,
+        photo,
         calibraw_core::sidecar::SidecarSummary::from_bytes,
     )
 }
@@ -504,15 +449,13 @@ pub fn load_android_sidecar_summary(
 /// its XMP as the settings say), and the sidecar's editing time and start.
 pub fn save_android(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
     edits: calibraw_core::sidecar::EditState,
 ) -> Result<calibraw_core::sidecar::SavedSidecar, calibraw_core::sidecar::SidecarError> {
-    let metadata = load_android_sidecar_metadata(app, raw_uri, display_name)?;
+    let metadata = load_android_sidecar_metadata(app, photo)?;
     let review = resolve_android_review(
         app,
-        raw_uri,
-        display_name,
+        photo,
         metadata.as_ref().map(|metadata| metadata.review),
         None,
     );
@@ -523,7 +466,7 @@ pub fn save_android(
         metadata.editing_time_ms,
         calibraw_core::sidecar::SidecarStart::Keep.fingerprint(metadata.start)?,
     )?
-    .publish(app, raw_uri, display_name)
+    .publish(app, photo)
 }
 
 /// Saves `edits` with `review`, `editing_time_ms` and `start`. `known` is
@@ -535,8 +478,7 @@ pub fn save_android(
 #[allow(clippy::too_many_arguments)]
 pub fn save_android_with_review_and_editing_time(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
     edits: calibraw_core::sidecar::EditState,
     review: calibraw_core::sidecar::PhotoReview,
     editing_time_ms: u64,
@@ -546,7 +488,7 @@ pub fn save_android_with_review_and_editing_time(
     let keeps_start = matches!(start, calibraw_core::sidecar::SidecarStart::Keep);
     // Read only for what this save needs of it.
     let replaced = if keeps_start || known.is_some() {
-        CachedSidecar::of_photo(app, raw_uri, display_name)?
+        CachedSidecar::of_photo(app, photo)?
     } else {
         None
     };
@@ -571,14 +513,14 @@ pub fn save_android_with_review_and_editing_time(
                 }
             };
             loses_edits
-                .then(|| keep_sidecar_copy(app, replaced, raw_uri, display_name))
+                .then(|| keep_sidecar_copy(app, replaced, photo))
                 .transpose()?
         }
         _ => None,
     };
     drop(replaced);
     let edits = encoded.sidecar.edits;
-    let saved = encoded.publish(app, raw_uri, display_name)?;
+    let saved = encoded.publish(app, photo)?;
     if let Some(known) = known {
         known.wrote(edits);
     }
@@ -590,12 +532,14 @@ pub fn save_android_with_review_and_editing_time(
 fn keep_sidecar_copy(
     app: &AndroidApp,
     sidecar: &CachedSidecar,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
 ) -> Result<String, calibraw_core::sidecar::SidecarError> {
     let suffix = sidecar.read(|bytes| Ok(calibraw_core::sidecar::conflict_copy_suffix(bytes)))?;
-    publish_raw_sidecar_copy(app, &sidecar.0, raw_uri, display_name, &suffix)
-        .map_err(calibraw_core::sidecar::SidecarError::Platform)
+    publish_sidecar_as(app, &sidecar.0, photo, &suffix).map_err(|error| {
+        calibraw_core::sidecar::SidecarError::Platform(format!(
+            "could not keep a copy of the Android RAW sidecar: {error}"
+        ))
+    })
 }
 
 /// A sidecar ready to be published, and which AI companions its edits use.
@@ -628,29 +572,18 @@ impl EncodedEdits {
     fn publish(
         self,
         app: &AndroidApp,
-        raw_uri: &str,
-        display_name: &str,
+        photo: &LibraryPhoto,
     ) -> Result<calibraw_core::sidecar::SavedSidecar, calibraw_core::sidecar::SidecarError> {
         let staged = CachedSidecar::empty(app)?;
         calibraw_core::sidecar::write_synced(&staged.0, &self.sidecar.bytes)?;
-        let location = publish_raw_sidecar(app, &staged.0, raw_uri, display_name)
+        let location = publish_raw_sidecar(app, &staged.0, photo)
             .map_err(calibraw_core::sidecar::SidecarError::Platform)?;
         drop(staged);
         if !self.uses_ai_denoise {
-            remove_unused_companion(
-                app,
-                raw_uri,
-                display_name,
-                calibraw_core::sidecar::PhotoCompanion::AiDenoise,
-            );
+            remove_unused_companion(app, photo, PhotoCompanion::AiDenoise);
         }
         if !self.uses_people {
-            remove_unused_companion(
-                app,
-                raw_uri,
-                display_name,
-                calibraw_core::sidecar::PhotoCompanion::PeopleAnalysis,
-            );
+            remove_unused_companion(app, photo, PhotoCompanion::PeopleAnalysis);
         }
         Ok(calibraw_core::sidecar::SavedSidecar {
             location,
@@ -658,4 +591,42 @@ impl EncodedEdits {
             kept: None,
         })
     }
+}
+
+/// Gives `destination` the edits, the review and the AI results of `source`.
+/// The review is the one the photo shows, so XMP is read for it as the
+/// settings say. The sidecar is saved last: a virtual copy exists once it does.
+pub(super) fn copy_edits(
+    app: &AndroidApp,
+    source: &LibraryPhoto,
+    destination: &LibraryPhoto,
+) -> Result<(), String> {
+    let sidecar = CachedSidecar::of_photo(app, source).map_err(|error| error.to_string())?;
+    let stored = sidecar
+        .map(|sidecar| {
+            sidecar.read(|bytes| {
+                let metadata = calibraw_core::sidecar::decode_sidecar_metadata(bytes)?;
+                Ok((bytes.to_vec(), metadata.review))
+            })
+        })
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    let (stored, review) = stored.unzip();
+    let review = resolve_android_review(app, source, review, None);
+    let bytes = calibraw_core::sidecar::replace_review(stored, review, None)
+        .map_err(|error| error.to_string())?;
+    for companion in [PhotoCompanion::AiDenoise, PhotoCompanion::PeopleAnalysis] {
+        if photo_companion_exists(app, source, companion)? {
+            fetch_photo_companion(app, source, companion)?;
+            let copied = fs::copy(
+                photo_companion_path(app, source, companion)?,
+                photo_companion_path(app, destination, companion)?,
+            );
+            copied.map_err(|error| format!("could not copy {}: {error}", companion.suffix()))?;
+            publish_photo_companion(app, destination, companion)?;
+        }
+    }
+    let staged = CachedSidecar::empty(app).map_err(|error| error.to_string())?;
+    calibraw_core::sidecar::write_synced(&staged.0, &bytes).map_err(|error| error.to_string())?;
+    publish_raw_sidecar(app, &staged.0, destination).map(|_| ())
 }

@@ -220,7 +220,7 @@ pub(in crate::ui::library) fn start_local_library_ai_mask_refresh(
     assets: &[LibraryAsset],
     frame: &eframe::Frame,
 ) {
-    app.start_library_ai_mask_refresh_android(android_targets(assets), frame);
+    app.start_library_ai_mask_refresh(photos_of(assets), frame);
 }
 
 pub(in crate::ui::library) fn start_local_library_export(
@@ -231,9 +231,12 @@ pub(in crate::ui::library) fn start_local_library_export(
     export_override: crate::app::ExportOverride,
     _frame: &eframe::Frame,
 ) -> bool {
-    let targets = android_targets(assets)
+    let targets = photos_of(assets)
         .into_iter()
-        .map(|(uri, display_name)| crate::app::AndroidLibraryExportTarget { uri, display_name })
+        .filter_map(|photo| match photo {
+            SidecarTarget::Android(photo) => Some(photo),
+            SidecarTarget::Desktop(_) => None,
+        })
         .collect::<Vec<_>>();
     if targets.is_empty() {
         return false;

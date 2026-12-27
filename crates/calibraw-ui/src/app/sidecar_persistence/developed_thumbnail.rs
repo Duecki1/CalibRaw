@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::sidecar::SidecarTarget;
 
 impl CalibRawApp {
     pub(in crate::app) fn install_developed_thumbnail_result(
@@ -10,26 +11,8 @@ impl CalibRawApp {
         thumbnail: crate::pipeline::RawThumbnail,
         revision: u64,
     ) {
-        match target {
-            crate::sidecar::SidecarTarget::Desktop { raw_path } => {
-                if self.caps().has_folders() {
-                    self.library.install_developed_thumbnail(
-                        raw_path,
-                        thumbnail,
-                        &self.egui_ctx,
-                        revision,
-                    );
-                }
-            }
-            crate::sidecar::SidecarTarget::Android { raw_uri, .. } => {
-                self.library.install_android_developed_thumbnail(
-                    raw_uri,
-                    thumbnail,
-                    &self.egui_ctx,
-                    revision,
-                );
-            }
-        }
+        self.library
+            .install_developed_thumbnail(target, thumbnail, &self.egui_ctx, revision);
     }
 
     /// Shows the saved edits in the library thumbnail: the cached developed
@@ -260,28 +243,21 @@ impl CalibRawApp {
                     let thumbnail =
                         crate::pipeline::transform_thumbnail_geometry(&thumbnail, geometry);
                     match &worker_target {
-                        crate::sidecar::SidecarTarget::Desktop { raw_path } if folders => {
-                            let fingerprint = crate::sidecar::desktop_sidecar_fingerprint(
-                                raw_path,
-                            )?
-                            .ok_or_else(|| {
+                        SidecarTarget::Desktop(photo) if folders => {
+                            let fingerprint = crate::sidecar::desktop_sidecar_fingerprint(photo)?
+                                .ok_or_else(|| {
                                 tr("edit sidecar disappeared before thumbnail capture").to_owned()
                             })?;
                             crate::sidecar::save_developed_thumbnail_cache(
-                                raw_path,
+                                photo,
                                 &thumbnail,
                                 fingerprint,
                             )?;
                         }
-                        crate::sidecar::SidecarTarget::Desktop { .. } => {}
-                        crate::sidecar::SidecarTarget::Android {
-                            raw_uri,
-                            display_name,
-                        } => platform.save_developed_thumbnail_cache(
-                            raw_uri,
-                            display_name,
-                            &thumbnail,
-                        )?,
+                        SidecarTarget::Desktop(_) => {}
+                        SidecarTarget::Android(photo) => {
+                            platform.save_developed_thumbnail_cache(photo, &thumbnail)?;
+                        }
                     }
                     Ok(thumbnail)
                 })();
@@ -313,16 +289,13 @@ fn load_cached_developed_thumbnail(
     folders: bool,
 ) -> Result<Option<crate::pipeline::RawThumbnail>, String> {
     match target {
-        crate::sidecar::SidecarTarget::Desktop { raw_path } => {
+        SidecarTarget::Desktop(photo) => {
             if folders {
-                crate::sidecar::load_developed_thumbnail_cache(raw_path, 512)
+                crate::sidecar::load_developed_thumbnail_cache(photo, 512)
             } else {
                 Ok(None)
             }
         }
-        crate::sidecar::SidecarTarget::Android {
-            raw_uri,
-            display_name,
-        } => platform.load_developed_thumbnail_cache(raw_uri, display_name, 512),
+        SidecarTarget::Android(photo) => platform.load_developed_thumbnail_cache(photo, 512),
     }
 }

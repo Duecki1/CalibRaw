@@ -230,32 +230,25 @@ impl CalibRawApp {
             view: self.preview.kept_view(),
         };
         if self.caps().has_folders() {
-            if let crate::sidecar::SidecarTarget::Desktop { raw_path } = sidecar_target {
-                self.reopen_desktop_with_camera_profile(raw_path, reload, frame);
+            if let SidecarTarget::Desktop(photo) = sidecar_target {
+                self.reopen_desktop_with_camera_profile(photo, reload, frame);
             }
         } else {
-            let (raw_uri, display_name) = match sidecar_target {
-                crate::sidecar::SidecarTarget::Android {
-                    raw_uri,
-                    display_name,
-                } => (raw_uri, display_name),
-                crate::sidecar::SidecarTarget::Desktop { .. } => {
-                    self.report_error(
-                        ErrorKind::CameraProfile,
-                        tr("The current Android RAW does not have a reloadable library target.")
-                            .to_owned(),
-                    );
-                    return;
-                }
+            let SidecarTarget::Android(photo) = sidecar_target else {
+                self.report_error(
+                    ErrorKind::CameraProfile,
+                    tr("The current Android RAW does not have a reloadable library target.")
+                        .to_owned(),
+                );
+                return;
             };
-            match self.platform.open_library_document(&raw_uri, &display_name) {
+            match self.request_library_document(&photo) {
                 Ok(()) => {
                     self.android.pending_android_profile_reload = Some(reload);
-                    self.android.picker_pending = true;
                     self.ui.notice = None;
                     self.ui.status = tr_fmt(
                         "Applying camera profile to {display_name}…",
-                        &[("display_name", &display_name)],
+                        &[("display_name", &photo.display_name)],
                     );
                 }
                 Err(error) => {

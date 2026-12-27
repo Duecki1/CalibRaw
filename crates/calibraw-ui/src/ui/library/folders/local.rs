@@ -10,23 +10,10 @@ impl LibraryState {
         self.root_folder.as_deref()
     }
 
-    pub(crate) fn filmstrip_index_for_path(&self, path: &Path) -> Option<usize> {
-        self.filmstrip_index(&LibraryAssetId::Desktop(path.to_owned()))
-    }
-
-    pub(crate) fn desktop_asset_bytes(&self, path: &Path) -> Option<u64> {
-        let index = self.filmstrip_index_for_path(path)?;
+    /// The size of the photo file, where the library shows it.
+    pub(crate) fn photo_file_bytes(&self, photo: &PhotoFile) -> Option<u64> {
+        let index = self.filmstrip_index(&LibraryAssetId::Desktop(photo.clone()))?;
         Some(self.entries.get(index)?.asset.metadata.bytes)
-    }
-
-    pub(crate) fn desktop_loading_thumbnail_for_path(
-        &mut self,
-        path: &Path,
-        context: &egui::Context,
-    ) -> Option<(egui::TextureHandle, [u32; 2], Option<egui::Color32>)> {
-        let index = self.filmstrip_index_for_path(path)?;
-        self.restore_resident_thumbnail_texture(index, context);
-        self.loading_thumbnail_for_index(index)
     }
 
     pub(in crate::ui::library) fn file_action_in_progress(&self) -> bool {

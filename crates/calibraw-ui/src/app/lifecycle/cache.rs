@@ -1,4 +1,6 @@
 use super::*;
+use crate::photo_label::photo_label;
+use crate::sidecar::SidecarTarget;
 
 impl CalibRawApp {
     /// Drops every decoded RAW, for settings that change what decodes produce,
@@ -20,39 +22,32 @@ impl CalibRawApp {
         exposure
     }
 
-    pub(in crate::app) fn prepare_develop_loading_thumbnail(&mut self, path: &std::path::Path) {
+    /// Shows the thumbnail of `photo` while it opens: the Library's, or for a
+    /// folder photo the Library has none of, one cached on disk.
+    pub(in crate::app) fn prepare_develop_loading_thumbnail(&mut self, photo: &SidecarTarget) {
         const LOADING_THUMBNAIL_EDGE: u32 = 512;
 
         self.develop_ui.loading_thumbnail.clear();
         self.ui.adaptive_preview_backdrop = crate::ui::theme::CANVAS_BACKDROP;
-        self.develop_ui.loading_thumbnail.path = Some(path.to_owned());
-
-        if let Some((texture, size, adaptive_backdrop)) = self
-            .library
-            .desktop_loading_thumbnail_for_path(path, &self.egui_ctx)
-        {
-            self.develop_ui.loading_thumbnail.texture = Some(texture);
-            self.develop_ui.loading_thumbnail.texture_size = Some(size);
-            if let Some(color) = adaptive_backdrop {
-                self.ui.adaptive_preview_backdrop = color;
-            }
-        }
-
-        if self.develop_ui.loading_thumbnail.texture.is_some() {
+        self.develop_ui.loading_thumbnail.photo = Some(photo.clone());
+        let context = self.egui_ctx.clone();
+        if self.show_library_loading_thumbnail(photo, &context) {
             return;
         }
+        let SidecarTarget::Desktop(file) = photo.clone() else {
+            return;
+        };
 
-        let worker_path = path.to_owned();
         let repaint = self.egui_ctx.clone();
         let (sender, receiver) = mpsc::channel();
         match std::thread::Builder::new()
             .name("calibraw-loading-thumbnail".to_owned())
             .spawn(move || {
                 let result = crate::ui::library::load_desktop_cached_thumbnail(
-                    &worker_path,
+                    &file,
                     LOADING_THUMBNAIL_EDGE,
                 );
-                let _ = sender.send((worker_path, result));
+                let _ = sender.send(result);
                 repaint.request_repaint();
             }) {
             Ok(_) => self.develop_ui.loading_thumbnail.receiver = Some(receiver),
@@ -60,27 +55,33 @@ impl CalibRawApp {
         }
     }
 
-    pub(crate) fn refresh_develop_loading_thumbnail(&mut self, context: &egui::Context) {
-        if let Some(uri) = self.develop_ui.loading_thumbnail.source_uri.clone() {
-            self.refresh_media_library_loading_thumbnail(&uri, context);
-            return;
+    /// Whether the Library had a thumbnail of `photo` to show while it opens.
+    fn show_library_loading_thumbnail(
+        &mut self,
+        photo: &SidecarTarget,
+        context: &egui::Context,
+    ) -> bool {
+        let Some((texture, size, adaptive_backdrop)) =
+            self.library.loading_thumbnail(photo, context)
+        else {
+            return false;
+        };
+        self.develop_ui.loading_thumbnail.texture = Some(texture);
+        self.develop_ui.loading_thumbnail.texture_size = Some(size);
+        if let Some(color) = adaptive_backdrop {
+            self.ui.adaptive_preview_backdrop = color;
         }
-        let Some(path) = self.develop_ui.loading_thumbnail.path.clone() else {
+        true
+    }
+
+    pub(crate) fn refresh_develop_loading_thumbnail(&mut self, context: &egui::Context) {
+        let Some(photo) = self.develop_ui.loading_thumbnail.photo.clone() else {
             return;
         };
 
         self.library.poll(context);
         if self.develop_ui.loading_thumbnail.texture.is_none() {
-            if let Some((texture, size, adaptive_backdrop)) = self
-                .library
-                .desktop_loading_thumbnail_for_path(&path, context)
-            {
-                self.develop_ui.loading_thumbnail.texture = Some(texture);
-                self.develop_ui.loading_thumbnail.texture_size = Some(size);
-                if let Some(color) = adaptive_backdrop {
-                    self.ui.adaptive_preview_backdrop = color;
-                }
-            }
+            self.show_library_loading_thumbnail(&photo, context);
         }
 
         let event = self
@@ -98,10 +99,10 @@ impl CalibRawApp {
         };
         self.develop_ui.loading_thumbnail.receiver = None;
 
-        let Ok((loaded_path, result)) = event else {
+        let Ok(result) = event else {
             return;
         };
-        if loaded_path != path || self.develop_ui.loading_thumbnail.texture.is_some() {
+        if self.develop_ui.loading_thumbnail.texture.is_some() {
             return;
         }
         match result {
@@ -113,7 +114,7 @@ impl CalibRawApp {
                     &thumbnail.rgba,
                 );
                 self.develop_ui.loading_thumbnail.texture = Some(context.load_texture(
-                    format!("develop-loading-thumbnail-{}", loaded_path.display()),
+                    format!("develop-loading-thumbnail-{}", photo_label(&photo)),
                     image,
                     egui::TextureOptions::LINEAR,
                 ));
@@ -123,39 +124,8 @@ impl CalibRawApp {
             Ok(None) => {}
             Err(error) => log::warn!(
                 "could not load cached thumbnail for {}: {error}",
-                loaded_path.display()
+                photo_label(&photo)
             ),
-        }
-    }
-
-    pub(in crate::app) fn prepare_android_develop_loading_thumbnail(&mut self, uri: &str) {
-        self.develop_ui.loading_thumbnail.clear();
-        self.ui.adaptive_preview_backdrop = crate::ui::theme::CANVAS_BACKDROP;
-        self.develop_ui.loading_thumbnail.source_uri = Some(uri.to_owned());
-        if let Some((texture, size, adaptive_backdrop)) = self
-            .library
-            .android_loading_thumbnail_for_uri(uri, &self.egui_ctx)
-        {
-            self.develop_ui.loading_thumbnail.texture = Some(texture);
-            self.develop_ui.loading_thumbnail.texture_size = Some(size);
-            if let Some(color) = adaptive_backdrop {
-                self.ui.adaptive_preview_backdrop = color;
-            }
-        }
-    }
-
-    fn refresh_media_library_loading_thumbnail(&mut self, uri: &str, context: &egui::Context) {
-        self.library.poll(context);
-        if self.develop_ui.loading_thumbnail.texture.is_none() {
-            if let Some((texture, size, adaptive_backdrop)) =
-                self.library.android_loading_thumbnail_for_uri(uri, context)
-            {
-                self.develop_ui.loading_thumbnail.texture = Some(texture);
-                self.develop_ui.loading_thumbnail.texture_size = Some(size);
-                if let Some(color) = adaptive_backdrop {
-                    self.ui.adaptive_preview_backdrop = color;
-                }
-            }
         }
     }
 }

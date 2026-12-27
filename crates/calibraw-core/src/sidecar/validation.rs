@@ -694,6 +694,9 @@ fn validate_local_adjustments(
             adjustments.texture,
             adjustments.clarity,
             adjustments.dehaze,
+            adjustments.luminance_denoise,
+            adjustments.color_denoise,
+            adjustments.sharpness,
             adjustments.brightness,
         ],
     )?;

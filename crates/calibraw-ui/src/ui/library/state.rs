@@ -204,7 +204,7 @@ impl LibraryState {
             folder_clipboard: None,
             folder_name_dialog: None,
             folder_delete_confirmation: None,
-            delete_originals_confirmation: None,
+            delete_confirmation: None,
             permanent_delete_confirmation: None,
             raw_name_dialog: None,
             export_dialog: None,
@@ -276,7 +276,7 @@ impl LibraryState {
     }
 
     pub(crate) fn transient_dialog_open(&self) -> bool {
-        let common = self.delete_originals_confirmation.is_some()
+        let common = self.delete_confirmation.is_some()
             || self.permanent_delete_confirmation.is_some()
             || self.raw_name_dialog.is_some()
             || self.export_dialog.is_some()
@@ -321,13 +321,24 @@ impl LibraryState {
             .enumerate()
             .filter_map(|(index, entry)| {
                 (library_filename_matches(&entry.asset.display_name, &terms)
-                    && self
-                        .photo_filter
-                        .matches(entry.review(), entry.asset.metadata.edited)
+                    && self.photo_filter.matches(&entry.asset.metadata)
                     && !self.hides_raw_companion(&entry.asset.id))
                 .then_some(index)
             })
             .collect()
+    }
+
+    /// The days the photos were taken on, for the date filter to offer. A day
+    /// can repeat, but not for photos in a row, which sorting by date makes
+    /// of most repeats.
+    pub(super) fn photo_days(&self) -> Vec<jiff::civil::Date> {
+        let mut days: Vec<_> = self
+            .entries
+            .iter()
+            .filter_map(|entry| entry.asset.metadata.day)
+            .collect();
+        days.dedup();
+        days
     }
 
     /// The photo before or after `asset` in the library grid's order, which

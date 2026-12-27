@@ -12,15 +12,16 @@ use crate::pipeline::{
     CAPTURE_EDGE_MASK_REACH, CAPTURE_MASK_BLUR_REACH, CAPTURE_PREPARE_REACH,
     CAPTURE_SHARPEN_SUPPORT, CA_WINDOW_RADIUS, CHROMATIC_ABERRATION_SUPPORT,
     COLOR_DENOISE_SCALE_REACH, COLOR_MIXER_SUPPORT, GLOBAL_TEMPERATURE_LIMIT,
-    GLOBAL_TINT_OFFSET_LIMIT, HAZE_BOX_SUPPORT, HAZE_GUIDE_SUPPORT, MAX_EFFECT_COMPONENTS,
-    MAX_LOCAL_MASKS, MAX_POINT_COLORS, MAX_POINT_CURVE_POINTS, MAX_RESOLUTION_SCALE,
-    TONE_GUIDE_CELL_SIZE, TONE_GUIDE_SUPPORT,
+    GLOBAL_TINT_OFFSET_LIMIT, HAZE_BOX_SUPPORT, HAZE_GUIDE_SUPPORT, MASK_DENOISE_LEVEL_REACH,
+    MASK_DENOISE_SUPPORT, MAX_EFFECT_COMPONENTS, MAX_LOCAL_MASKS, MAX_POINT_COLORS,
+    MAX_POINT_CURVE_POINTS, MAX_RESOLUTION_SCALE, TONE_GUIDE_CELL_SIZE, TONE_GUIDE_SUPPORT,
 };
 use anyhow::{anyhow, Context, Result};
 use bytemuck::{Pod, Zeroable};
 use calibraw_core::color_math::{linear_srgb_to_oklab, srgb_decode};
 use calibraw_core::luts::{CubeLut, LutId, ResolvedLook};
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -395,6 +396,9 @@ struct SceneAdjustmentBounds {
     guide: Option<DispatchRect>,
     prepare: Option<DispatchRect>,
     tone: Option<DispatchRect>,
+    /// Each noise reduction level of masks, whose result the later ones and
+    /// the scene preparation read around the pixels they cover.
+    mask_denoise: [Option<DispatchRect>; MASK_DENOISE_LEVELS],
 }
 
 /// What the passes up to the creative pass's input cover; `None` for the whole
@@ -515,14 +519,27 @@ impl<'a> PipelineOptions<'a> {
 }
 
 impl StageIndices {
-    /// The output stage up to the scene effects: scene preparation and tone
-    /// into the second work texture, then only the passes `params` give work
+    /// The noise reduction levels of masks that `params` runs in `tier`.
+    fn mask_denoise_passes(&self, params: &GpuParams, tier: RenderTier) -> Range<usize> {
+        let start = self.mask_denoise_start_index
+            + match tier {
+                RenderTier::Final => 0,
+                RenderTier::Draft => MASK_DENOISE_LEVELS,
+            };
+        start..start + params.mask_denoise_levels()
+    }
+
+    /// The output stage up to the scene effects: the noise reduction of masks,
+    /// scene preparation and tone into the second work texture, then only the
+    /// passes `params` give work
     /// to. The mask tone pass moves the image to the first work texture and
     /// the scene effects pass, which reads it there, back to the second. A
     /// pass left out would have copied its input unchanged, so the image is
     /// the same wherever it ends. Returns whether that is the second work
     /// texture.
     fn visit_scene_adjustments(&self, params: &GpuParams, mut visit: impl FnMut(usize)) -> bool {
+        self.mask_denoise_passes(params, params.render_tier())
+            .for_each(&mut visit);
         visit(self.adjustment_prepare_pass_index);
         visit(self.adjustment_tone_pass_index);
         if !params.needs_intermediate_adjustment_passes() {
@@ -580,6 +597,13 @@ impl StageIndices {
             (start..start + CAPTURE_DECONVOLUTION_ENTRIES.len()).for_each(&mut visit);
         }
         self.visit_scene_adjustments(params, &mut visit);
+        // A drag starts or ends in the other tier, which should not wait then.
+        let other_tier = match params.render_tier() {
+            RenderTier::Final => RenderTier::Draft,
+            RenderTier::Draft => RenderTier::Final,
+        };
+        self.mask_denoise_passes(params, other_tier)
+            .for_each(&mut visit);
         for map in FullImageMap::ALL {
             if params.needs_full_image_map(map) {
                 let passes = self.full_image_map_passes(map);
@@ -2751,8 +2775,28 @@ impl RawGpuPipeline {
         params: &GpuParams,
         bounds: SceneAdjustmentBounds,
     ) -> bool {
+        let denoise_levels = params.mask_denoise_levels();
         self.indices.visit_scene_adjustments(params, |index| {
-            let rect = if index == self.indices.adjustment_prepare_pass_index {
+            if index == self.indices.adjustment_prepare_pass_index && denoise_levels > 0 {
+                let pass = &self.passes[index];
+                self.dispatch_program(
+                    encoder,
+                    pass,
+                    &pass.pipeline.entry,
+                    &self
+                        .effect_inputs
+                        .bind_group(InputBoundPass::ScenePreparationDenoised),
+                    bounds.prepare,
+                );
+                return;
+            }
+            let denoise_level = index
+                .checked_sub(self.indices.mask_denoise_start_index)
+                .filter(|pass| *pass < MASK_DENOISE_ENTRIES.len())
+                .map(|pass| pass % MASK_DENOISE_LEVELS);
+            let rect = if let Some(level) = denoise_level {
+                bounds.mask_denoise[level]
+            } else if index == self.indices.adjustment_prepare_pass_index {
                 bounds.prepare
             } else if index == self.indices.adjustment_tone_pass_index
                 || index == self.indices.adjustment_local_tone_pass_index
@@ -3009,14 +3053,19 @@ impl RawGpuPipeline {
             (x + width).div_ceil(cell) + 1 - first_x,
             (y + height).div_ceil(cell) + 1 - first_y,
         ];
+        let prepare = self.expand_local_rect(tone, CAPTURE_SHARPEN_SUPPORT);
         SceneAdjustmentBounds {
             guide: Some(self.dispatch_bands.rect_for(
                 guide,
                 self.width.div_ceil(cell) + 1,
                 self.height.div_ceil(cell) + 1,
             )),
-            prepare: rect(self.expand_local_rect(tone, CAPTURE_SHARPEN_SUPPORT)),
+            prepare: rect(prepare),
             tone: rect(tone),
+            mask_denoise: std::array::from_fn(|level| {
+                let later: u32 = MASK_DENOISE_LEVEL_REACH[level + 1..].iter().sum();
+                rect(self.expand_local_rect(prepare, HAZE_GUIDE_SUPPORT + later))
+            }),
         }
     }
 
@@ -3056,7 +3105,12 @@ impl RawGpuPipeline {
         } else {
             0
         };
-        Some(self.expand_local_rect(tone, CAPTURE_SHARPEN_SUPPORT + haze_pad))
+        let denoise_pad = if params.mask_denoise_levels() > 0 {
+            MASK_DENOISE_SUPPORT
+        } else {
+            0
+        };
+        Some(self.expand_local_rect(tone, CAPTURE_SHARPEN_SUPPORT + haze_pad + denoise_pad))
     }
 
     /// What the Creative and View parts of an export tile read around the

@@ -1,7 +1,7 @@
 //! The rows that choose how ratings use XMP files, where the platform offers
 //! them (`PlatformCaps::xmp_reviews`).
 
-use super::Settings;
+use super::{Setting, Settings};
 use crate::app::CalibRawApp;
 use crate::i18n::tr;
 use crate::sidecar::xmp_review::{XmpReviewSync, XmpSidecarName};
@@ -10,17 +10,12 @@ use eframe::egui::Ui;
 const FIELD_WIDTH: f32 = 220.0;
 
 impl Settings {
-    pub(super) fn show_xmp_reviews(ui: &mut Ui, app: &mut CalibRawApp) {
-        moduwu_design::strong_with_help(
-            ui,
-            tr("Ratings in XMP files"),
-            tr("Shares star ratings and pick and reject flags with apps such as Lightroom, darktable and digiKam through the XMP files beside your photos."),
-        );
+    pub(super) fn show_xmp_reviews(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
         let mut settings = app.preferences.xmp_review;
         moduwu_design::form_combo_with_help(
             ui,
-            tr("Use XMP"),
-            "settings-xmp-review-sync",
+            tr(setting.label),
+            setting.key,
             sync_label(settings.sync),
             FIELD_WIDTH,
             sync_description(settings.sync),

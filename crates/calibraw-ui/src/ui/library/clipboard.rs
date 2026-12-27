@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::photo_label::photo_name;
 
 pub(super) fn image_paste_summary(
     mode: ImageClipboardMode,
@@ -75,46 +76,56 @@ pub(super) fn image_paste_summary(
 fn copy_asset_to_destination(
     asset: &LibraryAsset,
     destination: &LibraryTransferDestination,
+    all_versions: bool,
     platform: &dyn Platform,
 ) -> Result<ImportedLibraryAsset, String> {
     let materialized = materialize_library_asset(asset, platform)?;
-    let result = import_materialized_library_asset(&materialized, destination, platform).and_then(
-        |imported| {
-            if let Err(error) = preserve_imported_thumbnail(asset, &imported, platform) {
-                rollback_imported_library_asset(imported, platform);
-                Err(error)
-            } else {
-                Ok(imported)
-            }
-        },
-    );
+    let result =
+        import_materialized_library_asset(&materialized, destination, all_versions, platform)
+            .and_then(|imported| {
+                if let Err(error) = preserve_imported_thumbnail(asset, &imported, platform) {
+                    rollback_imported_library_asset(imported, platform);
+                    Err(error)
+                } else {
+                    Ok(imported)
+                }
+            });
     materialized.cleanup();
     result
 }
 
+/// Copied photos become new photos, each with the edits it was copied with.
+/// Cut photo files move with all their versions, whichever were cut.
 pub(super) fn run_image_paste(
-    clipboard: ImageClipboard,
+    mut clipboard: ImageClipboard,
     destination: LibraryTransferDestination,
     platform: &dyn Platform,
 ) -> AssetTransferCompletion {
     let mode = clipboard.mode;
+    let moves = mode == ImageClipboardMode::Cut;
+    if moves {
+        let mut files = HashSet::new();
+        clipboard
+            .assets
+            .retain(|asset| files.insert(LibraryAssetId::from(&asset.locator.with_copy(None))));
+    }
     let total = clipboard.assets.len();
     let mut completed = 0usize;
     let mut errors = Vec::new();
     let mut remaining = clipboard.assets.clone();
 
     for asset in clipboard.assets {
-        if mode == ImageClipboardMode::Cut && asset_is_at_destination(&asset, &destination) {
+        if moves && asset_is_at_destination(&asset, &destination) {
             completed += 1;
             remaining.retain(|candidate| candidate.id != asset.id);
             continue;
         }
         let result =
-            copy_asset_to_destination(&asset, &destination, platform).and_then(|imported| {
-                if mode != ImageClipboardMode::Cut {
+            copy_asset_to_destination(&asset, &destination, moves, platform).and_then(|imported| {
+                if !moves {
                     return Ok(());
                 }
-                if let Err(error) = remove_library_asset(&asset) {
+                if let Err(error) = remove_moved_photo(&asset) {
                     rollback_imported_library_asset(imported, platform);
                     Err(error)
                 } else {
@@ -127,7 +138,7 @@ pub(super) fn run_image_paste(
                 completed += 1;
                 remaining.retain(|candidate| candidate.id != asset.id);
             }
-            Err(error) => errors.push(format!("{}: {error}", asset.display_name)),
+            Err(error) => errors.push(format!("{}: {error}", photo_name(&asset.locator))),
         }
     }
 
@@ -137,7 +148,7 @@ pub(super) fn run_image_paste(
     };
 
     let result = image_paste_summary(mode, total, completed, &destination_label, errors);
-    let remaining_clipboard = if mode == ImageClipboardMode::Cut && !remaining.is_empty() {
+    let remaining_clipboard = if moves && !remaining.is_empty() {
         Some(ImageClipboard {
             mode,
             assets: remaining,
@@ -147,7 +158,7 @@ pub(super) fn run_image_paste(
     };
     AssetTransferCompletion {
         result,
-        clear_clipboard: mode == ImageClipboardMode::Cut && remaining_clipboard.is_none(),
+        clear_clipboard: moves && remaining_clipboard.is_none(),
         remaining_clipboard,
     }
 }
@@ -161,11 +172,11 @@ pub(super) fn run_duplicate_assets(
     let mut errors = Vec::new();
     for asset in assets {
         let result = duplicate_destination(&asset).and_then(|destination| {
-            copy_asset_to_destination(&asset, &destination, platform).map(|_| ())
+            copy_asset_to_destination(&asset, &destination, false, platform).map(|_| ())
         });
         match result {
             Ok(()) => completed += 1,
-            Err(error) => errors.push(format!("{}: {error}", asset.display_name)),
+            Err(error) => errors.push(format!("{}: {error}", photo_name(&asset.locator))),
         }
     }
     let one = total == 1;
@@ -214,7 +225,7 @@ pub(super) fn start_duplicate_assets(
     app.library.status = if total == 1 {
         tr_fmt(
             "Duplicating {display_name}…",
-            &[("display_name", &assets[0].display_name)],
+            &[("display_name", &photo_name(&assets[0].locator))],
         )
     } else {
         tr_fmt("Duplicating {total} selected images…", &[("total", &total)])

@@ -41,8 +41,6 @@ const LOCAL_TONE_CURVES: [(&str, &str); 4] = [
 const LOCAL_EXPOSURE_RANGE_EV: f32 = 4.0;
 /// Local adjustments without an equivalent, with their neutral values.
 const UNSUPPORTED_LOCAL_SETTINGS: &[(&str, f32)] = &[
-    ("LocalSharpness", 0.0),
-    ("LocalLuminanceNoise", 0.0),
     ("LocalMoire", 0.0),
     ("LocalDefringe", 0.0),
     ("LocalGrain", 0.0),
@@ -310,11 +308,19 @@ fn local_adjustments(
             &mut adjustments.clarity,
         ),
         (&["LocalDehaze"], &mut adjustments.dehaze),
+        (&["LocalSharpness"], &mut adjustments.sharpness),
     ] {
         if let Some(value) = properties.first_number(keys, warnings) {
             *target = (value * 100.0).clamp(-100.0, 100.0);
         }
     }
+
+    // Below zero it takes some of the photo's own noise reduction back, which
+    // CalibRaw's masks cannot.
+    let noise = properties
+        .number("LocalLuminanceNoise", warnings)
+        .unwrap_or(0.0);
+    adjustments.luminance_denoise = (noise * 100.0).clamp(0.0, 100.0);
 
     let targets = [
         &mut adjustments.tone_curve,
@@ -341,9 +347,10 @@ fn local_adjustments(
         );
     }
 
-    if UNSUPPORTED_LOCAL_SETTINGS
-        .iter()
-        .any(|(key, neutral)| properties.differs(key, *neutral))
+    if noise < 0.0
+        || UNSUPPORTED_LOCAL_SETTINGS
+            .iter()
+            .any(|(key, neutral)| properties.differs(key, *neutral))
     {
         warnings.push(format!(
             "Some local adjustments of the mask “{mask_name}” were not imported."

@@ -10,6 +10,7 @@ use crate::export_folders::EditInFolder;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::OutputColorSpace;
 use crate::platform::EditInSupport;
+use crate::sidecar::PhotoFile;
 
 /// How long a file stays in the app-cache Edit In folder after it last
 /// changed. Counting from the last change keeps an image an editor saved over
@@ -89,14 +90,14 @@ impl CalibRawApp {
     pub(crate) fn edit_library_photo_in(
         &mut self,
         frame: &eframe::Frame,
-        photo: PathBuf,
+        photo: PhotoFile,
         target: EditInTarget,
     ) {
         if target.sends_original() {
-            self.open_in_editor(&target, &photo);
+            self.open_in_editor(&target, photo.path());
             return;
         }
-        let directory = match self.edit_in_directory(&photo) {
+        let directory = match self.edit_in_directory(photo.path()) {
             Ok(directory) => directory,
             Err(error) => {
                 self.report_error(ErrorKind::EditIn, error);
@@ -104,7 +105,7 @@ impl CalibRawApp {
             }
         };
         let settings = self.preferences.edit_in.export_settings();
-        let stem = edit_in_stem(&photo);
+        let stem = edit_in_stem(photo.path());
         self.start_library_export_jobs(
             vec![(
                 photo,

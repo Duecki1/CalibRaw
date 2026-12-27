@@ -11,6 +11,7 @@ use super::*;
 use crate::export_folders::PublishedExportLocation;
 use crate::i18n::{tr, tr_fmt};
 use crate::platform::{FolderPick, PhotoFolderAccess, PublishFolder};
+use crate::sidecar::{LibraryPhoto, PhotoFile, SidecarTarget, VirtualCopy};
 
 impl CalibRawApp {
     /// The Export folder setting where exports are published; always the
@@ -132,39 +133,51 @@ impl CalibRawApp {
         }
     }
 
-    /// The open photo's media-library URI and name.
-    pub(super) fn open_library_photo(&self) -> Option<(&str, &str)> {
+    /// The open photo, when it is in a folder.
+    pub(crate) fn open_folder_photo(&self) -> Option<&PhotoFile> {
         match self.persistence.sidecar_target.as_ref()? {
-            crate::sidecar::SidecarTarget::Android {
-                raw_uri,
-                display_name,
-            } => Some((raw_uri, display_name)),
-            crate::sidecar::SidecarTarget::Desktop { .. } => None,
+            SidecarTarget::Desktop(photo) => Some(photo),
+            SidecarTarget::Android(_) => None,
         }
     }
 
-    /// The folder an export of `photo` (its media-library URI and name)
-    /// goes to for `location`, and why it is not the one `location` asks for
+    /// The virtual copy that is open; `None` for a photo's own edits.
+    pub(crate) fn open_virtual_copy(&self) -> Option<VirtualCopy> {
+        self.persistence.sidecar_target.as_ref()?.copy()
+    }
+
+    /// The open photo, when it is in the media library.
+    pub(super) fn open_library_photo(&self) -> Option<&LibraryPhoto> {
+        match self.persistence.sidecar_target.as_ref()? {
+            SidecarTarget::Android(photo) => Some(photo),
+            SidecarTarget::Desktop(_) => None,
+        }
+    }
+
+    /// The folder an export of `photo` goes to for `location`, and why it is not the one `location` asks for
     /// when it cannot be. A photo in CalibRaw's own library goes to the
     /// CalibRaw folder by design: the library is hidden from galleries, and
     /// the folder it was copied from is unknown.
     pub(super) fn resolve_publish_folder(
         &self,
         location: &TaskLocation,
-        photo: Option<(&str, &str)>,
+        photo: Option<&LibraryPhoto>,
     ) -> (PublishFolder, Option<String>) {
         match location {
             TaskLocation::CalibRawFolder => (PublishFolder::MediaStore, None),
             TaskLocation::Picked(folder) => (PublishFolder::Picked(folder.clone()), None),
             TaskLocation::PhotoFolder => {
-                let Some((uri, name)) = photo else {
+                let Some(photo) = photo else {
                     return (PublishFolder::MediaStore, None);
                 };
-                match self.platform.photo_folder_access(uri, name) {
+                match self
+                    .platform
+                    .photo_folder_access(&photo.raw_uri, &photo.display_name)
+                {
                     PhotoFolderAccess::Writable => (
                         PublishFolder::BesidePhoto {
-                            photo_uri: uri.to_owned(),
-                            photo_name: name.to_owned(),
+                            photo_uri: photo.raw_uri.clone(),
+                            photo_name: photo.display_name.clone(),
                         },
                         None,
                     ),

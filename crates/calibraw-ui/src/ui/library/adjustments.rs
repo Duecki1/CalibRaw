@@ -2,6 +2,7 @@ use super::*;
 use crate::i18n::{tr, tr_fmt};
 
 use crate::app::{EditTransfer, EditTransferOrigin, ErrorKind, PresetAmount};
+use crate::photo_label::photo_name;
 use crate::sidecar::AdjustmentPasteMode;
 
 pub(super) fn copy_adjustments(
@@ -29,7 +30,7 @@ pub(super) fn copy_adjustments(
                     app.library.install_adjustment_clipboard(edits, selection);
                     tr_fmt(
                         "Copied adjustments from {display_name}",
-                        &[("display_name", &asset.display_name)],
+                        &[("display_name", &photo_name(&asset.locator))],
                     )
                 }
                 Err(error) => {
@@ -64,7 +65,7 @@ pub(super) fn inspect_adjustment_paste(
                         edited_count +=
                             usize::from(crate::sidecar::edit_state_has_adjustments(&edits))
                     }
-                    Err(error) => failures.push(format!("{}: {error}", asset.display_name)),
+                    Err(error) => failures.push(format!("{}: {error}", photo_name(&asset.locator))),
                 }
             }
             (assets, edited_count, failures)
@@ -195,7 +196,7 @@ pub(super) fn start_transfer(
                     }
                     Err(error) => outcome
                         .failures
-                        .push(format!("{}: {error}", asset.display_name)),
+                        .push(format!("{}: {error}", photo_name(&asset.locator))),
                 }
             }
             finish_library_edit_transfer(app, transfer.verb(), total, outcome, ctx);
@@ -216,7 +217,7 @@ pub(super) fn reset_adjustments(
     if current.is_some() {
         // Queue the last edit before clearing its save target. The reset job
         // starts once the writer has finished, even on a slow provider.
-        app.detach_for_adjustment_reset();
+        app.detach_open_photo();
     }
     let camera_match = app.camera_match_enabled();
     let platform = Arc::clone(&app.platform);
@@ -232,11 +233,11 @@ pub(super) fn reset_adjustments(
                 let is_current = current.as_ref().is_some_and(|open| open.id == asset.id);
                 let time = editing_time.filter(|_| is_current);
                 let reset = match &asset.locator {
-                    LibraryLocator::Desktop(path) => {
-                        crate::sidecar::reset_desktop_adjustments(path, time, camera_match)
+                    SidecarTarget::Desktop(photo) => {
+                        crate::sidecar::reset_desktop_adjustments(photo, time, camera_match)
                     }
-                    LibraryLocator::Android { uri } => platform
-                        .reset_adjustments(uri, &asset.display_name, time, camera_match)
+                    SidecarTarget::Android(photo) => platform
+                        .reset_adjustments(photo, time, camera_match)
                         .map(|()| true),
                 };
                 // Restore the editor's save target, including after a failed provider write.
@@ -248,7 +249,7 @@ pub(super) fn reset_adjustments(
                         changed += usize::from(reset);
                         cleared.push(asset);
                     }
-                    Err(error) => failures.push(format!("{}: {error}", asset.display_name)),
+                    Err(error) => failures.push(format!("{}: {error}", photo_name(&asset.locator))),
                 }
             }
             (changed, failures, cleared, reopen)
@@ -262,17 +263,7 @@ pub(super) fn reset_adjustments(
             app.library.refresh(ctx);
             app.library.report(reset_status(total, changed, &failures));
             if let Some(asset) = reopen {
-                match &asset.locator {
-                    LibraryLocator::Desktop(path) => {
-                        app.reload_desktop_library_document_after_reset(path.clone(), frame)
-                    }
-                    LibraryLocator::Android { uri } => app
-                        .reload_android_library_document_after_reset(
-                            uri,
-                            &asset.display_name,
-                            crate::app::ReloadAfter::Reset,
-                        ),
-                }
+                app.reload_library_photo(asset.locator, crate::app::ReloadAfter::Reset, frame);
             }
         },
     );
@@ -295,7 +286,7 @@ pub(crate) fn apply_imported_edit(
             ErrorKind::EditImport,
             tr_fmt(
                 "{name} is no longer in the library, so the edit was not imported.",
-                &[("name", &asset.display_name)],
+                &[("name", &photo_name(&asset.locator))],
             ),
         );
         return false;
@@ -308,10 +299,10 @@ pub(crate) fn apply_imported_edit(
         return false;
     }
     let bytes = match &asset.locator {
-        LibraryLocator::Desktop(path) => {
-            std::fs::metadata(path).ok().map(|metadata| metadata.len())
-        }
-        LibraryLocator::Android { .. } => Some(asset.metadata.bytes),
+        SidecarTarget::Desktop(photo) => std::fs::metadata(photo.path())
+            .ok()
+            .map(|metadata| metadata.len()),
+        SidecarTarget::Android(_) => Some(asset.metadata.bytes),
     };
     if package.photo().matches(&asset.display_name, bytes) {
         restore_imported_edit(app, asset, package.into_sidecar(), frame);
@@ -348,7 +339,7 @@ fn restore_imported_edit(
     if current {
         // Queue the last edit before clearing its save target, as Reset
         // adjustments does.
-        app.detach_for_adjustment_reset();
+        app.detach_open_photo();
     }
     let start = sidecar.start.map_or(
         crate::sidecar::SidecarStart::Keep,
@@ -360,13 +351,13 @@ fn restore_imported_edit(
         frame,
         move || {
             let restored = match &asset.locator {
-                LibraryLocator::Desktop(path) => {
-                    crate::sidecar::restore_desktop_edits(path, edits, start, editing_time)
+                SidecarTarget::Desktop(photo) => {
+                    crate::sidecar::restore_desktop_edits(photo, edits, start, editing_time)
                         .map(|_| ())
                         .map_err(|error| error.to_string())
                 }
-                LibraryLocator::Android { uri } => {
-                    platform.restore_edits(uri, &asset.display_name, edits, start, editing_time)
+                SidecarTarget::Android(photo) => {
+                    platform.restore_edits(photo, edits, start, editing_time)
                 }
             };
             (asset, restored)
@@ -379,7 +370,7 @@ fn restore_imported_edit(
                 Ok(()) => {
                     app.library.report(tr_fmt(
                         "Imported the edit of {name}.",
-                        &[("name", &asset.display_name)],
+                        &[("name", &photo_name(&asset.locator))],
                     ));
                 }
                 Err(error) => app.report_error(
@@ -389,17 +380,7 @@ fn restore_imported_edit(
             }
             // Restore the editor's save target, including after a failed write.
             if current {
-                match &asset.locator {
-                    LibraryLocator::Desktop(path) => {
-                        app.reload_desktop_library_document_after_reset(path.clone(), frame)
-                    }
-                    LibraryLocator::Android { uri } => app
-                        .reload_android_library_document_after_reset(
-                            uri,
-                            &asset.display_name,
-                            crate::app::ReloadAfter::EditImport,
-                        ),
-                }
+                app.reload_library_photo(asset.locator, crate::app::ReloadAfter::EditImport, frame);
             }
         },
     );

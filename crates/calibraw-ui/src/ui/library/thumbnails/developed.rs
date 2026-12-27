@@ -4,8 +4,9 @@
 //! loading wave over it.
 
 use super::*;
-use crate::app::{EditedPhoto, EditedRender, EditedRenderJob, SavedEditsSettings};
+use crate::app::{EditedRender, EditedRenderJob, SavedEditsSettings};
 use crate::i18n::{tr, tr_fmt};
+use crate::photo_label::photo_name;
 
 /// Failures a report names one by one; the rest are counted.
 const LISTED_FAILURES: usize = 5;
@@ -21,7 +22,7 @@ pub(in crate::ui::library) struct DevelopedRenders {
     failures: Vec<String>,
     /// Each photo and error reported this session. A failed render is tried
     /// again on every scan; a failure already reported is not reported again.
-    reported: HashSet<(LibraryLocator, String)>,
+    reported: HashSet<(LibraryAssetId, String)>,
     /// Tells the textures of rendered thumbnails apart.
     revision: u64,
 }
@@ -39,18 +40,6 @@ impl DevelopedRenders {
     pub(in crate::ui::library) fn cancel(&self) {
         for running in &self.running {
             running.cancel.store(true, Ordering::Release);
-        }
-    }
-}
-
-impl LibraryAsset {
-    fn edited_photo(&self) -> EditedPhoto {
-        match &self.locator {
-            LibraryLocator::Desktop(path) => EditedPhoto::File(path.clone()),
-            LibraryLocator::Android { uri } => EditedPhoto::MediaLibrary {
-                uri: uri.clone(),
-                display_name: self.display_name.clone(),
-            },
         }
     }
 }
@@ -132,7 +121,7 @@ impl LibraryState {
         let generation = self.generation.load(Ordering::Acquire);
         let asset = &self.entries[index].asset;
         let asset_id = asset.id.clone();
-        let photo = asset.edited_photo();
+        let photo = asset.locator.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
         let platform = Arc::clone(&self.platform);
@@ -246,11 +235,11 @@ impl LibraryState {
         if self
             .developed
             .reported
-            .insert((entry.asset.locator.clone(), error.clone()))
+            .insert((entry.asset.id.clone(), error.clone()))
         {
             self.developed
                 .failures
-                .push(format!("{}: {error}", entry.asset.display_name));
+                .push(format!("{}: {error}", photo_name(&entry.asset.locator)));
         }
         entry.edits = ThumbnailEdits::Failed(error);
     }

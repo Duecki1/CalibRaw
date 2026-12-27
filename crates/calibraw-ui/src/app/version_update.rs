@@ -134,7 +134,7 @@ pub(crate) fn show_version_check_privacy(
                 "CalibRaw requests release metadata with User-Agent CalibRaw/{version}; it never downloads or installs updates automatically.",
                 &[("version", &env!("CARGO_PKG_VERSION"))],
             ));
-            ui.label(tr("You can change this permission in Settings → Updates. GitHub handles connection data under its privacy policy."));
+            ui.label(tr("You can change this permission in Settings → About. GitHub handles connection data under its privacy policy."));
             if let Some(permission) = current_permission {
                 ui.small(tr_fmt(
                     "Current permission: {permission}",

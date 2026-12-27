@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::sidecar::SidecarTarget;
 use document_load::{prepare_ahead_of_open, AheadOfOpen};
 use document_load::{
     run_document_load, sidecar_migrated_notice, CameraProfileSettings, DocumentLoadJob,
@@ -20,23 +21,20 @@ pub(super) fn remove_temporary_raw(path: &std::path::Path) {
 }
 
 pub(super) fn load_sidecar_for_target(
-    target: &crate::sidecar::SidecarTarget,
+    target: &SidecarTarget,
     platform: &dyn Platform,
 ) -> Result<Option<crate::sidecar::LoadedSidecar>, crate::sidecar::SidecarError> {
     match target {
-        crate::sidecar::SidecarTarget::Desktop { raw_path } => {
-            crate::sidecar::load_desktop(raw_path)
-        }
-        crate::sidecar::SidecarTarget::Android {
-            raw_uri,
-            display_name,
-        } => platform.load_sidecar(raw_uri, display_name),
+        SidecarTarget::Desktop(file) => crate::sidecar::load_desktop(file),
+        SidecarTarget::Android(photo) => platform.load_sidecar(photo),
     }
 }
 
-pub(super) fn raw_cache_key_for_target(target: &crate::sidecar::SidecarTarget) -> String {
+/// Names the photo file, whose decode its virtual copies share.
+pub(super) fn raw_cache_key_for_target(target: &SidecarTarget) -> String {
     match target {
-        crate::sidecar::SidecarTarget::Desktop { raw_path } => {
+        SidecarTarget::Desktop(file) => {
+            let raw_path = file.path();
             let metadata = std::fs::metadata(raw_path).ok();
             let bytes = metadata
                 .as_ref()
@@ -49,9 +47,7 @@ pub(super) fn raw_cache_key_for_target(target: &crate::sidecar::SidecarTarget) -
                 .unwrap_or_default();
             format!("desktop:{}:{bytes}:{modified}", raw_path.display())
         }
-        crate::sidecar::SidecarTarget::Android { raw_uri, .. } => {
-            format!("android:{raw_uri}")
-        }
+        SidecarTarget::Android(photo) => format!("android:{}", photo.raw_uri),
     }
 }
 

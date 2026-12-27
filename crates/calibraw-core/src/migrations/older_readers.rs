@@ -47,8 +47,8 @@
 //!   Glow those readers know, without Self-illuminating, which they read as on.
 //! - Readers of schema 13 (v1.6.1) cannot decode the Glow's Shape style
 //!   and would apply a lens profile in place of a built-in lens correction.
-//!   They ignore a mask's Vibrance and would save the edit without it. Edits
-//!   with any of these are written with schema 14.
+//!   They ignore a mask's Vibrance and Detail card and would save the edit
+//!   without them. Edits with any of these are written with schema 14.
 //! - Every reader up to v1.6.1 ignores what the library leaves to a photo's
 //!   first open (`LensSource::Automatic`, `ExposureParams::detail_pending`):
 //!   it applies the matched lens profile and keeps the detail settings as
@@ -94,8 +94,9 @@ pub(crate) const V10_SCHEMA_VERSION: u32 = 10;
 pub(crate) const V11_SCHEMA_VERSION: u32 = 11;
 /// Last schema without fitted Camera Match white-balance gains.
 pub(crate) const V12_SCHEMA_VERSION: u32 = 12;
-/// Last schema without the Glow's Shape style and a mask's Vibrance, and whose
-/// Color Mixer Hue pushes the colours ahead of a move, read by v1.6.1.
+/// Last schema without the Glow's Shape style and a mask's Vibrance and Detail
+/// card, and whose Color Mixer Hue pushes the colours ahead of a move, read by
+/// v1.6.1.
 pub(crate) const V13_SCHEMA_VERSION: u32 = 13;
 /// Last schema whose scene depth used the retired depth/normal models and
 /// legacy XY-encoded normals without a `normals_encoding` tag.
@@ -172,9 +173,9 @@ pub(crate) fn serialize_color_range<S: Serializer>(
 /// decodes, need schema 11. Protected Highlights requires schema 12 and
 /// fitted Camera Match gains schema 13. Local Color Mixer Hue, the Glow's
 /// Shape style and a built-in lens correction, which no earlier reader
-/// decodes, and a mask's Vibrance, which earlier readers drop, need schema 14,
-/// scene depth from the current model schema 15 and Depth Range masks that
-/// select by distance `current`.
+/// decodes, and a mask's Vibrance and Detail card, which earlier readers drop,
+/// need schema 14, scene depth from the current model schema 15 and Depth Range
+/// masks that select by distance `current`.
 pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
     let masks = &edits.masks;
     let uses_effect = |effects: &[MaskEffect]| {
@@ -204,10 +205,13 @@ pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
     if shaped_glow
         || super::mixer_hue::uses(edits, MixerHueResponse::Local)
         || edits.lens.source == LensSource::Embedded
-        || masks
-            .masks
-            .iter()
-            .any(|mask| mask.adjustments.vibrance != 0.0)
+        || masks.masks.iter().any(|mask| {
+            let adjustments = &mask.adjustments;
+            adjustments.vibrance != 0.0
+                || adjustments.luminance_denoise != 0.0
+                || adjustments.color_denoise != 0.0
+                || adjustments.sharpness != 0.0
+        })
     {
         return V14_SCHEMA_VERSION;
     }

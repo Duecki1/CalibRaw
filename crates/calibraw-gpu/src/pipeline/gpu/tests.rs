@@ -345,6 +345,7 @@ fn assert_planned_programs(pipeline: &RawGpuPipeline) {
             indices.raster_highlight_pass_index,
             "raster_highlight_reconstruct",
         ),
+        (indices.mask_denoise_start_index, "mask_denoise_step_1"),
     ] {
         assert_eq!(entry(index), expected, "pass {index}");
     }

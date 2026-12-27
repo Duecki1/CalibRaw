@@ -9,6 +9,7 @@ use super::*;
 use crate::app::{PeopleChoices, PeopleEdit, PersonThumbnail};
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::PersonPart;
+use crate::sidecar::SidecarTarget;
 use calibraw_ai::models::people::{
     spawn_people_mask, PeopleAnalysis, PeopleAnalysisFile, PeopleMaskProgress, PeopleMaskRequest,
     PeopleMaskWorkerRequest, PeopleModels, PeopleSegmentation, PeopleSource, PeopleTarget,
@@ -536,16 +537,13 @@ impl CalibRawApp {
         target: &crate::sidecar::SidecarTarget,
     ) -> Option<PathBuf> {
         match target {
-            crate::sidecar::SidecarTarget::Desktop { raw_path } => self
+            SidecarTarget::Desktop(photo) => self
                 .caps()
                 .has_folders()
-                .then(|| crate::sidecar::people_analysis_path_for_raw(raw_path)),
-            crate::sidecar::SidecarTarget::Android {
-                raw_uri,
-                display_name,
-            } => self
+                .then(|| crate::sidecar::people_analysis_path_for_raw(photo)),
+            SidecarTarget::Android(photo) => self
                 .platform
-                .people_analysis_path(raw_uri, display_name)
+                .people_analysis_path(photo)
                 .map_err(|error| log::warn!("{error}"))
                 .ok(),
         }

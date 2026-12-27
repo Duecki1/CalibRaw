@@ -1,4 +1,4 @@
-//! The "Close other cards when opening a card" preference, shared by the two
+//! The "Open one card at a time" preference, shared by the two
 //! kinds of foldable sidebar card: adjustment cards and effect cards. The
 //! groups of the Presets panel are cards here too, with a preference of their
 //! own that the panel applies before it draws them.

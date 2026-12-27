@@ -539,6 +539,7 @@ impl CalibRawApp {
             foreground_operation: None,
             android: AndroidState {
                 picker_pending: false,
+                requested_photo: None,
                 library_open: None,
                 companion_publishes: Vec::new(),
                 pending_android_library_reload: None,

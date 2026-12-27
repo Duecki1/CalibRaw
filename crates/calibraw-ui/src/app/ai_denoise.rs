@@ -1,6 +1,7 @@
 use super::worker::megabytes_detail;
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::sidecar::SidecarTarget;
 use calibraw_ai::models::denoise::{AiDenoiseJob, AiDenoiseProgress};
 use calibraw_ai::{AiDownloads, AiFeature};
 use std::{
@@ -31,16 +32,13 @@ impl CalibRawApp {
     ) -> Option<PathBuf> {
         match target {
             // Folder storage keeps the result beside the RAW.
-            crate::sidecar::SidecarTarget::Desktop { raw_path } => self
+            SidecarTarget::Desktop(photo) => self
                 .caps()
                 .has_folders()
-                .then(|| crate::sidecar::ai_denoise_path_for_raw(raw_path)),
-            crate::sidecar::SidecarTarget::Android {
-                raw_uri,
-                display_name,
-            } => self
+                .then(|| crate::sidecar::ai_denoise_path_for_raw(photo)),
+            SidecarTarget::Android(photo) => self
                 .platform
-                .ai_denoise_result_path(raw_uri, display_name)
+                .ai_denoise_result_path(photo)
                 .map_err(|error| log::warn!("{error}"))
                 .ok(),
         }

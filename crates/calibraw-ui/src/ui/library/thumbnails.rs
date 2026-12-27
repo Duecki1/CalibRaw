@@ -81,39 +81,32 @@ impl LibraryState {
     /// The thumbnail of `photo` with its saved crop, where the library has it.
     pub(crate) fn photo_thumbnail(
         &mut self,
-        photo: &LibraryLocator,
+        photo: &SidecarTarget,
         context: &egui::Context,
     ) -> Option<Thumbnail> {
-        let (texture, size, _) = match photo {
-            LibraryLocator::Desktop(path) => self.desktop_loading_thumbnail_for_path(path, context),
-            LibraryLocator::Android { uri } => self.android_loading_thumbnail_for_uri(uri, context),
-        }?;
+        let (texture, size, _) = self.loading_thumbnail(photo, context)?;
         Some(Thumbnail { texture, size })
+    }
+
+    /// The thumbnail of `photo` and its backdrop, where the library has it.
+    pub(crate) fn loading_thumbnail(
+        &mut self,
+        photo: &SidecarTarget,
+        context: &egui::Context,
+    ) -> Option<(egui::TextureHandle, [u32; 2], Option<egui::Color32>)> {
+        let index = self.filmstrip_index(&LibraryAssetId::from(photo))?;
+        self.restore_resident_thumbnail_texture(index, context);
+        self.loading_thumbnail_for_index(index)
     }
 
     pub(crate) fn install_developed_thumbnail(
         &mut self,
-        raw_path: &Path,
+        photo: &SidecarTarget,
         thumbnail: RawThumbnail,
         context: &egui::Context,
         revision: u64,
     ) {
-        let asset_id = LibraryAssetId::Desktop(raw_path.to_owned());
-        let Some(index) = self.entry_indices.get(&asset_id).copied() else {
-            return;
-        };
-        self.install_developed_thumbnail_at(index, thumbnail, context, revision);
-    }
-
-    pub(crate) fn install_android_developed_thumbnail(
-        &mut self,
-        raw_uri: &str,
-        thumbnail: RawThumbnail,
-        context: &egui::Context,
-        revision: u64,
-    ) {
-        let asset_id = LibraryAssetId::Android(raw_uri.to_owned());
-        let Some(index) = self.entry_indices.get(&asset_id).copied() else {
+        let Some(index) = self.filmstrip_index(&LibraryAssetId::from(photo)) else {
             return;
         };
         self.install_developed_thumbnail_at(index, thumbnail, context, revision);
@@ -313,9 +306,10 @@ pub(super) fn compare_library_entries(
         // capture date when it is copied or edited, while its file date moves.
         // Capture dates arrive with the metadata the thumbnail workers read,
         // so photos without one yet fall back to the file's date.
-        LibrarySortKey::Date => left_metadata
+        LibrarySortKey::Date => left
+            .asset
             .date_order_seconds()
-            .cmp(&right_metadata.date_order_seconds()),
+            .cmp(&right.asset.date_order_seconds()),
         LibrarySortKey::Name => name_order,
         LibrarySortKey::Size => left_metadata.bytes.cmp(&right_metadata.bytes),
         LibrarySortKey::Rating => left.review().rating.cmp(&right.review().rating),

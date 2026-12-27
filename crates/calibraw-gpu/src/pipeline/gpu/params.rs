@@ -421,7 +421,8 @@ pub(super) struct MaskData {
     pub(super) adjust_0: [f32; 4],
     pub(super) adjust_1: [f32; 4],
     pub(super) adjust_2: [f32; 4],
-    /// Effect slots' lanes 12 to 15; an adjustment's Vibrance, then zeros.
+    /// Effect slots' lanes 12 to 15; an adjustment's Vibrance, Luminance and
+    /// Color noise reduction and Sharpness.
     pub(super) adjust_3: [f32; 4],
     // Per-slot switches of effect slots (`effect_lanes::options` in calibraw-core).
     pub(super) effect_options: [f32; 4],
@@ -491,11 +492,21 @@ impl MaskData {
     /// Whether the slot's active effect renders more coarsely in the Draft
     /// tier: its registry row's [`MaskEffect::has_draft_tier`], except for a
     /// Glow whose style draws no shapes, which renders the same in both, so a
-    /// drag of it needs no Final render after it.
+    /// drag of it needs no Final render after it. An adjustment does while it
+    /// reduces noise.
     pub(super) fn has_draft_tier(&self) -> bool {
-        self.active_effect().is_some_and(|effect| {
-            effect.has_draft_tier() && (effect != MaskEffect::StyledGlow || is_shape(self))
+        self.active_effect().is_some_and(|effect| match effect {
+            MaskEffect::Adjustment => self.reduces_noise(),
+            MaskEffect::StyledGlow => effect.has_draft_tier() && is_shape(self),
+            _ => effect.has_draft_tier(),
         })
+    }
+
+    /// Whether the slot is an active adjustment that reduces noise
+    /// (mask_denoise.wgsl).
+    pub(super) fn reduces_noise(&self) -> bool {
+        let [_vibrance, luminance, color, _sharpness] = self.adjust_3;
+        self.applies(MaskEffect::Adjustment) && luminance.max(color) > 1e-6
     }
 
     /// Whether the slot is active and its effect runs in `pass`.
@@ -542,7 +553,8 @@ impl MaskData {
 /// handle or the view is dragged, so a drag stays quick; Final when the
 /// preview is idle, and for every export. Draft builds the light bake and the
 /// air light more coarsely (`scene::lights`), gathers Lens Blur one level
-/// coarser (`defocus`) and the Glow's shapes one mip coarser (`styled_glow`).
+/// coarser (`defocus`) and the Glow's shapes one mip coarser (`styled_glow`),
+/// and reduces the noise of masks with a smaller kernel (mask_denoise.wgsl).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum RenderTier {
     #[default]
@@ -1244,6 +1256,23 @@ impl GpuParams {
             tone || white_balance || curves || presence_or_chroma
         });
         global_effects || local_effects
+    }
+
+    /// How many noise reduction levels of masks (mask_denoise.wgsl) run before
+    /// the scene preparation: none without a mask that reduces noise, and in a
+    /// reduced preview only those below the native octaves the levels cover,
+    /// past which one would copy its input. Always even, so the last level
+    /// lands in the output scratch, which the scene preparation then reads.
+    pub(super) fn mask_denoise_levels(&self) -> usize {
+        if !self.mask_slots().iter().any(MaskData::reduces_noise) {
+            return 0;
+        }
+        // `processing_per_source_pixel` in common.wgsl.
+        let short_edge = self.camera.full_width.min(self.camera.full_height).max(1);
+        let native_per_pixel = self.camera.source_short_edge as f32 / short_edge as f32;
+        let octaves = MASK_DENOISE_OCTAVES - native_per_pixel.max(1.0).log2();
+        let levels = octaves.ceil().clamp(0.0, MASK_DENOISE_LEVELS as f32) as usize;
+        levels.next_multiple_of(2)
     }
 
     /// Whether the mask tone pass (`apply_local_scene_tone_node`) changes the

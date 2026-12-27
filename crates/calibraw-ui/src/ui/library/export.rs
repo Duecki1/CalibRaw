@@ -159,33 +159,30 @@ fn preset_label(stored: &crate::presets::StoredPreset) -> String {
 }
 
 /// The templated export name stem for `source`, without an extension.
-pub(super) fn library_export_stem(source: &Path, name_template: &str) -> String {
+fn library_export_stem(source: &PhotoFile, name_template: &str) -> String {
     let original_name = source
+        .path()
         .file_stem()
         .and_then(|stem| stem.to_str())
         .filter(|stem| !stem.is_empty())
         .unwrap_or("calibraw-export");
     let context = crate::export_naming::ExportNameContext::from_display_metadata(
         original_name,
-        load_raw_display_metadata(source).ok(),
-        crate::export_naming::edited_time_for_path(source),
+        load_raw_display_metadata(source.path()).ok(),
+        crate::export_naming::edited_time(source),
     );
     crate::export_naming::render_export_stem_or_default(name_template, &context)
 }
 
 pub(super) fn library_export_jobs(
-    paths: &[PathBuf],
+    photos: &[PhotoFile],
     format: ExportFormat,
     name_template: &str,
     export_folder: &crate::export_folders::ExportFolderSetting,
-) -> Option<Vec<(PathBuf, LibraryExportDestination)>> {
-    if paths.is_empty() {
-        return None;
-    }
-    if paths.len() == 1 {
-        let source = &paths[0];
+) -> Option<Vec<(PhotoFile, LibraryExportDestination)>> {
+    if let [source] = photos {
         let stem = library_export_stem(source, name_template);
-        let directory = export_folder.start_directory(Some(source));
+        let directory = export_folder.start_directory(Some(source.path()));
         let default_name =
             crate::export_naming::free_export_file_name(directory, &stem, format.extension());
         let destination = crate::ui::choose_export_file_path(format, &default_name, directory)?;
@@ -195,8 +192,9 @@ pub(super) fn library_export_jobs(
         )]);
     }
 
+    let first = photos.first()?;
     let mut dialog = crate::platform::FileDialog::new();
-    if let Some(directory) = export_folder.start_directory(paths.first().map(PathBuf::as_path)) {
+    if let Some(directory) = export_folder.start_directory(Some(first.path())) {
         dialog = dialog.set_directory(directory);
     }
     let folder = dialog.pick_folder()?;
@@ -204,7 +202,7 @@ pub(super) fn library_export_jobs(
     // photos sharing a stem and files that appear meanwhile both get the
     // next free name.
     Some(
-        paths
+        photos
             .iter()
             .map(|source| {
                 let destination = LibraryExportDestination::InFolder {

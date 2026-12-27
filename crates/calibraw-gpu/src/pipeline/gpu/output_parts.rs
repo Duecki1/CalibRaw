@@ -358,7 +358,8 @@ impl OutputInputs {
 }
 
 /// The parts whose result depends on the render tier: those an active slot
-/// runs in whose effect has a Draft tier ([`MaskData::has_draft_tier`]) or
+/// runs in whose effect has a Draft tier ([`MaskData::has_draft_tier`]), the
+/// Scene part for an adjustment that reduces noise, or
 /// reads the scene bake, whose lights the tier builds.
 fn parts_reading_tier(slots: &[MaskData]) -> [bool; OutputPart::ALL.len()] {
     let mut parts = [false; OutputPart::ALL.len()];
@@ -370,6 +371,9 @@ fn parts_reading_tier(slots: &[MaskData]) -> [bool; OutputPart::ALL.len()] {
                 .is_some_and(|needs| needs != SceneNeeds::NONE);
         reads_tier.then_some(effect)
     }) {
+        if effect == MaskEffect::Adjustment {
+            parts[OutputPart::Scene as usize] = true;
+        }
         for pass in effect.passes() {
             parts[OutputPart::of_pass(*pass) as usize] = true;
         }

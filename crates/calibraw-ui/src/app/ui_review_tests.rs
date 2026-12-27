@@ -36,7 +36,7 @@ use crate::pipeline::{
     EffectStyle, GlowShape, GlowStyle, LightShaftsMode, MaskCombineMode, MaskEffect, MaskNames,
 };
 use crate::platform::PlatformCaps;
-use crate::sidecar::{PhotoFlag, PhotoReview};
+use crate::sidecar::{PhotoFile, PhotoFlag, PhotoReview, SidecarTarget};
 use crate::ui::photo_flight::Thumbnail;
 use crate::ui::tile_map::{TileMap, TileStage};
 use eframe::egui_wgpu::{RenderState, Renderer, RendererOptions, ScreenDescriptor, SurfaceConfig};
@@ -293,6 +293,8 @@ enum Setup {
     RetouchStrokes,
     /// A local curve takes the sheet when there is too little canvas.
     MaskCurve,
+    /// The mask's Detail tab in Portrait's sheet.
+    MaskDetail,
     /// Paint a stroke on the populated stack and verify thumbnail reuse.
     MaskBrush,
     /// The same stroke, still being painted at the capture.
@@ -420,14 +422,6 @@ const CASES: [Case; 100] = [
         )
     },
     Case {
-        setup: Setup::SettingsPage(SettingsPage::Appearance),
-        ..case(
-            "settings-appearance",
-            AppTab::Settings,
-            SidebarTab::Adjustments,
-        )
-    },
-    Case {
         setup: Setup::SettingsPage(SettingsPage::Library),
         ..case(
             "settings-library",
@@ -436,17 +430,17 @@ const CASES: [Case; 100] = [
         )
     },
     Case {
-        setup: Setup::SettingsPage(SettingsPage::Editing),
+        setup: Setup::SettingsPage(SettingsPage::Develop),
         ..case(
-            "settings-editing",
+            "settings-develop",
             AppTab::Settings,
             SidebarTab::Adjustments,
         )
     },
     Case {
-        setup: Setup::SettingsPage(SettingsPage::ColorLens),
+        setup: Setup::SettingsPage(SettingsPage::Profiles),
         ..case(
-            "settings-color-lens",
+            "settings-profiles",
             AppTab::Settings,
             SidebarTab::Adjustments,
         )
@@ -694,6 +688,11 @@ const CASES: [Case; 100] = [
         ..case("mask-curve", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
+        document: Document::VerticalEdited,
+        setup: Setup::MaskDetail,
+        ..case("mask-detail", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
         document: Document::LandscapeEdited,
         setup: Setup::LightRays,
         ..case("light-rays", AppTab::Develop, SidebarTab::Masks)
@@ -901,7 +900,9 @@ impl Case {
                         ) == crate::ui::layout::DevelopArrangement::Overlay
                 }
                 Setup::FirstRun(SetupStep::Notifications) => caps.tasks_run_in_service,
-                Setup::CompareOn | Setup::MaskCurve | Setup::MaskBrush => caps.is_mobile(),
+                Setup::CompareOn | Setup::MaskCurve | Setup::MaskDetail | Setup::MaskBrush => {
+                    caps.is_mobile()
+                }
                 // Only an upright touch layout has the rail; a sideways phone or
                 // tablet keeps the brush settings in its side sheet.
                 Setup::MaskBrushRail => caps.is_mobile() && size[0] < size[1],
@@ -970,6 +971,8 @@ const LIBRARY_PHOTOS: [(&str, [u32; 2], f32); 8] = [
 ];
 /// The library photo the filmstrip case has open.
 const OPEN_LIBRARY_PHOTO: usize = 4;
+/// The library photo that has a virtual copy too.
+const COPIED_LIBRARY_PHOTO: usize = 6;
 /// Ratings, flags and edit states of library photos, so the captures show
 /// every badge on each shape: name, rating, flag and edited.
 const LIBRARY_REVIEWS: [(&str, u8, PhotoFlag, bool); 5] = [
@@ -1101,6 +1104,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
     seed_lut_folder(&lut_folder);
     let library_folder = root.join("library-photos");
     let library_photos = seed_library_photos(&library_folder);
+    let copied_photo = PhotoFile::original(&library_photos[COPIED_LIBRARY_PHOTO]);
+    let virtual_copy =
+        crate::sidecar::create_virtual_copy(&copied_photo).expect("a virtual copy to show");
+    let library_tiles = library_photos.len() + 1;
     let damaged_photo = seed_damaged_photo(&root.join("damaged"), &library_photos[0]);
 
     eprintln!(
@@ -1335,6 +1342,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 };
                 app.develop_ui.mask_section = match case.setup {
                     Setup::MaskCurve => MaskSection::ToneCurve,
+                    Setup::MaskDetail => MaskSection::Detail,
                     Setup::LightRays => MaskSection::Effects,
                     _ => MaskSection::Properties,
                 };
@@ -1524,7 +1532,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         editor.group = "Landscape".to_owned();
                     }
                     Setup::PopulatedLibrary | Setup::LibrarySelecting | Setup::LibraryExporting => {
-                        app.develop.current_path = Some(library_photos[OPEN_LIBRARY_PHOTO].clone());
+                        let open_photo = &library_photos[OPEN_LIBRARY_PHOTO];
+                        app.develop.current_path = Some(open_photo.clone());
+                        app.persistence.sidecar_target =
+                            Some(SidecarTarget::Desktop(PhotoFile::original(open_photo)));
                         app.develop_ui.filmstrip_open = case.tab == AppTab::Develop;
                         let mut run_frame = |app: &mut CalibRawApp| {
                             let mut output = context.run_ui(
@@ -1548,14 +1559,19 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         };
                         if caps.has_media_library() {
                             use crate::platform::{LibraryDocument, ListedSidecar};
-                            *platform.library_documents.lock().unwrap() = library_photos
-                                .iter()
-                                .enumerate()
-                                .map(|(index, path)| {
+                            let photos = library_photos.iter().enumerate();
+                            let originals = photos.clone().map(|(index, path)| (index, path, None));
+                            let copies = photos
+                                .filter(|(_, path)| path.as_path() == virtual_copy.path())
+                                .map(|(index, path)| (index, path, virtual_copy.copy()));
+                            *platform.library_documents.lock().unwrap() = originals
+                                .chain(copies)
+                                .map(|(index, path, copy)| {
                                     let name = path.file_name().unwrap().to_string_lossy();
                                     LibraryDocument {
                                         uri: format!("file://{}", path.display()),
                                         display_name: name.to_string(),
+                                        copy,
                                         display_path: name.to_string(),
                                         bytes: path.metadata().unwrap().len(),
                                         modified_seconds: 1_000_000 + index as u64,
@@ -1565,13 +1581,13 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                     }
                                 })
                                 .collect();
-                            if app.library.filmstrip_entry_indices().len() != library_photos.len() {
+                            if app.library.filmstrip_entry_indices().len() != library_tiles {
                                 app.library.refresh(&context);
                             }
                         } else if app.library.folder() != Some(library_folder.as_path()) {
                             app.library.open_folder(library_folder.clone(), &context);
                         }
-                        wait_for_library(&mut app, &context, library_photos.len(), &mut run_frame);
+                        wait_for_library(&mut app, &context, library_tiles, &mut run_frame);
                         for (name, rating, flag, edited) in LIBRARY_REVIEWS {
                             let asset = app
                                 .library
@@ -1722,9 +1738,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     }
                     Setup::DamagedSidecar => {
                         app.persistence.sidecar_target =
-                            Some(crate::sidecar::SidecarTarget::Desktop {
-                                raw_path: damaged_photo.clone(),
-                            });
+                            Some(SidecarTarget::Desktop(damaged_photo.clone()));
                         app.save_edits_now();
                         wait_for(&name, || {
                             app.poll_sidecar_save();
@@ -1814,7 +1828,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     | Setup::MasksCollapsed
                     | Setup::MaskListMoved
                     | Setup::MaskPicker
-                    | Setup::MaskCurve => {}
+                    | Setup::MaskCurve
+                    | Setup::MaskDetail => {}
                 }
                 if matches!(case.guide, Guide::Popup { .. }) {
                     app.set_feature_popups_enabled(true);
@@ -1830,9 +1845,11 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     // list opens in frame 6 and the brand is tapped in frame 9.
                     Setup::LensBrand => SETTLE_FRAMES + 9,
                     Setup::LutFolder | Setup::LutMissing => SETTLE_FRAMES + 18,
-                    Setup::MaskCurve | Setup::LightRays | Setup::Graphic(_) | Setup::GlowShape => {
-                        SETTLE_FRAMES + 5
-                    }
+                    Setup::MaskCurve
+                    | Setup::MaskDetail
+                    | Setup::LightRays
+                    | Setup::Graphic(_)
+                    | Setup::GlowShape => SETTLE_FRAMES + 5,
                     Setup::MaskBrush | Setup::MaskStroke => SETTLE_FRAMES + 3,
                     Setup::CropTurn => SETTLE_FRAMES + 8,
                     Setup::MaskBrushRail => SETTLE_FRAMES + 7,
@@ -2556,8 +2573,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 app.export.batch = None;
                 // Messages wait up to a second for what the task says itself.
                 app.task_service = TaskServiceState::default();
+                // The next cases edit no file, so nothing saves during them.
+                app.persistence.sidecar_target = None;
                 if case.setup == Setup::DamagedSidecar {
-                    app.persistence.sidecar_target = None;
                     app.persistence.sidecar_failed_revision = None;
                     app.persistence.sidecar_recovery = None;
                     app.persistence.sidecar_save_error_dialog = None;
@@ -3111,10 +3129,10 @@ fn seed_library_photos(folder: &Path) -> Vec<PathBuf> {
 }
 
 /// Copies `photo` into `folder` with a sidecar cut off while it was written.
-fn seed_damaged_photo(folder: &Path, photo: &Path) -> PathBuf {
+fn seed_damaged_photo(folder: &Path, photo: &Path) -> PhotoFile {
     std::fs::create_dir_all(folder).unwrap();
-    let copy = folder.join(photo.file_name().unwrap());
-    std::fs::copy(photo, &copy).expect("copy review library photo");
+    let copy = PhotoFile::original(folder.join(photo.file_name().unwrap()));
+    std::fs::copy(photo, copy.path()).expect("copy review library photo");
     std::fs::write(
         crate::sidecar::sidecar_path_for_raw(&copy),
         r#"{"format":"CalibRaw edit sidecar","schema_ver"#,

@@ -61,6 +61,7 @@ impl PhotoXmp {
 #[derive(Clone, Debug)]
 struct ListedPhoto {
     key: CacheKey,
+    copy: Option<VirtualCopy>,
     sidecar: PhotoSidecar,
     xmp: PhotoXmp,
 }
@@ -156,10 +157,11 @@ impl DeferredFolderMetadata {
     }
 
     /// Records what the listing and the cache of `folder` say about the
-    /// sidecar and the XMP review of `asset`, called `file_name` there.
+    /// sidecar and the XMP review of `asset`, whose file is called
+    /// `file_name` there.
     pub(in crate::ui::library) fn set_listed(
         &mut self,
-        asset: LibraryAssetId,
+        asset: &LibraryAsset,
         folder: FolderSlot,
         file_name: OsString,
         sidecar: PhotoSidecar,
@@ -168,11 +170,12 @@ impl DeferredFolderMetadata {
         let state = self.state_mut();
         let photo = ListedPhoto {
             key: CacheKey { folder, file_name },
+            copy: asset.virtual_copy(),
             sidecar,
             xmp,
         };
         state.unread += photo.unread();
-        if let Some(previous) = state.listed.insert(asset, photo) {
+        if let Some(previous) = state.listed.insert(asset.id.clone(), photo) {
             state.unread -= previous.unread();
         }
     }
@@ -261,6 +264,7 @@ impl DeferredFolderMetadata {
         };
         state.caches[photo.key.folder.0].insert_sidecar(
             &photo.key.file_name,
+            photo.copy,
             stamp,
             summary.clone(),
         );
@@ -316,27 +320,19 @@ impl DeferredState {
 /// Folds display metadata into the asset; says whether that moves the asset in
 /// the newest/oldest order, which needs the library list to be sorted again.
 pub(in crate::ui::library) fn apply_display_metadata(
-    asset: &mut LibraryAssetMetadata,
+    asset: &mut LibraryAsset,
     metadata: RawDisplayMetadata,
 ) -> bool {
     let order_before = asset.date_order_seconds();
-    asset.dimensions_hint = Some(metadata.dimensions);
-    asset.iso_speed = metadata.iso_speed;
-    asset.shutter_seconds = metadata.shutter_seconds;
-    asset.focal_length = metadata.focal_length;
-    asset.aperture = metadata.aperture;
-    asset.taken_seconds = metadata.taken_seconds;
+    let shown = &mut asset.metadata;
+    shown.dimensions_hint = Some(metadata.dimensions);
+    shown.iso_speed = metadata.iso_speed;
+    shown.shutter_seconds = metadata.shutter_seconds;
+    shown.focal_length = metadata.focal_length;
+    shown.aperture = metadata.aperture;
+    shown.taken_seconds = metadata.taken_seconds;
+    // The camera's own time, stored as if it were UTC.
+    shown.day = day_in_zone(metadata.taken_seconds, &jiff::tz::TimeZone::UTC)
+        .or_else(|| file_day(shown.modified_seconds));
     order_before != asset.date_order_seconds()
-}
-
-/// The part of a photo's display metadata the media library shows: its
-/// dimensions. Its photos keep their file date and show no capture settings
-/// (see [`LibraryAssetMetadata`]); the folder cache keeps all of it.
-pub(in crate::ui::library) fn media_library_display_metadata(
-    metadata: RawDisplayMetadata,
-) -> RawDisplayMetadata {
-    RawDisplayMetadata {
-        dimensions: metadata.dimensions,
-        ..RawDisplayMetadata::default()
-    }
 }

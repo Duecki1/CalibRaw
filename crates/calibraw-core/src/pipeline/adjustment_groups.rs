@@ -359,8 +359,13 @@ impl LocalAdjustments {
             AdjustmentGroup::ColorGrading => {
                 self.color_grading = defaults.color_grading;
             }
-            // Masks have neither card.
-            AdjustmentGroup::Detail | AdjustmentGroup::Calibration => {}
+            AdjustmentGroup::Detail => {
+                self.luminance_denoise = defaults.luminance_denoise;
+                self.color_denoise = defaults.color_denoise;
+                self.sharpness = defaults.sharpness;
+            }
+            // Masks have no such card.
+            AdjustmentGroup::Calibration => {}
             AdjustmentGroup::Effects => {
                 self.texture = defaults.texture;
                 self.clarity = defaults.clarity;

@@ -28,6 +28,7 @@ pub(in crate::pipeline::gpu) struct BindGroupLayouts {
     pub(in crate::pipeline::gpu) bgl_tone_blur: wgpu::BindGroupLayout,
     pub(in crate::pipeline::gpu) bgl_tone_reduce: wgpu::BindGroupLayout,
     pub(in crate::pipeline::gpu) bgl_adjust_prepare: wgpu::BindGroupLayout,
+    pub(in crate::pipeline::gpu) bgl_mask_denoise: wgpu::BindGroupLayout,
     pub(in crate::pipeline::gpu) bgl_adjust_tone: wgpu::BindGroupLayout,
     pub(in crate::pipeline::gpu) bgl_detail_pyramid: wgpu::BindGroupLayout,
     pub(in crate::pipeline::gpu) bgl_adjust_effects: wgpu::BindGroupLayout,
@@ -511,6 +512,21 @@ pub(in crate::pipeline::gpu) fn create_bind_group_layouts(
             )
         });
 
+    let bgl_mask_denoise = reused_layout(plan.mask_denoise_start_index).unwrap_or_else(|| {
+        create_bind_group_layout(
+            device,
+            "bgl mask denoise",
+            &[
+                buffer_entry(0),
+                storage_texture_entry(10, work_format, wgpu::StorageTextureAccess::WriteOnly),
+                texture_entry(11, wgpu::TextureSampleType::Float { filterable: false }),
+                texture_array_entry(27, wgpu::TextureSampleType::Float { filterable: true }),
+                sampler_entry(28),
+                storage_buffer_entry(33, true),
+            ],
+        )
+    });
+
     let bgl_adjust_tone = reused_layout(plan.adjustment_tone_pass_index).unwrap_or_else(|| {
         create_bind_group_layout(
             device,
@@ -951,6 +967,7 @@ pub(in crate::pipeline::gpu) fn create_bind_group_layouts(
         bgl_tone_blur,
         bgl_tone_reduce,
         bgl_adjust_prepare,
+        bgl_mask_denoise,
         bgl_adjust_tone,
         bgl_detail_pyramid,
         bgl_adjust_effects,

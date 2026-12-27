@@ -4,7 +4,6 @@ use super::batch::batch_export_overall_fraction;
 use super::preview::DETAIL_ZOOM_START;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::CardSwitch;
-use crate::ui::library::LibraryLocator;
 use crate::ui::photo_flight::Thumbnail;
 use crate::ui::tile_map::{TileMap, TileStage};
 
@@ -347,16 +346,9 @@ impl CalibRawApp {
             self.develop.current_path.as_deref(),
             self.develop.current_label.as_deref(),
         );
-        // Media-library photos open from a temporary copy without the
-        // original's edit time.
-        let edited_at = if self.caps().has_folders() {
-            self.develop
-                .current_path
-                .as_deref()
-                .and_then(crate::export_naming::edited_time_for_path)
-        } else {
-            None
-        };
+        let edited_at = self
+            .open_folder_photo()
+            .and_then(crate::export_naming::edited_time);
         let context =
             crate::export_naming::ExportNameContext::from_raw(original_name, raw, edited_at);
         Some(crate::export_naming::render_export_stem_or_default(
@@ -796,14 +788,7 @@ impl CalibRawApp {
 
     /// The Library's thumbnail of the open photo, where the Library shows it.
     fn open_photo_thumbnail(&mut self) -> Option<Thumbnail> {
-        let photo = match self.persistence.sidecar_target.clone()? {
-            crate::sidecar::SidecarTarget::Desktop { raw_path } => {
-                LibraryLocator::Desktop(raw_path)
-            }
-            crate::sidecar::SidecarTarget::Android { raw_uri, .. } => {
-                LibraryLocator::Android { uri: raw_uri }
-            }
-        };
+        let photo = self.persistence.sidecar_target.clone()?;
         self.library.photo_thumbnail(&photo, &self.egui_ctx)
     }
 

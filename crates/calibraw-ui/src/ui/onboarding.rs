@@ -12,6 +12,10 @@ enum OnboardingAction {
     Finish,
     /// Finishes without the system's prompt for the notification permission.
     FinishWithoutNotifications,
+    /// Answers the update-check question, then goes on as `Next` or `Finish`.
+    AnswerUpdateChecks {
+        allowed: bool,
+    },
 }
 
 /// Where the open page is among setup's pages.
@@ -45,6 +49,8 @@ pub(crate) fn show(ctx: &egui::Context, app: &mut CalibRawApp) {
             |ui| {
                 action = if step == SetupStep::Notifications {
                     show_notification_answers(ui, position)
+                } else if sections.contains(&SetupSection::UpdateChecks) {
+                    show_update_check_answers(ui, position)
                 } else {
                     show_navigation(ui, position)
                 };
@@ -64,6 +70,15 @@ pub(crate) fn show(ctx: &egui::Context, app: &mut CalibRawApp) {
         }
         Some(OnboardingAction::Finish) => app.finish_setup(true),
         Some(OnboardingAction::FinishWithoutNotifications) => app.finish_setup(false),
+        Some(OnboardingAction::AnswerUpdateChecks { allowed }) => {
+            if let Some(flow) = app.ui.setup.as_mut() {
+                flow.answer_update_checks(allowed);
+                flow.next();
+            }
+            if !position.has_next {
+                app.finish_setup(true);
+            }
+        }
         None => {}
     }
 }
@@ -112,7 +127,7 @@ fn show_section_body(ui: &mut egui::Ui, app: &mut CalibRawApp, section: SetupSec
         SetupSection::CameraMatch => Settings::show_setup_options(ui, app, section),
         SetupSection::CameraProfiles => show_camera_profiles(ui, app),
         SetupSection::ExportNames => show_export_names(ui, app),
-        SetupSection::UpdateChecks => show_update_checks(ui, app),
+        SetupSection::UpdateChecks => show_update_checks(ui),
         SetupSection::Discord => show_discord(ui, app),
         SetupSection::Notifications => show_notifications(ui),
     }
@@ -237,22 +252,9 @@ fn show_export_names(ui: &mut egui::Ui, app: &mut CalibRawApp) {
     });
 }
 
-fn show_update_checks(ui: &mut egui::Ui, app: &mut CalibRawApp) {
+/// What the update check sends. `show_update_check_answers` takes the answer.
+fn show_update_checks(ui: &mut egui::Ui) {
     crate::app::show_version_check_privacy(ui, tr("check GitHub for updates at startup"), None);
-    ui.add_space(moduwu_design::SPACE_SM);
-    let Some(flow) = app.ui.setup.as_mut() else {
-        return;
-    };
-    let mut enabled = flow.update_checks();
-    if moduwu_design::toggle_row(
-        ui,
-        &mut enabled,
-        tr("Automatically check for updates via GitHub"),
-    )
-    .changed()
-    {
-        flow.set_update_checks(enabled);
-    }
 }
 
 /// The tasks that notify: whatever shows a progress dialog
@@ -301,14 +303,48 @@ fn show_notification_answers(
     ui: &mut egui::Ui,
     position: PagePosition,
 ) -> Option<OnboardingAction> {
+    show_answers(
+        ui,
+        position,
+        tr("Continue"),
+        OnboardingAction::Finish,
+        OnboardingAction::FinishWithoutNotifications,
+    )
+}
+
+/// The footer of the page that asks about update checks. It answers only that
+/// question: the accepting button names it, and any other question on the page
+/// has its own control.
+fn show_update_check_answers(
+    ui: &mut egui::Ui,
+    position: PagePosition,
+) -> Option<OnboardingAction> {
+    show_answers(
+        ui,
+        position,
+        tr("Allow automatic checks"),
+        OnboardingAction::AnswerUpdateChecks { allowed: true },
+        OnboardingAction::AnswerUpdateChecks { allowed: false },
+    )
+}
+
+/// A footer that answers the page's question in place of Next: `accept`,
+/// "Not now" for `decline`, and Back where there is a page to go back to.
+fn show_answers(
+    ui: &mut egui::Ui,
+    position: PagePosition,
+    accept_label: &str,
+    accept: OnboardingAction,
+    decline: OnboardingAction,
+) -> Option<OnboardingAction> {
     // Footer actions are added primary first.
-    let ask = moduwu_design::primary_action_button(ui, tr("Continue")).clicked();
-    let decline = moduwu_design::secondary_button(ui, tr("Not now")).clicked();
+    let accepted = moduwu_design::primary_action_button(ui, accept_label).clicked();
+    let declined = moduwu_design::secondary_button(ui, tr("Not now")).clicked();
     let back = position.has_previous && moduwu_design::secondary_button(ui, tr("Back")).clicked();
-    if ask {
-        Some(OnboardingAction::Finish)
-    } else if decline {
-        Some(OnboardingAction::FinishWithoutNotifications)
+    if accepted {
+        Some(accept)
+    } else if declined {
+        Some(decline)
     } else {
         back.then_some(OnboardingAction::Back)
     }

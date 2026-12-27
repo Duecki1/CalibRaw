@@ -267,7 +267,7 @@ pub(crate) struct SavedMerge {
     /// The saved file's name.
     pub(crate) name: String,
     /// Where it was saved: beside the first source, or in the media library.
-    pub(crate) locator: LibraryLocator,
+    pub(crate) photo: SidecarTarget,
     /// Open it in Develop, as the user asked.
     pub(crate) open: bool,
     /// Lens correction was asked for but no profile matched, so the merge is
@@ -398,10 +398,10 @@ fn start(
                 }
                 let paths: Vec<_> = staged
                     .iter()
-                    .map(|staged| staged.raw_path.clone())
+                    .map(|staged| staged.photo.path().to_owned())
                     .collect();
                 let saving = || report(tr("Saving TIFF…").to_owned());
-                let (name, locator, lens_corrected, reduced) = match kind {
+                let (name, photo, lens_corrected, reduced) = match kind {
                     MergeKind::Hdr | MergeKind::FocusStack => {
                         let merged = if kind == MergeKind::Hdr {
                             merge_hdr_bracket(
@@ -412,7 +412,7 @@ fn start(
                         }?;
                         anyhow::ensure!(!cancelled.load(Ordering::Relaxed), tr("Merge cancelled"));
                         saving();
-                        let (name, locator) = save_merged(
+                        let (name, photo) = save_merged(
                             |file| merged.write_tiff(file),
                             &assets[0],
                             &paths[0],
@@ -420,7 +420,7 @@ fn start(
                             &*platform,
                             &cancelled,
                         )?;
-                        (name, locator, merged.lens_corrected, false)
+                        (name, photo, merged.lens_corrected, false)
                     }
                     MergeKind::Panorama => {
                         let staging = paths[0]
@@ -434,7 +434,7 @@ fn start(
                         anyhow::ensure!(!cancelled.load(Ordering::Relaxed), tr("Merge cancelled"));
                         saving();
                         // Compositing runs while the file is written.
-                        let (name, locator) = save_merged(
+                        let (name, photo) = save_merged(
                             |file| master.write_tiff(file, report),
                             &assets[0],
                             &paths[0],
@@ -442,12 +442,12 @@ fn start(
                             &*platform,
                             &cancelled,
                         )?;
-                        (name, locator, master.lens_corrected(), master.reduced())
+                        (name, photo, master.lens_corrected(), master.reduced())
                     }
                 };
                 Ok(SavedMerge {
                     name,
-                    locator,
+                    photo,
                     open,
                     lens_uncorrected: options.lens_correction && !lens_corrected,
                     reduced,
@@ -482,7 +482,7 @@ fn save_merged(
     kind: MergeKind,
     platform: &dyn Platform,
     cancelled: &AtomicBool,
-) -> Result<(String, LibraryLocator)> {
+) -> Result<(String, SidecarTarget)> {
     let parent = staged
         .parent()
         .context(tr("Merge source has no parent folder"))?;
@@ -494,16 +494,16 @@ fn save_merged(
     calibraw_core::file_ops::sync_file(temporary.as_file())?;
     anyhow::ensure!(!cancelled.load(Ordering::Relaxed), tr("Merge cancelled"));
     match &source.locator {
-        LibraryLocator::Desktop(path) => {
-            let saved = save_unique(temporary, path, kind.file_suffix())?;
+        SidecarTarget::Desktop(photo) => {
+            let saved = save_unique(temporary, photo.path(), kind.file_suffix())?;
             let name = saved
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| saved.display().to_string());
-            Ok((name, LibraryLocator::Desktop(saved)))
+            Ok((name, SidecarTarget::Desktop(PhotoFile::original(saved))))
         }
         // The library picks a free name; the staged copy is deleted when dropped.
-        LibraryLocator::Android { .. } => {
+        SidecarTarget::Android(_) => {
             let stem = Path::new(&source.display_name)
                 .file_stem()
                 .context(tr("Merge source has no file name"))?
@@ -512,10 +512,12 @@ fn save_merged(
             let imported = platform
                 .import_local_library_document(temporary.path(), &name)
                 .map_err(anyhow::Error::msg)?;
-            Ok((
-                imported.display_name,
-                LibraryLocator::Android { uri: imported.uri },
-            ))
+            let photo = LibraryPhoto {
+                raw_uri: imported.uri,
+                display_name: imported.display_name.clone(),
+                copy: None,
+            };
+            Ok((imported.display_name, SidecarTarget::Android(photo)))
         }
     }
 }

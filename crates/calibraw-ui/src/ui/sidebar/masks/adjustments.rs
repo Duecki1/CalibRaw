@@ -35,29 +35,37 @@ impl<'a> LocalAdjustmentTabs<'a> {
     }
 }
 
+/// What colour a mask's photo has for its cards to change.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PhotoColors {
+    /// It renders black and white
+    /// ([`crate::pipeline::ExposureParams::renders_monochrome`], or its sensor
+    /// has no colour filters), which leaves the colour controls nothing to
+    /// change and the Color Mixer card the mix.
+    pub(super) renders_monochrome: bool,
+    /// Its sensor has no colour filters, so there is no colour noise either.
+    pub(super) monochrome_sensor: bool,
+}
+
 /// The part of a mask the local adjustment cards edit: its adjustments and
 /// the switches of their cards, and the effect components the Effects card
-/// can add to; and whether its photo renders black and white
-/// ([`crate::pipeline::Treatment::Monochrome`]), which leaves its colour
-/// controls nothing to change and its Color Mixer card the mix.
+/// can add to; and what colour its photo has.
 pub(super) struct LocalAdjustmentTarget<'a> {
     mask_index: usize,
     pub(super) adjustments: &'a mut crate::pipeline::LocalAdjustments,
     pub(super) cards_off: &'a mut crate::pipeline::AdjustmentGroupSet,
     pub(super) effect_components: &'a [crate::pipeline::EffectComponent],
-    pub(super) monochrome: bool,
+    pub(super) colors: PhotoColors,
 }
 
 impl<'a> LocalAdjustmentTarget<'a> {
-    /// `mask` of a photo that renders black and white when `monochrome`
-    /// ([`crate::pipeline::ExposureParams::renders_monochrome`]).
-    pub(super) fn of(mask_index: usize, mask: &'a mut LocalMask, monochrome: bool) -> Self {
+    pub(super) fn of(mask_index: usize, mask: &'a mut LocalMask, colors: PhotoColors) -> Self {
         Self {
             mask_index,
             adjustments: &mut mask.adjustments,
             cards_off: &mut mask.cards_off,
             effect_components: &mask.effect_components,
-            monochrome,
+            colors,
         }
     }
 }
@@ -106,6 +114,7 @@ impl Sidebar {
             MaskSection::ToneCurve => AdjustmentGroup::ToneCurve,
             MaskSection::Color => AdjustmentGroup::Color,
             MaskSection::ColorGrading => AdjustmentGroup::ColorGrading,
+            MaskSection::Detail => AdjustmentGroup::Detail,
             MaskSection::Effects => AdjustmentGroup::Effects,
             MaskSection::ColorMixer => AdjustmentGroup::ColorMixer,
             MaskSection::Properties => return LocalAdjustmentResponse::default(),
@@ -115,8 +124,9 @@ impl Sidebar {
             adjustments,
             cards_off,
             effect_components,
-            monochrome,
+            colors,
         } = target;
+        let monochrome = colors.renders_monochrome;
         let mut response = LocalAdjustmentResponse::default();
         let reset = |adjustments: &mut crate::pipeline::LocalAdjustments| {
             if group == AdjustmentGroup::ColorMixer {
@@ -168,7 +178,7 @@ impl Sidebar {
                             ui,
                             adjustments,
                             section,
-                            monochrome,
+                            colors,
                             &mut tabs,
                         );
                     }
@@ -200,9 +210,10 @@ impl Sidebar {
         ui: &mut Ui,
         adjustment: &mut crate::pipeline::LocalAdjustments,
         section: MaskSection,
-        monochrome: bool,
+        colors: PhotoColors,
         tabs: &mut LocalAdjustmentTabs<'_>,
     ) -> bool {
+        let monochrome = colors.renders_monochrome;
         match section {
             // The Effects card also adds effects (`show_local_mask_effects`).
             MaskSection::Properties | MaskSection::Effects => false,
@@ -216,6 +227,9 @@ impl Sidebar {
             MaskSection::Color => Self::show_local_mask_color(ui, adjustment, monochrome),
             MaskSection::ColorGrading => {
                 Self::show_local_mask_color_grading(ui, adjustment, tabs.color_grade)
+            }
+            MaskSection::Detail => {
+                Self::show_local_mask_detail(ui, adjustment, colors.monochrome_sensor)
             }
             MaskSection::ColorMixer => color_mixer_body(
                 ui,
@@ -274,6 +288,39 @@ impl Sidebar {
         changed
     }
 
+    /// The Detail card of a mask: noise reduction on top of the photo's, then
+    /// sharpening. A monochrome sensor has no colour noise to reduce.
+    fn show_local_mask_detail(
+        ui: &mut Ui,
+        adjustment: &mut crate::pipeline::LocalAdjustments,
+        monochrome_sensor: bool,
+    ) -> bool {
+        use crate::pipeline::effect_params::adjustment as params;
+
+        let mut changed = false;
+        moduwu_design::strong_with_help(
+            ui,
+            tr("Noise reduction"),
+            tr("Reduces noise inside the mask, in addition to the noise reduction of the whole photo."),
+        );
+        changed |= float_param_slider(
+            ui,
+            &mut adjustment.luminance_denoise,
+            params::LUMINANCE_DENOISE,
+        );
+        if !monochrome_sensor {
+            changed |= float_param_slider(ui, &mut adjustment.color_denoise, params::COLOR_DENOISE);
+        }
+        moduwu_design::section_separator(ui);
+        moduwu_design::strong_with_help(
+            ui,
+            tr("Sharpening"),
+            tr("Positive values sharpen fine detail inside the mask. Negative values soften it."),
+        );
+        changed |= float_param_slider(ui, &mut adjustment.sharpness, params::SHARPNESS);
+        changed
+    }
+
     fn show_local_mask_effects(
         ui: &mut Ui,
         adjustment: &mut crate::pipeline::LocalAdjustments,
@@ -286,9 +333,8 @@ impl Sidebar {
         changed |= float_param_slider(ui, &mut adjustment.clarity, params::CLARITY);
         changed |= float_param_slider(ui, &mut adjustment.dehaze, params::DEHAZE);
         moduwu_design::section_separator(ui);
-        let added_effect = mask_effects::add_effect_controls(
+        let added_effect = mask_effects::add_effect_button(
             ui,
-            &[MaskEffect::Sharpen],
             effect_components,
             mask_effects::PhotoTiles::HIDDEN,
         )

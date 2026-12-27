@@ -2,6 +2,7 @@ mod replay;
 pub use replay::ReplayVideoEncoder;
 
 use android_activity::AndroidApp;
+use calibraw_core::sidecar::{LibraryPhoto, VirtualCopy};
 use jni::{
     errors::{LogContextErrorAndDefault, ThrowRuntimeExAndDefault},
     objects::{JByteArray, JByteBuffer, JClass, JIntArray, JObject, JString},
@@ -50,12 +51,15 @@ pub struct PickedDocument {
 pub struct LibraryDocument {
     pub uri: String,
     pub display_name: String,
+    /// The virtual copy, or `None` for the photo with its own edits. A photo
+    /// is listed once for each.
+    pub copy: Option<VirtualCopy>,
     pub display_path: String,
     pub bytes: u64,
     pub modified_seconds: u64,
-    /// The photo's sidecar; `None` when it has none.
+    /// The sidecar of these edits; `None` when there is none.
     pub sidecar: Option<calibraw_core::display_metadata_cache::FileStamp>,
-    /// The photo's XMP sidecars.
+    /// The photo's XMP sidecars; a virtual copy has none.
     pub xmp_sidecars: calibraw_core::display_metadata_cache::XmpSidecarStamps,
     /// The folder below the listed one that holds the photo, relative to it;
     /// empty for the listed folder itself.

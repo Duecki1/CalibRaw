@@ -20,7 +20,9 @@
 
 use super::*;
 use crate::i18n::{tr, tr_fmt};
-use crate::ui::library::{load_reference_preview, FilmstripItem, LibraryAssetId, LibraryLocator};
+use crate::photo_label::photo_name;
+use crate::sidecar::SidecarTarget;
+use crate::ui::library::{load_reference_preview, FilmstripItem, LibraryAssetId};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// The long edge a reference photo is rendered at.
@@ -216,21 +218,14 @@ impl CalibRawApp {
     /// Compares the edit with the filmstrip photo `item`, side by side unless
     /// Split view is chosen, as Full view would hide the edit.
     pub(crate) fn compare_with_photo(&mut self, item: &FilmstripItem) {
-        let photo = match &item.asset.locator {
-            LibraryLocator::Desktop(path) => EditedPhoto::File(path.clone()),
-            LibraryLocator::Android { uri } => EditedPhoto::MediaLibrary {
-                uri: uri.clone(),
-                display_name: item.asset.display_name.clone(),
-            },
-        };
         let mut reference = ReferencePhoto {
             asset: item.asset.id.clone(),
-            label: item.asset.display_name.clone(),
+            label: photo_name(&item.asset.locator),
             picture: item.texture.clone().zip(item.thumbnail_size),
             receiver: None,
             error: None,
         };
-        match self.spawn_reference_render(photo) {
+        match self.spawn_reference_render(item.asset.locator.clone()) {
             Ok(receiver) => reference.receiver = Some(receiver),
             Err(error) => {
                 reference.error = Some(error.clone());
@@ -350,7 +345,7 @@ impl CalibRawApp {
     /// Renders `photo`'s saved edits on a worker for the reference.
     fn spawn_reference_render(
         &self,
-        photo: EditedPhoto,
+        photo: SidecarTarget,
     ) -> Result<mpsc::Receiver<Result<RawThumbnail, String>>, String> {
         let (sender, receiver) = mpsc::channel();
         let decode_gate = self.library.decode_gate();

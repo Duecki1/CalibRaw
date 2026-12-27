@@ -61,7 +61,7 @@ impl CalibRawApp {
         self.report_error(
             ErrorKind::PreviousSession,
             tr_fmt(
-                "CalibRaw closed unexpectedly last time. {cause}. The events leading up to it are in Settings under Diagnostics; please include them when you report this.",
+                "CalibRaw closed unexpectedly last time. {cause}. The events leading up to it are in Settings → About; please include them when you report this.",
                 &[("cause", &cause)],
             ),
         );

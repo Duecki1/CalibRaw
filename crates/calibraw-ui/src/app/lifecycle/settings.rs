@@ -286,10 +286,10 @@ impl CalibRawApp {
         self.preferences.xmp_review = settings;
         crate::sidecar::xmp_review::set_xmp_review_settings(settings);
         self.persist_performance_settings();
-        if let Some(crate::sidecar::SidecarTarget::Desktop { raw_path }) =
+        if let Some(crate::sidecar::SidecarTarget::Desktop(photo)) =
             &self.persistence.sidecar_target
         {
-            match crate::sidecar::load_photo_review(raw_path) {
+            match crate::sidecar::load_photo_review(photo) {
                 Ok(review) => self.develop.review = review,
                 Err(error) => log::warn!("could not read the rating of the open photo: {error}"),
             }

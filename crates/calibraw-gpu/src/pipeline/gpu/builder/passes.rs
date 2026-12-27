@@ -56,6 +56,26 @@ pub(in crate::pipeline::gpu) const CAPTURE_MULTIPLY_H_PASS: usize = 5;
 pub(in crate::pipeline::gpu) const CAPTURE_MULTIPLY_V_PASS: usize = 6;
 pub(in crate::pipeline::gpu) const CAPTURE_APPLY_PASS: usize = 7;
 
+/// The noise reduction levels of masks (mask_denoise.wgsl), one program each,
+/// at the steps [`MASK_DENOISE_LEVEL_REACH`] reads twice: those of the Final
+/// tier, then those of Draft. The levels a render
+/// runs are even in number, so the last lands in the texture
+/// `InputBoundPass::ScenePreparationDenoised` reads.
+pub(in crate::pipeline::gpu) const MASK_DENOISE_ENTRIES: [&str; 2 * MASK_DENOISE_LEVELS] = [
+    "mask_denoise_step_1",
+    "mask_denoise_step_2",
+    "mask_denoise_step_4",
+    "mask_denoise_step_8",
+    "mask_denoise_draft_step_1",
+    "mask_denoise_draft_step_2",
+    "mask_denoise_draft_step_4",
+    "mask_denoise_draft_step_8",
+];
+pub(in crate::pipeline::gpu) const MASK_DENOISE_LEVELS: usize = MASK_DENOISE_LEVEL_REACH.len();
+/// Octaves of the native resolution the levels cover (`MASK_DENOISE_OCTAVES`
+/// in mask_denoise.wgsl).
+pub(in crate::pipeline::gpu) const MASK_DENOISE_OCTAVES: f32 = MASK_DENOISE_LEVELS as f32;
+
 /// Where every program sits in the pass list. Program templates share
 /// compiled programs by position, so bind group layouts, pass assembly and
 /// stage encoding all take positions from `StageIndices::plan`; assembly
@@ -160,6 +180,10 @@ pub(in crate::pipeline::gpu) struct StageIndices {
     /// order from here. They come last so that adding them kept earlier
     /// positions.
     pub(in crate::pipeline::gpu) capture_deconvolution_start_index: usize,
+    /// The noise reduction levels of masks, in [`MASK_DENOISE_ENTRIES`] order,
+    /// which run before the scene preparation. They come last so that adding
+    /// them kept earlier positions.
+    pub(in crate::pipeline::gpu) mask_denoise_start_index: usize,
     pub(in crate::pipeline::gpu) pass_count: usize,
 }
 
@@ -222,6 +246,7 @@ impl StageIndices {
         let rcd_reference_pass_index = take(usize::from(matches!(cfa_kind, CfaKind::Bayer)));
         let raster_highlight_pass_index = take(1);
         let capture_deconvolution_start_index = take(CAPTURE_DECONVOLUTION_ENTRIES.len());
+        let mask_denoise_start_index = take(MASK_DENOISE_ENTRIES.len());
         let pass_count = next;
         Self {
             highlight_pass_index,
@@ -267,6 +292,7 @@ impl StageIndices {
             rcd_reference_pass_index,
             raster_highlight_pass_index,
             capture_deconvolution_start_index,
+            mask_denoise_start_index,
             pass_count,
         }
     }
@@ -364,7 +390,11 @@ impl PassAssembler<'_> {
                     effect_modules,
                 ),
                 layouts,
-                work: PassWork::for_entry(self.device, entry),
+                work: match PassWork::for_entry(self.device, entry) {
+                    // Pixels outside the masks return early.
+                    work if MASK_DENOISE_ENTRIES.contains(&entry) => work.uneven(),
+                    work => work,
+                },
                 entry: entry.to_owned(),
                 cache: self.pipeline_cache.cloned(),
                 compiled: OnceLock::new(),
@@ -945,6 +975,20 @@ pub(in crate::pipeline::gpu) fn assemble_passes(
             entry,
             layout,
             groups.bg_capture_deconvolution[index].clone(),
+            image_workgroups,
+        ));
+    }
+
+    ensure_planned(&passes, indices.mask_denoise_start_index, "mask denoise")?;
+    for (entry, bind_group) in MASK_DENOISE_ENTRIES
+        .iter()
+        .zip(groups.bg_mask_denoise.iter().cycle())
+    {
+        passes.push(assembler.make_pass(
+            shaders.mask_denoise_module.as_ref(),
+            entry,
+            &layouts.bgl_mask_denoise,
+            bind_group.clone(),
             image_workgroups,
         ));
     }

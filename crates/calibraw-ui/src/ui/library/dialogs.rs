@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::photo_label::photo_name;
 
 fn show_dialog_error(ui: &mut Ui, error: Option<&str>) {
     if let Some(error) = error {
@@ -11,21 +12,28 @@ fn show_dialog_error(ui: &mut Ui, error: Option<&str>) {
     }
 }
 
-pub(super) fn show_delete_originals_confirmation(
+pub(super) fn show_delete_confirmation(
     ui: &mut Ui,
-    assets: &[LibraryAsset],
+    confirmation: &LibraryDeleteConfirmation,
     caps: PlatformCaps,
     // The linked folder the photos are in, whose deletions reach other devices.
     linked_folder: Option<&str>,
 ) -> Option<bool> {
+    let assets = confirmation.assets.as_slice();
     if assets.is_empty() {
         return Some(false);
     }
     let count = assets.len();
-    let title = if count == 1 {
-        tr("Delete original?").to_owned()
-    } else {
-        tr_fmt("Delete {count} originals?", &[("count", &count)])
+    let copies = assets
+        .iter()
+        .filter(|asset| asset.virtual_copy().is_some())
+        .count();
+    let only_copies = copies == count;
+    let title = match (only_copies, count) {
+        (true, 1) => tr("Delete virtual copy?").to_owned(),
+        (true, _) => tr_fmt("Delete {count} virtual copies?", &[("count", &count)]),
+        (false, 1) => tr("Delete original?").to_owned(),
+        (false, _) => tr_fmt("Delete {count} originals?", &[("count", &count)]),
     };
     // Folder photos go to the desktop trash; the media library deletes them.
     let recycles = caps.has_folders();
@@ -41,6 +49,28 @@ pub(super) fn show_delete_originals_confirmation(
     moduwu_design::Dialog::new("library-delete-originals-confirmation", title).show_with_footer(
         ui.ctx(),
         |ui| {
+            if only_copies {
+                ui.label(match assets {
+                    [copy] => tr_fmt(
+                        "Delete {name}? The photo and its other edits stay.",
+                        &[("name", &photo_name(&copy.locator))],
+                    ),
+                    _ => tr("Their photos and other edits stay.").to_owned(),
+                });
+                return;
+            }
+            if confirmation.lost_copies > 0 {
+                ui.label(tr_fmt(
+                    "Virtual copies deleted with their photos: {count}",
+                    &[("count", &confirmation.lost_copies)],
+                ));
+            }
+            if copies > 0 {
+                ui.label(tr_fmt(
+                    "Selected virtual copies whose photos stay: {count}",
+                    &[("count", &copies)],
+                ));
+            }
             if let Some(folder) = linked_folder {
                 if count == 1 {
                     ui.label(tr_fmt("Delete {display_name} from {folder}?", &[("display_name", &assets[0].display_name), ("folder", &folder)]));
@@ -117,7 +147,7 @@ pub(super) fn show_permanent_delete_confirmation(
             if let [(asset, error)] = refused {
                 ui.label(tr_fmt(
                     "{display_name} could not be moved to the {trash_name}.",
-                    &[("display_name", &asset.display_name), ("trash_name", &trash_name)],
+                    &[("display_name", &photo_name(&asset.locator)), ("trash_name", &trash_name)],
                 ));
                 ui.label(egui::RichText::new(error).small().weak());
             } else {
@@ -127,7 +157,7 @@ pub(super) fn show_permanent_delete_confirmation(
                 ));
                 for (asset, error) in refused {
                     ui.label(
-                        egui::RichText::new(format!("{}: {error}", asset.display_name))
+                        egui::RichText::new(format!("{}: {error}", photo_name(&asset.locator)))
                             .small()
                             .weak(),
                     );
@@ -634,13 +664,11 @@ pub(super) fn show_library_folder_dialogs(ui: &mut Ui, app: &mut CalibRawApp) {
     }
     if confirm_delete {
         if let (Some(root), Some(target)) = (app.library.root_folder.clone(), delete_target) {
-            if let Some(current) = app
-                .develop
-                .current_path
-                .clone()
-                .filter(|current| current.starts_with(&target))
+            if app
+                .open_folder_photo()
+                .is_some_and(|photo| photo.path().starts_with(&target))
             {
-                app.detach_current_file_for_library_action(&current);
+                app.detach_open_photo();
                 app.develop.current_path = None;
             }
             app.library
@@ -717,59 +745,55 @@ pub(super) fn show_library_raw_name_dialog(
     };
 
     let path = match &asset.locator {
-        LibraryLocator::Desktop(path) => path.clone(),
-        LibraryLocator::Android { uri } => {
-            let uri = uri.clone();
-            rename_media_library_photo(app, asset, uri, name);
+        SidecarTarget::Desktop(photo) => photo.path().to_owned(),
+        SidecarTarget::Android(photo) => {
+            let photo = photo.clone();
+            rename_media_library_photo(app, asset, photo, name);
             return;
         }
     };
-    let current_path = (app.develop.current_path.as_deref() == Some(&path)).then(|| path.clone());
-    if let Some(path) = current_path.as_deref() {
-        app.detach_current_file_for_library_action(path);
+    let open = app.close_open_version_of(&asset.locator);
+    if open.is_some() {
         app.develop.current_path = None;
     }
 
-    match rename_desktop_asset(&asset, &path, &name) {
-        Ok(renamed_asset) => {
-            let destination = renamed_asset.desktop_path().map(Path::to_path_buf);
-            photo_renamed(app, ui.ctx(), &asset, renamed_asset, &name);
-
-            if current_path.is_some() {
-                if let Some(destination) = destination {
-                    app.open_document(
-                        crate::app::DocumentSource::desktop(destination, name),
-                        frame,
-                    );
-                }
+    match rename_raw_bundle(&path, &name) {
+        Ok(destination) => {
+            let renamed = SidecarTarget::Desktop(PhotoFile::original(&destination));
+            photo_renamed(app, ui.ctx(), &asset, &renamed, &name);
+            if let Some(open) = open {
+                let photo = PhotoFile::new(destination, open.copy());
+                app.open_document(crate::app::DocumentSource::desktop(photo, name), frame);
             }
         }
         Err(error) => {
             photo_not_renamed(app, error);
-            if let Some(source) = current_path.filter(|path| path.is_file()) {
-                let label = source
+            if let Some(open) = open.filter(|_| path.is_file()) {
+                let label = path
                     .file_name()
                     .and_then(|name| name.to_str())
                     .unwrap_or(tr("local RAW"))
                     .to_owned();
-                app.open_document(crate::app::DocumentSource::desktop(source, label), frame);
+                let photo = PhotoFile::new(path, open.copy());
+                app.open_document(crate::app::DocumentSource::desktop(photo, label), frame);
             }
         }
     }
 }
 
-/// Shows `asset` as `renamed` and closes the dialog.
+/// Shows every version of the photo of `asset` as one of `renamed`, its file
+/// under the new `name`, and closes the dialog.
 fn photo_renamed(
     app: &mut CalibRawApp,
     ctx: &egui::Context,
     asset: &LibraryAsset,
-    renamed: LibraryAsset,
+    renamed: &SidecarTarget,
     name: &str,
 ) {
     if let Some(clipboard) = app.library.image_clipboard.as_mut() {
-        for clipboard_asset in &mut clipboard.assets {
-            if clipboard_asset.id == asset.id {
-                *clipboard_asset = renamed.clone();
+        for copied in &mut clipboard.assets {
+            if copied.locator.same_file(&asset.locator) {
+                *copied = renamed_library_asset(copied, renamed);
             }
         }
     }
@@ -791,28 +815,33 @@ fn photo_not_renamed(app: &mut CalibRawApp, error: String) {
 fn rename_media_library_photo(
     app: &mut CalibRawApp,
     asset: LibraryAsset,
-    uri: String,
+    photo: LibraryPhoto,
     name: String,
 ) {
-    let was_open = app.close_android_document_for_library_job(&uri, &asset.display_name);
+    let open = app.close_open_version_of(&asset.locator);
     let platform = Arc::clone(&app.library.platform);
     app.start_library_job(
         LibraryJob::Rename,
         move || {
-            let renamed = platform.rename_library_document(&uri, &asset.display_name, &name);
-            (asset, uri, name, renamed)
+            let renamed =
+                platform.rename_library_document(&photo.raw_uri, &photo.display_name, &name);
+            (asset, name, renamed)
         },
-        move |app, _, ctx, (asset, uri, name, renamed)| match renamed {
+        move |app, frame, ctx, (asset, name, renamed)| match renamed {
             Ok(renamed_uri) => {
-                if was_open {
-                    app.open_android_library_document(&renamed_uri, &name);
+                let renamed = SidecarTarget::Android(LibraryPhoto {
+                    raw_uri: renamed_uri,
+                    display_name: name.clone(),
+                    copy: None,
+                });
+                if let Some(open) = open {
+                    app.open_photo(renamed.with_copy(open.copy()), frame);
                 }
-                let renamed = renamed_media_library_asset(&asset, renamed_uri, &name);
-                photo_renamed(app, ctx, &asset, renamed, &name);
+                photo_renamed(app, ctx, &asset, &renamed, &name);
             }
             Err(error) => {
-                if was_open {
-                    app.open_android_library_document(&uri, &asset.display_name);
+                if let Some(open) = open {
+                    app.open_photo(open, frame);
                 }
                 photo_not_renamed(app, error);
             }

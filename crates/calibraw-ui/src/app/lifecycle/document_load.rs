@@ -7,7 +7,7 @@ use crate::app::processing_export::lens_correction_label;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::camera_look::{CameraLook, CameraMatch};
 use crate::pipeline::{CardSwitch, FilmSettlement};
-use crate::sidecar::SidecarStart;
+use crate::sidecar::{PhotoFile, SidecarStart, SidecarTarget};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::RwLock;
 
@@ -21,7 +21,7 @@ pub(super) fn sidecar_migrated_notice() -> &'static str {
 pub(crate) struct DocumentSource {
     pub(crate) path: PathBuf,
     pub(crate) label: String,
-    pub(crate) sidecar_target: crate::sidecar::SidecarTarget,
+    pub(crate) sidecar_target: SidecarTarget,
     /// `path` is a private copy (an Android import) to delete once decoded.
     pub(crate) delete_after_decode: bool,
     /// Keeps a descriptor-backed `path` readable until decoding finishes.
@@ -29,12 +29,10 @@ pub(crate) struct DocumentSource {
 }
 
 impl DocumentSource {
-    pub(crate) fn desktop(path: PathBuf, label: String) -> Self {
+    pub(crate) fn desktop(photo: PhotoFile, label: String) -> Self {
         Self {
-            sidecar_target: crate::sidecar::SidecarTarget::Desktop {
-                raw_path: path.clone(),
-            },
-            path,
+            path: photo.path().to_owned(),
+            sidecar_target: SidecarTarget::Desktop(photo),
             label,
             delete_after_decode: false,
             raw_fd_guard: None,
@@ -201,14 +199,11 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         .map(|loaded| loaded.review);
     // The photo may take its review from XMP.
     let review = match &source.sidecar_target {
-        crate::sidecar::SidecarTarget::Desktop { raw_path } => {
-            crate::sidecar::xmp_review::resolve_photo_review(raw_path, sidecar_review)
+        SidecarTarget::Desktop(file) => {
+            crate::sidecar::xmp_review::resolve_photo_review(file, sidecar_review)
         }
-        crate::sidecar::SidecarTarget::Android {
-            raw_uri,
-            display_name,
-        } => {
-            platform.resolve_photo_review(raw_uri, display_name, sidecar_review, Some(&source.path))
+        SidecarTarget::Android(photo) => {
+            platform.resolve_photo_review(photo, sidecar_review, Some(&source.path))
         }
     };
     let (reload_profile, reload_edits) = match profile_reload {
@@ -434,11 +429,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             && lens_correction.catalog.auto_match.is_none()
             && is_camera_raw_source(&original_raw, &label);
         stop_if_replaced()?;
-        if let crate::sidecar::SidecarTarget::Android {
-            raw_uri,
-            display_name,
-        } = &sidecar_target
-        {
+        if let SidecarTarget::Android(photo) = &sidecar_target {
             use crate::sidecar::PhotoCompanion;
             for (companion, needed) in [
                 (PhotoCompanion::AiDenoise, exposure.ai_denoise_enabled),
@@ -447,8 +438,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
                 if !needed {
                     continue;
                 }
-                if let Err(error) = platform.fetch_photo_companion(raw_uri, display_name, companion)
-                {
+                if let Err(error) = platform.fetch_photo_companion(photo, companion) {
                     append_notice(
                         &mut sidecar_warning,
                         &tr_fmt(
@@ -658,17 +648,17 @@ pub(super) struct AheadOfOpen {
     pub(super) program_template: Option<RawGpuProgramTemplate>,
 }
 
-/// Runs the work opening the photo at `path` would wait for and the caches
+/// Runs the work opening `photo` would wait for and the caches
 /// keep: the decode, lens correction, highlight analysis and the GPU program
 /// its edits select. It follows [`run_document_load`] step by step, so the
 /// later open finds exactly what it asks for. `cancelled` is checked between
 /// steps.
 pub(super) fn prepare_ahead_of_open(
     context: &AheadOfOpen,
-    path: &Path,
+    photo: PhotoFile,
     cancelled: impl Fn() -> bool,
 ) -> anyhow::Result<()> {
-    let source = DocumentSource::desktop(path.to_owned(), String::new());
+    let source = DocumentSource::desktop(photo, String::new());
     let loaded_sidecar = load_sidecar_for_target(&source.sidecar_target, &*context.platform);
     let profile_request =
         CameraProfileRequest::resolve(None, &loaded_sidecar, &context.camera_profiles);
@@ -1492,7 +1482,7 @@ mod tests {
         let cancelled = AtomicBool::new(false);
         // A missing file: a decode that ran would fail to read it instead.
         let source = DocumentSource::desktop(
-            std::env::temp_dir().join("calibraw-replaced-open-missing.dng"),
+            PhotoFile::original(std::env::temp_dir().join("calibraw-replaced-open-missing.dng")),
             String::new(),
         );
         let request = DecodeRequest {

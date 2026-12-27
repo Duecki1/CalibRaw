@@ -43,12 +43,33 @@ impl Ord for RankedLibraryAsset {
         // known, otherwise the file's own date, which is all a first scan knows.
         other
             .asset
-            .metadata
             .date_order_seconds()
-            .cmp(&self.asset.metadata.date_order_seconds())
+            .cmp(&self.asset.date_order_seconds())
             .then_with(|| self.lowercase_name.cmp(&other.lowercase_name))
             .then_with(|| self.asset.display_path.cmp(&other.asset.display_path))
             .then_with(|| self.asset.id.cmp(&other.asset.id))
+    }
+}
+
+/// The virtual copies whose sidecars a walk passed, by the folder and the
+/// encoded name of their photo.
+#[derive(Default)]
+struct VirtualCopies(HashMap<PathBuf, HashMap<Vec<u8>, Vec<VirtualCopy>>>);
+
+impl VirtualCopies {
+    /// Notes the file `name` of `folder` if it is a virtual copy's sidecar.
+    fn note(&mut self, folder: &Path, name: &std::ffi::OsStr) {
+        if let Some((photo, copy)) = VirtualCopy::split_sidecar_name(name) {
+            let copies = self.0.entry(folder.to_path_buf()).or_default();
+            copies.entry(photo.to_vec()).or_default().push(copy);
+        }
+    }
+
+    fn of(&self, folder: &Path, photo_name: &std::ffi::OsStr) -> &[VirtualCopy] {
+        self.0
+            .get(folder)
+            .and_then(|copies| copies.get(photo_name.as_encoded_bytes()))
+            .map_or(&[], Vec::as_slice)
     }
 }
 
@@ -157,6 +178,7 @@ pub(in crate::ui::library) fn scan_folder_with_limit(
     let mut ranked_assets = BinaryHeap::with_capacity(maximum_files);
     let mut warning_count = 0usize;
     let mut truncated = false;
+    let mut virtual_copies = VirtualCopies::default();
     let mut unread_folders = vec![folder.to_path_buf()];
     while let Some(current) = unread_folders.pop() {
         let entries = match std::fs::read_dir(&current) {
@@ -199,18 +221,22 @@ pub(in crate::ui::library) fn scan_folder_with_limit(
                 unread_folders.push(entry.path());
                 continue;
             }
-            if !file_type.is_file() || !is_supported_image_path(&entry.path()) {
+            if !file_type.is_file() {
                 continue;
             }
             let path = entry.path();
+            if !is_supported_image_path(&path) {
+                virtual_copies.note(&current, &entry.file_name());
+                continue;
+            }
             let file_metadata = entry.metadata().ok();
             let modified_seconds = file_metadata
                 .as_ref()
                 .and_then(|metadata| metadata.modified().ok())
                 .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
                 .map_or(0, |duration| duration.as_secs());
-            let asset = LibraryAsset::from_desktop_path(
-                path,
+            let asset = LibraryAsset::from_desktop_photo(
+                PhotoFile::original(path),
                 file_metadata.as_ref().map_or(0, std::fs::Metadata::len),
                 modified_seconds,
                 None,
@@ -243,33 +269,46 @@ pub(in crate::ui::library) fn scan_folder_with_limit(
         deferred_metadata.add_folder(FolderDisplayMetadataCache::load(folder)),
     )]);
     let mut assets = Vec::with_capacity(ranked_assets.len());
-    for RankedLibraryAsset {
-        mut asset, stamp, ..
-    } in ranked_assets
-    {
+    for RankedLibraryAsset { asset, stamp, .. } in ranked_assets {
         if is_cancelled() {
             return Ok(None);
         }
-        if let Some((parent, file_name)) = asset
-            .desktop_path()
-            .and_then(|path| path.parent().zip(path.file_name()))
-        {
-            let slot = *folder_slots.entry(parent.to_path_buf()).or_insert_with(|| {
-                deferred_metadata.add_folder(FolderDisplayMetadataCache::load(parent))
-            });
-            let cached =
-                stamp.and_then(|stamp| deferred_metadata.cache_mut(slot).get(file_name, stamp));
+        let Some((path, parent, file_name)) = asset.desktop_path().and_then(|path| {
+            Some((
+                path.to_path_buf(),
+                path.parent()?.to_path_buf(),
+                path.file_name()?.to_os_string(),
+            ))
+        }) else {
+            assets.push(asset);
+            continue;
+        };
+        let copies = virtual_copies.of(&parent, &file_name).iter().map(|copy| {
+            LibraryAsset::from_desktop_photo(
+                PhotoFile::new(&path, Some(*copy)),
+                asset.metadata.bytes,
+                asset.metadata.modified_seconds,
+                None,
+            )
+        });
+        let slot = *folder_slots.entry(parent).or_insert_with_key(|parent| {
+            deferred_metadata.add_folder(FolderDisplayMetadataCache::load(parent))
+        });
+        // The versions share the file, and so its display metadata.
+        let cached =
+            stamp.and_then(|stamp| deferred_metadata.cache_mut(slot).get(&file_name, stamp));
+        let copies = copies.collect::<Vec<_>>();
+        for mut version in std::iter::once(asset).chain(copies) {
             match cached {
                 Some(metadata) => {
-                    apply_display_metadata(&mut asset.metadata, metadata);
+                    apply_display_metadata(&mut version, metadata);
                 }
                 None => {
-                    let file_name = file_name.to_owned();
-                    deferred_metadata.defer(asset.id.clone(), slot, file_name, stamp);
+                    deferred_metadata.defer(version.id.clone(), slot, file_name.clone(), stamp);
                 }
             }
+            assets.push(version);
         }
-        assets.push(asset);
     }
     // Drops the entries of removed photos now; the workers save what they read.
     deferred_metadata.save();

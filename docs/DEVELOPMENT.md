@@ -380,8 +380,8 @@ JSON and bless.
 `crates/calibraw-core/tests/formats.rs` reads every sidecar, preset,
 Lightroom XMP preset and XMP rating (`data/formats/review/`: sidecars of other
 apps and images with an embedded packet) and edit file (`data/formats/edit/`:
-`.calibraw-edit` packages and a bare `.calibraw` sidecar) in `data/formats/`
-the way the app does, writes it again and compares the result with `<name>.expected.json`. A layout change or new import
+`.calibraw-edit` packages, a bare `.calibraw` sidecar and that of a virtual
+copy) in `data/formats/` the way the app does, writes it again and compares the result with `<name>.expected.json`. A layout change or new import
 mapping gets a fixture here: an old-layout or real-world file.
 
 ```sh
@@ -788,6 +788,9 @@ canvases, mask cards, and colour controls in their existing components.
   Welcome, Preview & performance, Editing and Privacy. A new question
   becomes a `SetupSection` in one of them and adds neither a step nor a
   dialog at start-up. A step with nothing to ask on a platform is left out.
+  Where Privacy asks about GitHub update checks, its footer answers that
+  question instead of showing Next: Allow automatic checks, Not now or Back.
+  Any other question on the page, such as Discord, keeps its own switch above.
   Android 13 and later has a fifth, Notifications: it names the tasks that
   notify, and Android's permission prompt follows it as setup closes. Someone
   who finished setup before sees it once by itself. Update its list when
@@ -1202,7 +1205,7 @@ when off. Turn it on with `CALIBRAW_GPU_STAGE_TIMING=1` on the desktop, or by
 launching Android with the extra
 `--ez de.duecki.calibraw.GPU_STAGE_TIMING true`.
 
-While a control or a mask is dragged, a slow GPU shows a half-size preview that the full one replaces on release, fitted or zoomed in (`interactive_preview.rs`); a mask drag rasterizes only the layers it changes, at the reduced graph's mask atlas. The editor chooses by timing the batches of the preview that is shown. The Settings toggle "Fall back to lower quality when the GPU is too slow" (`interactive_preview_fallback`, on by default on Android, off on desktop) allows this path at all; on the desktop `CALIBRAW_INTERACTIVE_PREVIEW=always`, `auto` or `off` overrides the setting to compare the paths. After every control drag the diagnostics line `Control drag: …` (`Control drag (zoomed in): …` when zoomed) logs how many GPU batches each preview ran and their median times, which is how to compare the two paths on a device.
+While a control or a mask is dragged, a slow GPU shows a half-size preview that the full one replaces on release, fitted or zoomed in (`interactive_preview.rs`); a mask drag rasterizes only the layers it changes, at the reduced graph's mask atlas. The editor chooses by timing the batches of the preview that is shown. The Settings toggle "Allow lower quality while dragging" (`interactive_preview_fallback`, on by default on Android, off on desktop) allows this path at all; on the desktop `CALIBRAW_INTERACTIVE_PREVIEW=always`, `auto` or `off` overrides the setting to compare the paths. After every control drag the diagnostics line `Control drag: …` (`Control drag (zoomed in): …` when zoomed) logs how many GPU batches each preview ran and their median times, which is how to compare the two paths on a device.
 
 A part of a frame that takes the UI thread longer than 250 ms logs
 `UI thread held for 0.42s by the previews` (`app/frame_watch.rs`), in every
@@ -1295,8 +1298,8 @@ is absent or invalid. Its artifact is named
 ### Storage
 
 Imports use Android's document picker and are copied to
-`Android/media/de.duecki.calibraw/.library`; matching `.calibraw` sidecars remain next
-to each RAW. Legacy layouts are migrated only after a successful copy.
+`Android/media/de.duecki.calibraw/.library`; matching `.calibraw` sidecars, also those of
+virtual copies, remain next to each RAW. Legacy layouts are migrated only after a successful copy.
 
 Settings › Export folder says where exports, Share, carousels, library batches
 and edit replays go:

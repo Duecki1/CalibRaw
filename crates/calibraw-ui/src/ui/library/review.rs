@@ -675,16 +675,10 @@ pub(crate) fn show_current_photo_review_row(ui: &mut Ui, app: &mut CalibRawApp) 
 
 /// The library identity of the photo open in Develop.
 fn current_document_id(app: &CalibRawApp) -> Option<LibraryAssetId> {
-    match app.persistence.sidecar_target.as_ref() {
-        Some(crate::sidecar::SidecarTarget::Android { raw_uri, .. }) => {
-            Some(LibraryAssetId::Android(raw_uri.clone()))
-        }
-        _ => app
-            .develop
-            .current_path
-            .clone()
-            .map(LibraryAssetId::Desktop),
-    }
+    app.persistence
+        .sidecar_target
+        .as_ref()
+        .map(LibraryAssetId::from)
 }
 
 /// The photo Develop shows: the open one or, while another opens, that one.
@@ -700,26 +694,26 @@ pub(crate) fn shown_document_id(app: &CalibRawApp) -> Option<LibraryAssetId> {
 /// The photo open in Develop as a library asset: its library entry, or one
 /// made for a photo opened from elsewhere.
 pub(crate) fn current_photo_asset(app: &CalibRawApp) -> Option<LibraryAsset> {
-    let asset_id = current_document_id(app)?;
-    if let Some(index) = app.library.entry_indices.get(&asset_id) {
-        return Some(app.library.entries[*index].asset.clone());
+    let photo = app.persistence.sidecar_target.as_ref()?;
+    if let Some(index) = app.library.filmstrip_index(&LibraryAssetId::from(photo)) {
+        return Some(app.library.entries[index].asset.clone());
     }
-    Some(match (asset_id, app.persistence.sidecar_target.as_ref()) {
-        (
-            LibraryAssetId::Android(uri),
-            Some(crate::sidecar::SidecarTarget::Android { display_name, .. }),
-        ) => LibraryAsset::from_android_document(crate::platform::LibraryDocument {
-            uri,
-            display_name: display_name.clone(),
-            display_path: display_name.clone(),
-            bytes: 0,
-            modified_seconds: 0,
-            sidecar: crate::platform::ListedSidecar::Unlisted,
-            xmp_sidecars: None,
-            subfolder: String::new(),
-        }),
-        (LibraryAssetId::Desktop(path), _) => LibraryAsset::from_desktop_path(path, 0, 0, None),
-        // `current_document_id` gives an Android id only for an Android target.
-        (LibraryAssetId::Android(_), _) => return None,
+    Some(match photo {
+        SidecarTarget::Desktop(photo) => {
+            LibraryAsset::from_desktop_photo(photo.clone(), 0, 0, None)
+        }
+        SidecarTarget::Android(photo) => {
+            LibraryAsset::from_android_document(crate::platform::LibraryDocument {
+                uri: photo.raw_uri.clone(),
+                display_name: photo.display_name.clone(),
+                copy: photo.copy,
+                display_path: photo.display_name.clone(),
+                bytes: 0,
+                modified_seconds: 0,
+                sidecar: crate::platform::ListedSidecar::Unlisted,
+                xmp_sidecars: None,
+                subfolder: String::new(),
+            })
+        }
     })
 }

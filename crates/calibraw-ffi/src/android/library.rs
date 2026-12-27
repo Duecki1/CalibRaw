@@ -38,7 +38,8 @@ pub fn list_library_documents(
         .collect()
 }
 
-/// One `listRawLibrary` line: the encoded URI, name and path, the byte size,
+/// One `listRawLibrary` line: the encoded URI and name, the number of the
+/// virtual copy (0 for the photo's own edits), the encoded path, the byte size,
 /// the modification time in seconds, the byte size and modification time in
 /// milliseconds of the sidecar, the XMP sidecar named after the full name and
 /// the one named after the name without its extension, each `-` and `-` when
@@ -70,6 +71,7 @@ fn parse_library_record(line: &str) -> Result<LibraryDocument, String> {
     let mut fields = line.split('\t');
     let uri = decode_uri_component(fields.next().unwrap_or_default())?;
     let display_name = decode_uri_component(fields.next().unwrap_or_default())?;
+    let copy = parse_copy_number(fields.next().unwrap_or_default())?;
     let display_path = decode_uri_component(fields.next().unwrap_or_default())?;
     let bytes = number(fields.next(), "byte size")?;
     let modified_seconds = number(fields.next(), "modification time")?;
@@ -89,6 +91,7 @@ fn parse_library_record(line: &str) -> Result<LibraryDocument, String> {
     Ok(LibraryDocument {
         uri,
         display_name,
+        copy,
         display_path,
         bytes,
         modified_seconds,
@@ -96,6 +99,83 @@ fn parse_library_record(line: &str) -> Result<LibraryDocument, String> {
         xmp_sidecars,
         subfolder,
     })
+}
+
+/// The virtual copy Java numbers `number`; `None` for 0, the photo's own edits.
+fn parse_copy_number(number: &str) -> Result<Option<VirtualCopy>, String> {
+    number
+        .parse()
+        .map(VirtualCopy::numbered)
+        .map_err(|error| format!("invalid Android virtual copy number {number:?}: {error}"))
+}
+
+/// The virtual copies the photo's folder holds now, in order.
+fn virtual_copies(
+    app: &AndroidApp,
+    raw_uri: &str,
+    display_name: &str,
+) -> Result<Vec<VirtualCopy>, String> {
+    let numbers = with_storage_manager(app, |env, storage_manager| {
+        let raw_uri = env.new_string(raw_uri)?;
+        let display_name = env.new_string(display_name)?;
+        let value = env.call_method(
+            storage_manager,
+            jni::jni_str!("listVirtualCopies"),
+            jni::jni_sig!((JString, JString) -> JString),
+            &[JValue::Object(&raw_uri), JValue::Object(&display_name)],
+        )?;
+        java_string(env, value)
+    })
+    .map_err(|error| format!("could not list the photo's virtual copies: {error:#}"))?;
+    let copies = numbers
+        .lines()
+        .map(parse_copy_number)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(copies.into_iter().flatten().collect())
+}
+
+/// Every version of the photo: its own edits, then its virtual copies. These
+/// are left out when the folder cannot be listed, which leaves their developed
+/// thumbnails behind until the cache is trimmed.
+fn photo_versions(app: &AndroidApp, raw_uri: &str, display_name: &str) -> Vec<LibraryPhoto> {
+    let copies = virtual_copies(app, raw_uri, display_name).unwrap_or_else(|error| {
+        log::warn!("{error}");
+        Vec::new()
+    });
+    std::iter::once(None)
+        .chain(copies.into_iter().map(Some))
+        .map(|copy| LibraryPhoto {
+            raw_uri: raw_uri.to_owned(),
+            display_name: display_name.to_owned(),
+            copy,
+        })
+        .collect()
+}
+
+/// Gives the photo of `source` another virtual copy, which starts with the
+/// edits, review and AI results of `source`, as
+/// [`calibraw_core::sidecar::create_virtual_copy`] does in a folder.
+pub fn create_virtual_copy(
+    app: &AndroidApp,
+    source: &LibraryPhoto,
+) -> Result<LibraryPhoto, String> {
+    let copies = virtual_copies(app, &source.raw_uri, &source.display_name)?;
+    let copy = VirtualCopy::after(copies)
+        .ok_or_else(|| "the photo has too many virtual copies".to_owned())?;
+    let destination = LibraryPhoto {
+        copy: Some(copy),
+        ..source.clone()
+    };
+    if let Err(error) = copy_edits(app, source, &destination) {
+        if let Err(cleanup) = remove_raw_sidecar(app, &destination) {
+            log::warn!("could not remove an unfinished virtual copy: {cleanup}");
+        }
+        return Err(error);
+    }
+    if let Err(error) = copy_developed_thumbnail(app, source, &destination) {
+        log::warn!("could not copy the developed thumbnail of a virtual copy: {error}");
+    }
+    Ok(destination)
 }
 
 pub fn list_library_folders(app: &AndroidApp) -> Result<Vec<LibraryFolder>, String> {
@@ -370,7 +450,14 @@ pub fn delete_imported_library_document(
         Ok(())
     })
     .map_err(|error| format!("could not roll back imported Android RAW: {error:#}"))?;
-    clear_developed_thumbnail_cache(app, raw_uri);
+    clear_developed_thumbnail_cache(
+        app,
+        &LibraryPhoto {
+            raw_uri: raw_uri.to_owned(),
+            display_name: display_name.to_owned(),
+            copy: None,
+        },
+    );
     Ok(())
 }
 
@@ -398,14 +485,32 @@ pub fn rename_library_document(
     })
     .map_err(|error| format!("could not rename Android RAW library item: {error:#}"))?;
     if destination_uri != raw_uri {
-        // Cached by URI, so the developed thumbnail follows the photo to its new one.
-        if let Err(error) = copy_library_developed_thumbnail_cache(app, raw_uri, &destination_uri) {
-            log::warn!("Renamed RAW but could not preserve its developed thumbnail: {error}");
-            clear_developed_thumbnail_cache(app, &destination_uri);
-        }
-        clear_developed_thumbnail_cache(app, raw_uri);
+        carry_developed_thumbnails(app, raw_uri, display_name, &destination_uri, requested_name);
     }
     Ok(destination_uri)
+}
+
+/// Gives the versions of a renamed photo their developed thumbnails, which are
+/// cached by URI, under its new one.
+fn carry_developed_thumbnails(
+    app: &AndroidApp,
+    raw_uri: &str,
+    display_name: &str,
+    renamed_uri: &str,
+    renamed_name: &str,
+) {
+    for renamed in photo_versions(app, renamed_uri, renamed_name) {
+        let previous = LibraryPhoto {
+            raw_uri: raw_uri.to_owned(),
+            display_name: display_name.to_owned(),
+            copy: renamed.copy,
+        };
+        if let Err(error) = copy_developed_thumbnail(app, &previous, &renamed) {
+            log::warn!("Renamed RAW but could not preserve its developed thumbnail: {error}");
+            clear_developed_thumbnail_cache(app, &renamed);
+        }
+        clear_developed_thumbnail_cache(app, &previous);
+    }
 }
 
 pub fn delete_library_document(
@@ -413,6 +518,8 @@ pub fn delete_library_document(
     raw_uri: &str,
     display_name: &str,
 ) -> Result<(), String> {
+    // Listed while they are there.
+    let versions = photo_versions(app, raw_uri, display_name);
     with_storage_manager(app, |env, storage_manager| {
         let raw_uri = env.new_string(raw_uri)?;
         let display_name = env.new_string(display_name)?;
@@ -425,29 +532,34 @@ pub fn delete_library_document(
         Ok(())
     })
     .map_err(|error| format!("could not delete Android RAW library item: {error:#}"))?;
-    clear_developed_thumbnail_cache(app, raw_uri);
+    for version in &versions {
+        clear_developed_thumbnail_cache(app, version);
+    }
     Ok(())
 }
 
-pub fn remove_raw_sidecar(
-    app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
-) -> Result<(), String> {
+/// Deletes the saved edits of `photo` and what was made for them. A virtual
+/// copy is gone with them; the photo and its other edits stay.
+pub fn remove_raw_sidecar(app: &AndroidApp, photo: &LibraryPhoto) -> Result<(), String> {
+    let copy = photo.copy.map_or(0, VirtualCopy::number);
     let removed = with_storage_manager(app, |env, storage_manager| {
-        let raw_uri = env.new_string(raw_uri)?;
-        let display_name = env.new_string(display_name)?;
+        let raw_uri = env.new_string(&photo.raw_uri)?;
+        let display_name = env.new_string(&photo.display_name)?;
         env.call_method(
             storage_manager,
             jni::jni_str!("removeRawSidecar"),
-            jni::jni_sig!((JString, JString) -> void),
-            &[JValue::Object(&raw_uri), JValue::Object(&display_name)],
+            jni::jni_sig!((JString, JString, i32) -> void),
+            &[
+                JValue::Object(&raw_uri),
+                JValue::Object(&display_name),
+                JValue::Int(copy.into()),
+            ],
         )?;
         Ok(())
     })
-    .map_err(|error| format!("could not reset Android RAW adjustments: {error:#}"));
-    note_sidecar_written(raw_uri);
+    .map_err(|error| format!("could not remove Android RAW adjustments: {error:#}"));
+    note_sidecar_written(photo);
     removed?;
-    clear_developed_thumbnail_cache(app, raw_uri);
+    clear_developed_thumbnail_cache(app, photo);
     Ok(())
 }

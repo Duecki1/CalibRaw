@@ -36,7 +36,7 @@ use calibraw_core::sidecar::package::EditPackage;
 use calibraw_core::sidecar::xmp_review::{
     set_xmp_review_settings, XmpReviewSettings, XmpReviewSync, XmpSidecarName,
 };
-use calibraw_core::sidecar::{PhotoFlag, PhotoReview};
+use calibraw_core::sidecar::{PhotoFile, PhotoFlag, PhotoReview};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Cursor;
@@ -180,8 +180,8 @@ fn read_review(path: &Path) -> Result<Value, String> {
         sync: XmpReviewSync::ReadWrite,
         sidecar_name: XmpSidecarName::WithExtension,
     });
-    let read =
-        sidecar::load_photo_review(&review_photo(path)).map_err(|error| error.to_string())?;
+    let read = sidecar::load_photo_review(&PhotoFile::original(review_photo(path)))
+        .map_err(|error| error.to_string())?;
     let mut saved = serde_json::Map::new();
     let reviews = [
         (
@@ -200,13 +200,13 @@ fn read_review(path: &Path) -> Result<Value, String> {
         ),
     ];
     for (label, review) in reviews {
-        let photo = review_photo(path);
-        let folder = photo.parent().unwrap().display().to_string();
+        let photo = PhotoFile::original(review_photo(path));
+        let folder = photo.path().parent().unwrap().display().to_string();
         let result = sidecar::save_photo_review(&photo, review)
             // Messages name the file; the folder differs between machines.
             .map_err(|error| error.to_string().replace(&folder, "<folder>"))
             .and_then(|()| {
-                let xmp = fs::read_to_string(sidecar::xmp_sidecar_path_for_raw(&photo))
+                let xmp = fs::read_to_string(sidecar::xmp_sidecar_path_for_raw(photo.path()))
                     .map_err(|error| error.to_string())?;
                 let read_back =
                     sidecar::load_photo_review(&photo).map_err(|error| error.to_string())?;

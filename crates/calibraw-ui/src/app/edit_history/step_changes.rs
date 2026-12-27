@@ -894,6 +894,27 @@ impl Changes {
                 Format::of(spec),
             );
         }
+        // Named by their section, as "Luminance" and "Color" alone are not.
+        let detail: [(&[&'static str], Slider); 3] = [
+            (
+                &["Noise reduction", "Luminance"],
+                (spec::LUMINANCE_DENOISE, |a| a.luminance_denoise),
+            ),
+            (
+                &["Noise reduction", "Color"],
+                (spec::COLOR_DENOISE, |a| a.color_denoise),
+            ),
+            (&["Sharpness"], (spec::SHARPNESS, |a| a.sharpness)),
+        ];
+        for (name, (spec, value)) in detail {
+            self.number(
+                part,
+                path(prefix, name),
+                value(before),
+                value(after),
+                Format::of(spec),
+            );
+        }
         if before.tone_curve != after.tone_curve
             || before.tone_curve_red != after.tone_curve_red
             || before.tone_curve_green != after.tone_curve_green

@@ -33,10 +33,11 @@ use super::{
     WIDE_MIXER_HUE,
 };
 use super::{
-    DETAIL_PYRAMID_LEVELS, DETAIL_PYRAMID_TEXTURE_LEVELS, RCD_CHROMA_FROM_GREEN_REACH,
-    RCD_DIRECTIONAL_REACH, RCD_GREEN_FROM_DIRECTIONAL_REACH, RCD_OUTPUT_FREQ_CHROMA_REACH,
-    RCD_OUTPUT_GUARD_REACH, RCD_REFERENCE_FROM_CHROMA_REACH, SENSOR_DENOISE_REACH_BALANCED,
-    SENSOR_DENOISE_REACH_FAST, SENSOR_DENOISE_REACH_HIGH,
+    DETAIL_PYRAMID_LEVELS, DETAIL_PYRAMID_TEXTURE_LEVELS, MASK_DENOISE_ENTRIES,
+    MASK_DENOISE_LEVELS, MASK_DENOISE_OCTAVES, RCD_CHROMA_FROM_GREEN_REACH, RCD_DIRECTIONAL_REACH,
+    RCD_GREEN_FROM_DIRECTIONAL_REACH, RCD_OUTPUT_FREQ_CHROMA_REACH, RCD_OUTPUT_GUARD_REACH,
+    RCD_REFERENCE_FROM_CHROMA_REACH, SENSOR_DENOISE_REACH_BALANCED, SENSOR_DENOISE_REACH_FAST,
+    SENSOR_DENOISE_REACH_HIGH,
 };
 use crate::pipeline::{effect_lanes::options, MaskEffect, ReachGroup, OPTION_COUNT};
 use calibraw_core::pipeline::{
@@ -44,7 +45,8 @@ use calibraw_core::pipeline::{
     SceneRendering, CAPTURE_EDGE_MASK_REACH, CAPTURE_MASK_BLUR_REACH, CAPTURE_PREPARE_REACH,
     CAPTURE_SMALL_KERNEL_SIGMA, CA_WINDOW_RADIUS, COLOR_DENOISE_SCALE_REACH,
     DETAIL_CLARITY_SUPPORT, DETAIL_TEXTURE_SUPPORT, HAZE_BOX_SUPPORT, HAZE_GUIDE_SUPPORT,
-    MAX_LATERAL_SHIFT, MAX_RESOLUTION_SCALE, TONE_GUIDE_RADIUS_CELLS,
+    MASK_DENOISE_LEVEL_REACH, MASK_DENOISE_SUPPORT, MAX_LATERAL_SHIFT, MAX_RESOLUTION_SCALE,
+    TONE_GUIDE_RADIUS_CELLS,
 };
 use naga::proc::Layouter;
 use std::collections::BTreeSet;
@@ -769,7 +771,8 @@ fn tone_guide_taps_cover_the_largest_scaled_radius() {
 
 /// Bounded export dispatch footprints in `gpu.rs` and `tiles.rs` match the
 /// sampling radii declared in `capture_deconvolution.wgsl`,
-/// `color_denoise.wgsl`, `pass1.wgsl`..`pass4.wgsl` and `noise.wgsl`.
+/// `color_denoise.wgsl`, `mask_denoise.wgsl`, `pass1.wgsl`..`pass4.wgsl` and
+/// `noise.wgsl`.
 #[test]
 fn bounded_dispatch_footprints_match_the_shaders() {
     let modules = production_modules();
@@ -824,6 +827,46 @@ fn bounded_dispatch_footprints_match_the_shaders() {
     assert_eq!(color_denoise_support(DenoiseQuality::Fast), 2);
     assert_eq!(color_denoise_support(DenoiseQuality::Balanced), 30);
     assert_eq!(color_denoise_support(DenoiseQuality::High), 78);
+
+    let mask_denoise_src = shaders::MASK_DENOISE_ENTRY.source.module_text();
+    assert!(
+        mask_denoise_src.contains("for (var y = -extent; y <= extent;")
+            && mask_denoise_src.contains("vec2<i32>(x, y) * step"),
+        "mask_denoise.wgsl kernel changed; update MASK_DENOISE_LEVEL_REACH"
+    );
+    let (_, mask_denoise) = modules
+        .iter()
+        .find(|(name, _)| name.starts_with(shaders::MASK_DENOISE_ENTRY.label))
+        .expect("mask denoise module");
+    assert_eq!(
+        f32_constant(mask_denoise, "MASK_DENOISE_OCTAVES"),
+        Some(MASK_DENOISE_OCTAVES)
+    );
+    for (level, (&reach, entry)) in MASK_DENOISE_LEVEL_REACH
+        .iter()
+        .zip(MASK_DENOISE_ENTRIES)
+        .enumerate()
+    {
+        let step = 1u32 << level;
+        assert_eq!(reach, 2 * step, "level {level} reach");
+        assert_eq!(entry, format!("mask_denoise_step_{step}"));
+        assert_eq!(
+            MASK_DENOISE_ENTRIES[MASK_DENOISE_LEVELS + level],
+            format!("mask_denoise_draft_step_{step}")
+        );
+        for extent in [2, 1] {
+            assert!(
+                mask_denoise_src.contains(&format!(
+                    "mask_denoise_level(pos, {step}, {level}.0, {extent})"
+                )),
+                "mask_denoise.wgsl missing expected level {level} step {step} extent {extent}"
+            );
+        }
+    }
+    assert_eq!(
+        MASK_DENOISE_LEVEL_REACH.iter().sum::<u32>(),
+        MASK_DENOISE_SUPPORT
+    );
 
     // Bayer RCD per-pass sampling radii and sensor luminance denoise reach.
     let pass1_src = shaders::BAYER_RCD_P1_ENTRY.source.module_text();

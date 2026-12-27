@@ -16,7 +16,8 @@ pub(crate) enum SetupSection {
     /// from Settings.
     CameraProfiles,
     ExportNames,
-    /// Builds that check GitHub for releases: the consent to do so.
+    /// Builds that check GitHub for releases: the consent to do so. The
+    /// page's footer answers it, so it comes last on its page.
     UpdateChecks,
     /// Desktop only, where Discord can be reached.
     Discord,
@@ -56,7 +57,7 @@ impl SetupStep {
                 SetupSection::CameraProfiles,
                 SetupSection::ExportNames,
             ],
-            Self::Privacy => &[SetupSection::UpdateChecks, SetupSection::Discord],
+            Self::Privacy => &[SetupSection::Discord, SetupSection::UpdateChecks],
             Self::Notifications => &[SetupSection::Notifications],
         }
     }
@@ -130,9 +131,9 @@ pub(crate) struct SetupFlow {
     /// Never empty; `current` is always a valid index into it.
     pages: Vec<SetupPage>,
     current: usize,
-    /// The update-check switch, saved only when setup finishes so that
-    /// turning it on and off again leaves no permission behind.
-    update_checks: bool,
+    /// Whether the user allowed update checks, saved only when setup finishes
+    /// so that going back and changing the answer leaves no permission behind.
+    update_checks_allowed: bool,
 }
 
 impl SetupFlow {
@@ -155,11 +156,11 @@ impl SetupFlow {
                 (!sections.is_empty()).then_some(SetupPage { step, sections })
             })
             .collect();
-        (!pages.is_empty()).then(|| Self {
+        (!pages.is_empty()).then_some(Self {
             pages,
             current: 0,
-            update_checks: app.preferences.github_update_check_allowed == Some(true)
-                && app.preferences.auto_check_updates,
+            // The page that asks cannot be passed without an answer.
+            update_checks_allowed: false,
         })
     }
 
@@ -211,12 +212,8 @@ impl SetupFlow {
             .any(|page| page.sections.contains(&section))
     }
 
-    pub(crate) fn update_checks(&self) -> bool {
-        self.update_checks
-    }
-
-    pub(crate) fn set_update_checks(&mut self, enabled: bool) {
-        self.update_checks = enabled;
+    pub(crate) fn answer_update_checks(&mut self, allowed: bool) {
+        self.update_checks_allowed = allowed;
     }
 }
 
@@ -236,12 +233,12 @@ impl CalibRawApp {
         // Leaving the question as shown (on unless turned off) answers it.
         self.preferences.camera_match_new_photos = Some(self.camera_match_enabled());
         if flow.shows(SetupSection::UpdateChecks) {
-            if flow.update_checks() {
-                // Turning the switch on is the consent the GitHub check needs.
+            if flow.update_checks_allowed {
+                // Allowing them is the consent the GitHub check needs.
                 self.preferences.github_update_check_allowed = Some(true);
                 self.preferences.auto_check_updates = true;
             } else {
-                // Off is "not now": no lasting denial is saved.
+                // The answer was "Not now": no lasting denial is saved.
                 self.preferences.auto_check_updates = false;
             }
         }

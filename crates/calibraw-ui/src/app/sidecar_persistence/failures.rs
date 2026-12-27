@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::photo_label::photo_name;
 
 impl CalibRawApp {
     pub(crate) fn report_mask_persistence_limit(
@@ -45,14 +46,7 @@ impl CalibRawApp {
         target: &crate::sidecar::SidecarTarget,
         location: &str,
     ) {
-        let photo = match target {
-            crate::sidecar::SidecarTarget::Desktop { raw_path } => raw_path
-                .file_name()
-                .unwrap_or(raw_path.as_os_str())
-                .to_string_lossy()
-                .into_owned(),
-            crate::sidecar::SidecarTarget::Android { display_name, .. } => display_name.clone(),
-        };
+        let photo = photo_name(target);
         calibraw_core::diagnostics::record(
             "A sidecar changed while its photo was open; its edits were kept in a copy",
         );
@@ -93,7 +87,7 @@ impl CalibRawApp {
                             .wrap()
                             .selectable(true),
                     );
-                    ui.small(tr("This error was added to the log in Settings → Diagnostics."));
+                    ui.small(tr("This error was added to the log in Settings → About."));
                     if has_recovery {
                         ui.label(tr("This sidecar is damaged or was saved by a newer version of CalibRaw. You can back up its exact contents and create a new sidecar with the edits currently in memory. Its previous review rating will not be carried over."));
                     }

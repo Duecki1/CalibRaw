@@ -1,88 +1,101 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
-use crate::sidecar::{PhotoFlag, PhotoReview};
+use crate::sidecar::PhotoFlag;
 use crate::ui::guide::{anchors, Anchor};
 use egui_phosphor::bold;
 use moduwu_design::MenuItem;
 
+mod capture;
+use capture::{CaptureFilter, DateChoices, FOCAL_LENGTH_RANGES, ISO_RANGES};
+
+/// Lists the days the library's photos were taken on, asked for only while
+/// the Date filter is open.
+type PhotoDays<'a> = &'a dyn Fn() -> Vec<jiff::civil::Date>;
+
 /// An empty selection means all values; choices within a group are combined with OR.
-/// The rating, flag, edit and filename groups are combined with AND.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// The groups and the filename search are combined with AND.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct LibraryPhotoFilter {
-    pub(super) ratings: [bool; 6],
-    pub(super) flags: [bool; 3],
+    ratings: [bool; 6],
+    /// In the order of `flag_labels`: picked, unflagged, rejected.
+    flags: [bool; 3],
     /// In the order of `edit_labels`: edited, unedited.
-    pub(super) edits: [bool; 2],
+    edits: [bool; 2],
+    capture: CaptureFilter,
 }
 
 impl LibraryPhotoFilter {
-    pub(super) fn active(self) -> bool {
-        any_selected(&self.ratings) || any_selected(&self.flags) || any_selected(&self.edits)
+    pub(super) fn active(&self) -> bool {
+        any_selected(&self.ratings)
+            || any_selected(&self.flags)
+            || any_selected(&self.edits)
+            || self.capture.active()
     }
 
-    /// Whether a photo with `review`, whose saved edits differ from its start
-    /// when `edited`, passes the filter.
-    pub(super) fn matches(self, review: PhotoReview, edited: bool) -> bool {
-        let flag = match review.flag {
+    pub(super) fn matches(&self, photo: &LibraryAssetMetadata) -> bool {
+        let flag = match photo.review.flag {
             PhotoFlag::Picked => 0,
             PhotoFlag::Unflagged => 1,
             PhotoFlag::Rejected => 2,
         };
-        let edit = if edited { 0 } else { 1 };
-        (!any_selected(&self.ratings) || self.ratings[usize::from(review.rating.min(5))])
-            && (!any_selected(&self.flags) || self.flags[flag])
-            && (!any_selected(&self.edits) || self.edits[edit])
+        let edit = if photo.edited { 0 } else { 1 };
+        allows(&self.ratings, usize::from(photo.review.rating.min(5)))
+            && allows(&self.flags, flag)
+            && allows(&self.edits, edit)
+            && self.capture.matches(photo)
     }
 
     /// The ratings the filter shows, such as "5★, 4★", or `None` for all.
-    fn rating_summary(self) -> Option<String> {
-        any_selected(&self.ratings).then(|| {
-            (0..=5)
-                .rev()
-                .filter(|rating| self.ratings[*rating])
-                .map(|rating| {
-                    if rating == 0 {
-                        tr("unrated").to_owned()
-                    } else {
-                        format!("{rating}★")
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
+    fn rating_summary(&self) -> Option<String> {
+        let labels = (0..=5).rev().map(|rating| {
+            let label = match rating {
+                0 => tr("unrated").to_owned(),
+                _ => format!("{rating}★"),
+            };
+            (rating, label)
+        });
+        chosen_labels(&self.ratings, labels)
     }
 
     /// The flags the filter shows, such as "Pick, Reject", or `None` for all.
-    fn flag_summary(self) -> Option<String> {
-        any_selected(&self.flags).then(|| {
-            flag_labels()
-                .into_iter()
-                .enumerate()
-                .filter(|(index, _)| self.flags[*index])
-                .map(|(_, label)| label)
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
+    fn flag_summary(&self) -> Option<String> {
+        chosen_labels(&self.flags, flag_labels().into_iter().enumerate())
     }
 
     /// The edit states the filter shows, such as "Edited", or `None` for all.
-    fn edit_summary(self) -> Option<String> {
-        any_selected(&self.edits).then(|| {
-            edit_labels()
-                .into_iter()
-                .zip(self.edits)
-                .filter(|(_, selected)| *selected)
-                .map(|(label, _)| label)
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
+    fn edit_summary(&self) -> Option<String> {
+        chosen_labels(&self.edits, edit_labels().into_iter().enumerate())
     }
 
-    pub(super) fn summary(self) -> String {
+    /// The ISO ranges the filter shows, such as "200–399", or `None` for all.
+    fn iso_summary(&self) -> Option<String> {
+        chosen_labels(
+            &self.capture.iso,
+            ISO_RANGES.labels().into_iter().enumerate(),
+        )
+    }
+
+    /// The focal lengths the filter shows, such as "35–69 mm", or `None` for
+    /// all.
+    fn focal_length_summary(&self) -> Option<String> {
+        chosen_labels(
+            &self.capture.focal_length,
+            FOCAL_LENGTH_RANGES.labels().into_iter().enumerate(),
+        )
+    }
+
+    pub(super) fn summary(&self) -> String {
+        // A range or a date alone does not say what it is of.
+        let named = |name: &str, summary: Option<String>| {
+            summary.map(|summary| format!("{name}: {summary}"))
+        };
         [
             self.rating_summary(),
             self.flag_summary(),
             self.edit_summary(),
+            named(tr("Date"), self.capture.dates.summary()),
+            named(tr("ISO"), self.iso_summary()),
+            named(tr("Focal length"), self.focal_length_summary()),
         ]
         .into_iter()
         .flatten()
@@ -92,17 +105,39 @@ impl LibraryPhotoFilter {
 }
 
 /// The flag filter's labels, in the order of `LibraryPhotoFilter::flags`.
-fn flag_labels() -> [&'static str; 3] {
-    [tr("Pick"), tr("Unflagged"), tr("Reject")]
+fn flag_labels() -> [String; 3] {
+    [tr("Pick"), tr("Unflagged"), tr("Reject")].map(str::to_owned)
 }
 
 /// The edit filter's labels, in the order of `LibraryPhotoFilter::edits`.
-fn edit_labels() -> [&'static str; 2] {
-    [tr("Edited"), tr("Unedited")]
+fn edit_labels() -> [String; 2] {
+    [tr("Edited"), tr("Unedited")].map(str::to_owned)
 }
 
 fn any_selected(choices: &[bool]) -> bool {
     choices.iter().any(|selected| *selected)
+}
+
+/// Whether a filter with these `choices` shows photos of the one numbered
+/// `choice`.
+fn allows(choices: &[bool], choice: usize) -> bool {
+    !any_selected(choices) || choices[choice]
+}
+
+/// The labels of the selected `choices`, out of each choice's number and
+/// label, or `None` when none is.
+fn chosen_labels(
+    choices: &[bool],
+    labels: impl IntoIterator<Item = (usize, String)>,
+) -> Option<String> {
+    any_selected(choices).then(|| {
+        labels
+            .into_iter()
+            .filter(|(choice, _)| choices[*choice])
+            .map(|(_, label)| label)
+            .collect::<Vec<_>>()
+            .join(", ")
+    })
 }
 
 /// The icon of what a sort key sorts by.
@@ -120,13 +155,15 @@ fn sort_key_icon(key: LibrarySortKey) -> &'static str {
 /// Sort & filter, laid out like the other menus and the same on every
 /// platform: what to sort by as a list that closes the menu once a choice is
 /// made, and the direction as a switch below it; the RAW + JPEG switch; the
-/// rating, flag and edit filters, whose lists stay open for several choices;
+/// rating, flag, edit and capture filters, whose lists stay open for several
+/// choices;
 /// Clear filters; and, where the header has no room for the View menu, its
 /// options. Only a list closes the menu, so a sheet gets a close button.
 fn sort_filter_menu(
     ui: &mut Ui,
     sort: &mut LibrarySortOrder,
     filter: &mut LibraryPhotoFilter,
+    photo_days: PhotoDays<'_>,
     stack_raw_companions: &mut bool,
     compact_view: Option<&mut LibraryView>,
 ) {
@@ -180,26 +217,48 @@ fn sort_filter_menu(
     ));
 
     ui.separator();
-    let rating_item = MenuItem::new(tr("Rating")).icon(bold::STAR).value(
-        filter
-            .rating_summary()
-            .unwrap_or_else(|| tr("All").to_owned()),
+    let filter_item = |label, icon, summary: Option<String>| {
+        let summary = summary.unwrap_or_else(|| tr("All").to_owned());
+        MenuItem::new(label).icon(icon).value(summary)
+    };
+    let item = filter_item(tr("Rating"), bold::STAR, filter.rating_summary());
+    moduwu_design::submenu(ui, item, |ui| rating_filter_menu(ui, sort, filter));
+    let item = filter_item(tr("Flag"), bold::FLAG, filter.flag_summary());
+    moduwu_design::submenu(ui, item, |ui| flag_filter_menu(ui, sort, filter));
+    let item = filter_item(tr("Edits"), bold::SLIDERS_HORIZONTAL, filter.edit_summary());
+    // Unlike ratings and flags, choosing an edit state or a capture setting
+    // does not sort by it: the photos shown then all share it.
+    moduwu_design::submenu(ui, item, |ui| {
+        choice_rows(ui, &mut filter.edits, edit_labels().into_iter().enumerate());
+    });
+    let item = filter_item(
+        tr("Date"),
+        bold::CALENDAR_BLANK,
+        filter.capture.dates.summary(),
     );
-    moduwu_design::submenu(ui, rating_item, |ui| rating_filter_menu(ui, sort, filter));
-    let flag_item = MenuItem::new(tr("Flag")).icon(bold::FLAG).value(
-        filter
-            .flag_summary()
-            .unwrap_or_else(|| tr("All").to_owned()),
-    );
-    moduwu_design::submenu(ui, flag_item, |ui| flag_filter_menu(ui, sort, filter));
-    let edit_item = MenuItem::new(tr("Edits"))
-        .icon(bold::SLIDERS_HORIZONTAL)
-        .value(
-            filter
-                .edit_summary()
-                .unwrap_or_else(|| tr("All").to_owned()),
+    moduwu_design::submenu(ui, item, |ui| {
+        date_filter_menu(ui, &mut filter.capture.dates, photo_days);
+    });
+    let item = filter_item(tr("ISO"), bold::SUN, filter.iso_summary());
+    moduwu_design::submenu(ui, item, |ui| {
+        choice_rows(
+            ui,
+            &mut filter.capture.iso,
+            ISO_RANGES.labels().into_iter().enumerate(),
         );
-    moduwu_design::submenu(ui, edit_item, |ui| edit_filter_menu(ui, filter));
+    });
+    let item = filter_item(
+        tr("Focal length"),
+        bold::RULER,
+        filter.focal_length_summary(),
+    );
+    moduwu_design::submenu(ui, item, |ui| {
+        choice_rows(
+            ui,
+            &mut filter.capture.focal_length,
+            FOCAL_LENGTH_RANGES.labels().into_iter().enumerate(),
+        );
+    });
     let clear_item = MenuItem::new(tr("Clear filters")).icon(bold::ARROW_COUNTER_CLOCKWISE);
     if ui.add_enabled(filter.active(), clear_item).clicked() {
         *filter = LibraryPhotoFilter::default();
@@ -281,27 +340,43 @@ pub(super) fn view_popup(ui: &mut Ui, view: &mut LibraryView) {
     });
 }
 
+/// "All", then a row for each choice's number and label; several can be
+/// chosen.
+fn choice_rows(
+    ui: &mut Ui,
+    choices: &mut [bool],
+    labels: impl IntoIterator<Item = (usize, String)>,
+) {
+    if all_row(ui, any_selected(choices)) {
+        choices.fill(false);
+    }
+    for (choice, label) in labels {
+        let selected = &mut choices[choice];
+        if ui.add(MenuItem::new(label).selected(*selected)).clicked() {
+            *selected = !*selected;
+        }
+    }
+}
+
+/// The row that shows every photo again, checked while nothing is `chosen`.
+/// Returns whether it was clicked.
+fn all_row(ui: &mut Ui, chosen: bool) -> bool {
+    ui.add(MenuItem::new(tr("All")).selected(!chosen)).clicked()
+}
+
 /// The ratings to show; several can be chosen. The first one chosen sorts by
 /// rating, unless the photos already are.
 fn rating_filter_menu(ui: &mut Ui, sort: &mut LibrarySortOrder, filter: &mut LibraryPhotoFilter) {
     let had_ratings = any_selected(&filter.ratings);
-    if ui
-        .add(MenuItem::new(tr("All")).selected(!had_ratings))
-        .clicked()
-    {
-        filter.ratings = [false; 6];
-    }
-    for rating in (0..=5).rev() {
+    let labels = (0..=5).rev().map(|rating| {
         let label = match rating {
             0 => tr("Unrated").to_owned(),
             1 => tr("1 star").to_owned(),
             _ => tr_fmt("{rating} stars", &[("rating", &rating)]),
         };
-        let selected = &mut filter.ratings[rating];
-        if ui.add(MenuItem::new(label).selected(*selected)).clicked() {
-            *selected = !*selected;
-        }
-    }
+        (rating, label)
+    });
+    choice_rows(ui, &mut filter.ratings, labels);
     if !had_ratings && any_selected(&filter.ratings) && sort.key != LibrarySortKey::Rating {
         *sort = LibrarySortOrder::by(LibrarySortKey::Rating);
     }
@@ -311,17 +386,7 @@ fn rating_filter_menu(ui: &mut Ui, sort: &mut LibrarySortOrder, filter: &mut Lib
 /// flag, unless the photos are sorted by rating or flag already.
 fn flag_filter_menu(ui: &mut Ui, sort: &mut LibrarySortOrder, filter: &mut LibraryPhotoFilter) {
     let had_flags = any_selected(&filter.flags);
-    if ui
-        .add(MenuItem::new(tr("All")).selected(!had_flags))
-        .clicked()
-    {
-        filter.flags = [false; 3];
-    }
-    for (selected, label) in filter.flags.iter_mut().zip(flag_labels()) {
-        if ui.add(MenuItem::new(label).selected(*selected)).clicked() {
-            *selected = !*selected;
-        }
-    }
+    choice_rows(ui, &mut filter.flags, flag_labels().into_iter().enumerate());
     if !had_flags
         && any_selected(&filter.flags)
         && !any_selected(&filter.ratings)
@@ -331,19 +396,49 @@ fn flag_filter_menu(ui: &mut Ui, sort: &mut LibrarySortOrder, filter: &mut Libra
     }
 }
 
-/// The edit states to show. Unlike ratings and flags, choosing one does not
-/// sort by it: the photos shown then all share it.
-fn edit_filter_menu(ui: &mut Ui, filter: &mut LibraryPhotoFilter) {
-    if ui
-        .add(MenuItem::new(tr("All")).selected(!any_selected(&filter.edits)))
-        .clicked()
-    {
-        filter.edits = [false; 2];
+/// The tallest a popup's list of months or days grows before it scrolls.
+const DATE_LIST_HEIGHT: f32 = 320.0;
+
+/// The months photos were taken in, newest first; each opens its days, to
+/// show the whole month or some of them. Several can be chosen.
+fn date_filter_menu(ui: &mut Ui, dates: &mut DateChoices, photo_days: PhotoDays<'_>) {
+    let offered = dates.offered(photo_days());
+    if all_row(ui, dates.any()) {
+        dates.clear();
     }
-    for (selected, label) in filter.edits.iter_mut().zip(edit_labels()) {
-        if ui.add(MenuItem::new(label).selected(*selected)).clicked() {
-            *selected = !*selected;
+    date_list(ui, |ui| {
+        for (month, days) in offered.iter().rev() {
+            let mut item = MenuItem::new(month.label());
+            if let Some(summary) = dates.month_summary(*month) {
+                item = item.value(summary);
+            }
+            moduwu_design::submenu(ui, item, |ui| {
+                let whole = dates.shows_whole_month(*month);
+                let whole_item = MenuItem::new(tr("Whole month")).selected(whole);
+                if ui.add(whole_item).clicked() {
+                    dates.toggle_month(*month);
+                }
+                date_list(ui, |ui| {
+                    for day in days.iter().rev() {
+                        let item = MenuItem::new(day.to_string()).selected(dates.has_day(*day));
+                        if ui.add(item).clicked() {
+                            dates.toggle_day(*day);
+                        }
+                    }
+                });
+            });
         }
+    });
+}
+
+/// Scrolls a list that can outgrow the window; a sheet scrolls by itself.
+fn date_list(ui: &mut Ui, rows: impl FnOnce(&mut Ui)) {
+    if moduwu_design::menu_sheet_open(ui.ctx()) {
+        rows(ui);
+    } else {
+        egui::ScrollArea::vertical()
+            .max_height(DATE_LIST_HEIGHT)
+            .show(ui, rows);
     }
 }
 
@@ -361,6 +456,7 @@ pub(super) fn sort_filter_popup(
     ui: &mut Ui,
     sort: &mut LibrarySortOrder,
     filter: &mut LibraryPhotoFilter,
+    photo_days: PhotoDays<'_>,
     stack_raw_companions: &mut bool,
     button: SortFilterButton<'_>,
 ) {
@@ -397,6 +493,13 @@ pub(super) fn sort_filter_popup(
     ));
     anchors::mark(ui, Anchor::LibraryFind, response.rect);
     moduwu_design::dropdown_menu(&response, |ui| {
-        sort_filter_menu(ui, sort, filter, stack_raw_companions, compact_view);
+        sort_filter_menu(
+            ui,
+            sort,
+            filter,
+            photo_days,
+            stack_raw_companions,
+            compact_view,
+        );
     });
 }

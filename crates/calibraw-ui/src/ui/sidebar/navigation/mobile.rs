@@ -331,7 +331,7 @@ impl Sidebar {
                     .stack
                     .selected_mask()
                     .is_none_or(|mask| mask.effect.uses_adjustments());
-                let sections: [(MaskSection, moduwu_design::Glyph<'_>, &str); 7] = [
+                let sections: [(MaskSection, moduwu_design::Glyph<'_>, &str); 8] = [
                     (
                         MaskSection::Properties,
                         moduwu_design::Icon::Mask.into(),
@@ -356,6 +356,11 @@ impl Sidebar {
                         MaskSection::ColorGrading,
                         bold::CIRCLES_THREE.into(),
                         tr("Grading"),
+                    ),
+                    (
+                        MaskSection::Detail,
+                        moduwu_design::Icon::Aperture.into(),
+                        tr("Detail"),
                     ),
                     (
                         MaskSection::Effects,

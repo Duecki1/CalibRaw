@@ -3,8 +3,8 @@
 
 use calibraw_core::sidecar::package::EditPackage;
 use calibraw_core::sidecar::{
-    self, EditFingerprint, EditState, KnownEdits, PhotoReview, SavedSidecar, SidecarStart,
-    StoredEdits,
+    self, EditFingerprint, EditState, KnownEdits, PhotoFile, PhotoReview, SavedSidecar,
+    SidecarStart, StoredEdits,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,13 +15,13 @@ fn edits(exposure: f32) -> EditState {
     edits
 }
 
-fn save(photo: &Path, exposure: f32, known: Option<&KnownEdits>) -> SavedSidecar {
+fn save(photo: &PhotoFile, exposure: f32, known: Option<&KnownEdits>) -> SavedSidecar {
     let start = SidecarStart::Set(EditFingerprint::of_defaults().unwrap());
     sidecar::save_desktop_with_editing_time(photo, edits(exposure), 0, start, known).unwrap()
 }
 
 /// Opens the photo: its exposure and what its saves then know.
-fn open(photo: &Path) -> (f32, KnownEdits) {
+fn open(photo: &PhotoFile) -> (f32, KnownEdits) {
     match sidecar::load_desktop(photo).unwrap() {
         Some(loaded) => (
             loaded.edits.exposure.exposure,
@@ -44,7 +44,7 @@ fn saving_an_open_photo_keeps_edits_saved_over_it() {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sidecar-conflict");
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).unwrap();
-    let photo = folder.join("IMG_0001.CR3");
+    let photo = PhotoFile::original(folder.join("IMG_0001.CR3"));
 
     // Its own saves, a rating and a sidecar without edits are no conflict.
     let (_, here) = open(&photo);

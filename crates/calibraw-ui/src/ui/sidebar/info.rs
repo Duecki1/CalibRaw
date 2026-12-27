@@ -37,17 +37,15 @@ impl Sidebar {
             );
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs(1));
+            if let Some(copy) = app.open_virtual_copy() {
+                metadata_row(ui, "Virtual copy", &copy.number().to_string());
+            }
             // A media-library photo is open from a temporary copy.
-            if let Some(path) = app
-                .develop
-                .current_path
-                .as_deref()
-                .filter(|_| app.caps().has_folders())
-            {
-                if let Some(parent) = path.parent() {
+            if let Some(photo) = app.open_folder_photo() {
+                if let Some(parent) = photo.path().parent() {
                     metadata_row(ui, "Location", &parent.display().to_string());
                 }
-                if let Some(bytes) = app.library.desktop_asset_bytes(path) {
+                if let Some(bytes) = app.library.photo_file_bytes(photo) {
                     metadata_row(ui, "File size", &format_file_size(bytes));
                 }
             }

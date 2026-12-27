@@ -6,6 +6,7 @@
 use super::*;
 use crate::app::lifecycle::load_sidecar_for_target;
 use crate::i18n::{tr, tr_fmt};
+use crate::photo_label::{photo_name, version_name};
 use crate::sidecar::SidecarTarget;
 
 /// How many of the photos the dialog names.
@@ -63,17 +64,6 @@ pub(super) fn spawn_batch_edits_check(
             repaint.request_repaint();
         })?;
     Ok(receiver)
-}
-
-fn photo_name(photo: &SidecarTarget) -> String {
-    match photo {
-        SidecarTarget::Desktop { raw_path } => raw_path
-            .file_name()
-            .unwrap_or(raw_path.as_os_str())
-            .to_string_lossy()
-            .into_owned(),
-        SidecarTarget::Android { display_name, .. } => display_name.clone(),
-    }
 }
 
 /// Why the export of the photo called `name` failed when its saved edits
@@ -252,12 +242,13 @@ impl CalibRawApp {
             };
             let accepted = match &batch.edits_check {
                 BatchEditsCheck::Passed { without_edits } => {
-                    without_edits.contains(&photo.sidecar_target())
+                    without_edits.contains(&SidecarTarget::Android(photo.clone()))
                 }
                 BatchEditsCheck::Running(_) | BatchEditsCheck::Asking(_) => false,
             };
             if !accepted {
-                let failure = unreadable_edits_failure(photo.display_name(), error);
+                let failure =
+                    unreadable_edits_failure(&version_name(&photo.display_name, photo.copy), error);
                 self.complete_android_library_batch_export_item(Err(failure));
                 return;
             }

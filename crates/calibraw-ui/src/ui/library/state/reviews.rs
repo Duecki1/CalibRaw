@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::photo_label::photo_name;
 use crate::sidecar::PhotoReview;
 use crate::ui::library::review::ReviewChange;
 
@@ -20,7 +21,8 @@ pub(crate) struct ReviewSave {
 
 struct ReviewSaved {
     asset_id: LibraryAssetId,
-    display_name: String,
+    /// The photo's name, for a failure.
+    photo: String,
     /// The review the sidecar holds afterwards, when it could be read.
     review: Option<PhotoReview>,
     error: Option<String>,
@@ -85,7 +87,7 @@ fn save_review(platform: &dyn Platform, request: &ReviewSave) -> ReviewSaved {
     };
     ReviewSaved {
         asset_id: asset.id.clone(),
-        display_name: asset.display_name.clone(),
+        photo: photo_name(&asset.locator),
         review,
         error,
     }
@@ -97,27 +99,26 @@ fn save_review(platform: &dyn Platform, request: &ReviewSave) -> ReviewSaved {
 fn write_review(platform: &dyn Platform, request: &ReviewSave) -> Result<PhotoReview, String> {
     let asset = &request.asset;
     match &asset.locator {
-        LibraryLocator::Desktop(path) => {
+        SidecarTarget::Desktop(photo) => {
             let review = request.change.apply(read_review(platform, asset)?);
             match request.editing_time_ms {
                 Some(editing_time_ms) => crate::sidecar::save_photo_review_with_editing_time(
-                    path,
+                    photo,
                     review,
                     editing_time_ms,
                 ),
-                None => crate::sidecar::save_photo_review(path, review),
+                None => crate::sidecar::save_photo_review(photo, review),
             }
             .map_err(|error| error.to_string())?;
             Ok(review)
         }
         // A media-library sidecar is written whole, so its edits are kept.
-        LibraryLocator::Android { uri } => {
+        SidecarTarget::Android(photo) => {
             let sidecar = platform
-                .load_sidecar(uri, &asset.display_name)
+                .load_sidecar(photo)
                 .map_err(|error| error.to_string())?;
             let review = platform.resolve_photo_review(
-                uri,
-                &asset.display_name,
+                photo,
                 sidecar.as_ref().map(|sidecar| sidecar.review),
                 None,
             );
@@ -127,12 +128,11 @@ fn write_review(platform: &dyn Platform, request: &ReviewSave) -> Result<PhotoRe
             );
             let review = request.change.apply(review);
             platform
-                .save_xmp_review(uri, &asset.display_name, review)
+                .save_xmp_review(photo, review)
                 .map_err(|error| error.to_string())?;
             platform
                 .save_sidecar_with_review_and_editing_time(
-                    uri,
-                    &asset.display_name,
+                    photo,
                     edits,
                     review,
                     request.editing_time_ms.unwrap_or(editing_time_ms),
@@ -147,17 +147,10 @@ fn write_review(platform: &dyn Platform, request: &ReviewSave) -> Result<PhotoRe
 
 fn read_review(platform: &dyn Platform, asset: &LibraryAsset) -> Result<PhotoReview, String> {
     match &asset.locator {
-        LibraryLocator::Desktop(path) => crate::sidecar::load_photo_review(path),
-        LibraryLocator::Android { uri } => platform
-            .load_sidecar_metadata(uri, &asset.display_name)
-            .map(|metadata| {
-                platform.resolve_photo_review(
-                    uri,
-                    &asset.display_name,
-                    metadata.map(|metadata| metadata.review),
-                    None,
-                )
-            }),
+        SidecarTarget::Desktop(photo) => crate::sidecar::load_photo_review(photo),
+        SidecarTarget::Android(photo) => platform.load_sidecar_metadata(photo).map(|metadata| {
+            platform.resolve_photo_review(photo, metadata.map(|metadata| metadata.review), None)
+        }),
     }
     .map_err(|error| error.to_string())
 }
@@ -258,7 +251,7 @@ impl LibraryState {
     /// later save waiting. Returns whether that changed the sort order.
     fn settle_review_save(&mut self, saved: ReviewSaved, failures: &mut Vec<String>) -> bool {
         if let Some(error) = saved.error {
-            failures.push(format!("{}: {error}", saved.display_name));
+            failures.push(format!("{}: {error}", saved.photo));
         }
         let last = match self.reviews.pending.get_mut(&saved.asset_id) {
             Some(pending) if *pending > 1 => {

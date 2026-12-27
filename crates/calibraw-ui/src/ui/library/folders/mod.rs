@@ -374,7 +374,7 @@ pub(in crate::ui::library) fn start_local_library_ai_mask_refresh(
     assets: &[LibraryAsset],
     frame: &eframe::Frame,
 ) {
-    app.start_library_ai_mask_refresh_paths(desktop_paths(assets), frame);
+    app.start_library_ai_mask_refresh(photos_of(assets), frame);
 }
 
 pub(in crate::ui::library) fn start_local_library_export(
@@ -385,8 +385,15 @@ pub(in crate::ui::library) fn start_local_library_export(
     export_override: crate::app::ExportOverride,
     frame: &eframe::Frame,
 ) -> bool {
+    let photos = photos_of(assets)
+        .into_iter()
+        .filter_map(|photo| match photo {
+            SidecarTarget::Desktop(photo) => Some(photo),
+            SidecarTarget::Android(_) => None,
+        })
+        .collect::<Vec<_>>();
     let Some(jobs) = library_export_jobs(
-        &desktop_paths(assets),
+        &photos,
         format,
         &app.preferences.export_name_template,
         &app.preferences.export_folder,

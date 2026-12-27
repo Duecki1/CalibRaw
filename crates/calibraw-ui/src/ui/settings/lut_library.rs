@@ -1,39 +1,42 @@
-//! The LUTs card with the dialog that imports, renames and removes the
-//! library's LUTs, and the linked LUT folder.
+//! The imported LUTs with the dialog that imports, renames and removes them,
+//! and the linked LUT folder.
 
-use super::Settings;
+use super::{block_label, Setting, Settings};
 use crate::app::{CalibRawApp, LutFolderStatus, SettingsDialog};
 use crate::i18n::{tr, tr_fmt};
 use eframe::egui::{self, Ui};
 
 impl Settings {
-    pub(super) fn show_luts(ui: &mut Ui, app: &mut CalibRawApp) {
-        moduwu_design::strong_with_help(
+    pub(super) fn show_luts(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
+        moduwu_design::form_row_with_help(
             ui,
-            tr("LUTs"),
-            tr("3D LUTs in the .cube format, for the LUT card in Develop and for batch exports. Imported files are copied into CalibRaw, so the originals can be moved or deleted."),
+            tr(setting.label),
+            160.0,
+            tr(setting.description),
+            |ui, _| {
+                if moduwu_design::secondary_button_enabled(
+                    ui,
+                    app.luts.is_available(),
+                    tr("Manage…"),
+                )
+                .clicked()
+                {
+                    app.ui.settings_dialog = Some(SettingsDialog::Luts);
+                }
+            },
         );
         if let Some(failure) = app.luts.failure() {
             ui.colored_label(ui.visuals().error_fg_color, failure);
         }
-        let summary = lut_count(app.luts.entries().len())
-            .unwrap_or_else(|| tr("No LUTs imported").to_owned());
-        moduwu_design::property_row(ui, summary, |ui| {
-            if moduwu_design::secondary_button_enabled(ui, app.luts.is_available(), tr("Manage…"))
-                .clicked()
-            {
-                app.ui.settings_dialog = Some(SettingsDialog::Luts);
-            }
-        });
+        ui.small(
+            lut_count(app.luts.entries().len())
+                .unwrap_or_else(|| tr("No LUTs imported").to_owned()),
+        );
     }
 
     /// The folder whose LUTs are used where they are.
-    pub(super) fn show_lut_folder(ui: &mut Ui, app: &mut CalibRawApp) {
-        moduwu_design::strong_with_help(
-            ui,
-            tr("LUT folder"),
-            tr("The .cube files in this folder and its subfolders can be chosen in Develop and for batch exports. CalibRaw reads them where they are and never renames or deletes them. It keeps a copy of each LUT you use, so your photos look the same when the folder is not available."),
-        );
+    pub(super) fn show_lut_folder(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
+        block_label(ui, setting, tr(setting.description));
         if let Some(folder) = &app.preferences.lut_folder {
             // A picked tree's URI says nothing to a person.
             let place = if app.caps().has_folders() {
@@ -80,7 +83,7 @@ impl Settings {
         let mut remove = None;
         let mut import = false;
         let mut close = false;
-        moduwu_design::Dialog::new("lut-library", tr("LUTs"))
+        moduwu_design::Dialog::new("lut-library", tr("Imported LUTs"))
             .size(moduwu_design::DialogSize::Wide)
             .show_with_footer(
                 ctx,

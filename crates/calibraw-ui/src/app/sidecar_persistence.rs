@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::sidecar::SidecarTarget;
 
 mod developed_thumbnail;
 mod failures;
@@ -83,7 +84,9 @@ impl CalibRawApp {
         }
     }
 
-    pub(super) fn begin_sidecar_open(&mut self) -> u64 {
+    /// Saves the edits of the open photo that are not saved or on their way
+    /// yet, for what reads its sidecar next ([`Self::start_library_job`]).
+    pub(crate) fn save_open_photo(&mut self) {
         self.commit_edit_history_now();
         let revision = self.edit_commit_revision();
         let pending_latest = self
@@ -103,6 +106,10 @@ impl CalibRawApp {
             self.queue_current_sidecar_save(true);
         }
         self.start_next_sidecar_save();
+    }
+
+    pub(super) fn begin_sidecar_open(&mut self) -> u64 {
+        self.save_open_photo();
 
         self.persistence.document_generation = self.persistence.document_generation.wrapping_add(1);
         self.persistence.sidecar_target = None;
@@ -137,10 +144,10 @@ impl CalibRawApp {
                     .sidecar_target
                     .as_ref()
                     .is_some_and(|target| match target {
-                        crate::sidecar::SidecarTarget::Desktop { raw_path } => {
-                            crate::sidecar::sidecar_path_for_raw(raw_path).is_file()
+                        SidecarTarget::Desktop(photo) => {
+                            crate::sidecar::sidecar_path_for_raw(photo).is_file()
                         }
-                        crate::sidecar::SidecarTarget::Android { .. } => false,
+                        SidecarTarget::Android(_) => false,
                     })
             {
                 self.queue_developed_thumbnail_refresh(generation, self.edit_commit_revision());
@@ -673,13 +680,8 @@ fn save_failure_detail(job: SidecarSaveJob, error: &crate::sidecar::SidecarError
 fn sidecar_unreadable(target: &crate::sidecar::SidecarTarget, platform: &dyn Platform) -> bool {
     use crate::sidecar::SidecarError;
     let error = match target {
-        crate::sidecar::SidecarTarget::Desktop { raw_path } => {
-            crate::sidecar::load_sidecar_metadata(raw_path).err()
-        }
-        crate::sidecar::SidecarTarget::Android {
-            raw_uri,
-            display_name,
-        } => platform.load_sidecar_metadata(raw_uri, display_name).err(),
+        SidecarTarget::Desktop(photo) => crate::sidecar::load_sidecar_metadata(photo).err(),
+        SidecarTarget::Android(photo) => platform.load_sidecar_metadata(photo).err(),
     };
     matches!(
         error,
@@ -698,36 +700,30 @@ pub(super) fn save_sidecar_request(
         request.start
     };
     match request.target {
-        crate::sidecar::SidecarTarget::Desktop { raw_path } if request.replace_unreadable => {
+        SidecarTarget::Desktop(photo) if request.replace_unreadable => {
             crate::sidecar::backup_and_replace_desktop_sidecar(
-                &raw_path,
+                &photo,
                 request.edits,
                 request.editing_time_ms,
                 start.fingerprint(None)?,
                 &request.known,
             )
         }
-        crate::sidecar::SidecarTarget::Desktop { raw_path } => {
-            crate::sidecar::save_desktop_with_editing_time(
-                &raw_path,
-                request.edits,
-                request.editing_time_ms,
-                start,
-                Some(&request.known),
-            )
-        }
-        crate::sidecar::SidecarTarget::Android {
-            raw_uri,
-            display_name,
-        } => {
+        SidecarTarget::Desktop(photo) => crate::sidecar::save_desktop_with_editing_time(
+            &photo,
+            request.edits,
+            request.editing_time_ms,
+            start,
+            Some(&request.known),
+        ),
+        SidecarTarget::Android(photo) => {
             // XMP first, as on desktop: CalibRaw's sidecar keeps the old
             // review if it fails.
             if request.review_changed {
-                platform.save_xmp_review(&raw_uri, &display_name, request.review)?;
+                platform.save_xmp_review(&photo, request.review)?;
             }
             platform.save_sidecar_with_review_and_editing_time(
-                &raw_uri,
-                &display_name,
+                &photo,
                 request.edits,
                 request.review,
                 request.editing_time_ms,

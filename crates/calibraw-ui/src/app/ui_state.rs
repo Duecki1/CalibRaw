@@ -1,6 +1,7 @@
 //! Application-level UI state: tabs, preferences, setup and platform chrome.
 
 use super::*;
+use crate::sidecar::LibraryPhoto;
 
 pub(crate) enum DesktopPickerEvent {
     RawFile(Option<PathBuf>),
@@ -126,10 +127,10 @@ pub(crate) enum SettingsDialog {
 pub(crate) enum SettingsPage {
     #[default]
     General,
-    Appearance,
     Library,
-    Editing,
-    ColorLens,
+    Develop,
+    /// Camera profiles and LUTs.
+    Profiles,
     Export,
     Performance,
     Ai,
@@ -138,12 +139,11 @@ pub(crate) enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::General,
-        Self::Appearance,
         Self::Library,
-        Self::Editing,
-        Self::ColorLens,
+        Self::Develop,
+        Self::Profiles,
         Self::Export,
         Self::Performance,
         Self::Ai,
@@ -307,6 +307,10 @@ impl PanelWidths {
 /// library reloads and imports. Idle where storage is folders.
 pub(crate) struct AndroidState {
     pub(crate) picker_pending: bool,
+    /// The library photo the pending picker request reads for any workflow
+    /// ([`CalibRawApp::request_library_document`]). The platform hands over
+    /// the photo file and does not know its virtual copies.
+    pub(crate) requested_photo: Option<LibraryPhoto>,
     /// The library photo the pending picker request opens, and the photo
     /// tapped since, which opens instead once the platform answers.
     pub(crate) library_open: Option<LibraryOpen>,
@@ -324,14 +328,11 @@ pub(crate) struct AndroidState {
     pub(crate) photo_import: Option<PhotoImportStatus>,
 }
 
-/// A media-library photo by URI and display name.
-pub(crate) type LibraryDocument = (String, String);
-
 /// An interactive open of a media-library photo, while the platform opens it.
 pub(crate) struct LibraryOpen {
-    pub(crate) requested: LibraryDocument,
+    pub(crate) requested: LibraryPhoto,
     /// The latest photo tapped meanwhile.
-    pub(crate) next: Option<LibraryDocument>,
+    pub(crate) next: Option<LibraryPhoto>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -88,6 +88,13 @@ fn count_setting(
     true
 }
 
+/// The label of a setting whose controls take the rows below it, set apart
+/// from the setting above, whose last line may be small text.
+fn block_label(ui: &mut Ui, setting: &Setting, help: &str) {
+    ui.add_space(moduwu_design::SPACE_SM);
+    ui.label(tr(setting.label)).on_hover_text(help);
+}
+
 fn diagnostics_snapshot_with_ai_backends() -> String {
     let mut diagnostic_log = calibraw_core::diagnostics::snapshot();
     let statuses = calibraw_ai::ai_session_statuses();
@@ -145,7 +152,7 @@ enum QualityUse {
     Photo,
 }
 
-/// A quality setting's dropdown, in setup and the AI section of Settings:
+/// A quality setting's dropdown, in setup and on the AI page of Settings:
 /// each choice with how well it suits this device
 /// (`calibraw_ai::suitability`), and below it a line on the chosen one:
 /// where it runs, about how long a use takes, what it still downloads and
@@ -154,7 +161,7 @@ enum QualityUse {
 fn ai_quality_control<Q>(
     ui: &mut Ui,
     app: &CalibRawApp,
-    setting: (&'static str, &'static str, &str),
+    (setting, help): (&Setting, &str),
     options: &[Q],
     current: Q,
     quality_label: fn(Q) -> &'static str,
@@ -163,15 +170,14 @@ fn ai_quality_control<Q>(
 where
     Q: Copy + PartialEq + Into<calibraw_ai::suitability::QualityChoice>,
 {
-    let (label, id_salt, help) = setting;
     let choices: Vec<_> = options.iter().map(|&option| option.into()).collect();
     let ratings = calibraw_ai::suitability::rate(&choices);
     let mut chosen = current;
     ui.add_enabled_ui(app.ai_mask_generation_idle(), |ui| {
         moduwu_design::form_combo_with_help(
             ui,
-            tr(label),
-            id_salt,
+            tr(setting.label),
+            setting.key,
             tr(quality_label(current)),
             160.0,
             help,
@@ -290,12 +296,8 @@ fn gigabytes(bytes: u64) -> String {
     format!("{:.1}", bytes as f64 / 1e9)
 }
 
-/// Subject-mask quality, in setup and in the AI section of Settings.
-pub(crate) fn subject_mask_quality_control(
-    ui: &mut Ui,
-    app: &mut CalibRawApp,
-    id_salt: &'static str,
-) {
+/// Subject-mask quality, in setup and on the AI page of Settings.
+fn subject_mask_quality_control(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
     use calibraw_ai::models::subject::SubjectMaskQuality;
     let help = tr_fmt(
         "Applies to newly generated Subject and Background masks.\n{descriptions}",
@@ -304,7 +306,7 @@ pub(crate) fn subject_mask_quality_control(
     let quality = ai_quality_control(
         ui,
         app,
-        ("Subject mask quality", id_salt, &help),
+        (setting, &help),
         SubjectMaskQuality::AVAILABLE,
         app.ai.subject_mask_quality,
         SubjectMaskQuality::label,
@@ -313,7 +315,7 @@ pub(crate) fn subject_mask_quality_control(
     app.set_subject_mask_quality(quality);
 }
 
-/// The interface language, in setup and in the General section of Settings.
+/// The interface language, in setup and on the General page of Settings.
 /// Chosen first in setup so the rest of setup already speaks it.
 fn language_control(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
     let mut language = app.preferences.language;
@@ -335,27 +337,14 @@ fn language_control(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
     }
 }
 
-/// People-mask quality, below the subject-mask quality where the device
-/// offers a choice.
-pub(crate) fn people_mask_quality_control(
-    ui: &mut Ui,
-    app: &mut CalibRawApp,
-    id_salt: &'static str,
-) {
+/// People-mask quality, where the device offers a choice.
+fn people_mask_quality_control(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
     use calibraw_ai::models::people::PeopleMaskQuality;
-    let available = PeopleMaskQuality::available();
-    if available.len() < 2 {
-        return;
-    }
-    let help = tr("Applies to newly generated people masks.\n\
-                Medium: faster\n\
-                High: finer outlines, also runs the subject model on each person · \
-                takes longer");
     let quality = ai_quality_control(
         ui,
         app,
-        ("People mask quality", id_salt, help),
-        available,
+        (setting, tr(setting.description)),
+        PeopleMaskQuality::available(),
         app.ai.people_mask_quality,
         PeopleMaskQuality::label,
         QualityUse::Mask,
@@ -363,17 +352,13 @@ pub(crate) fn people_mask_quality_control(
     app.set_people_mask_quality(quality);
 }
 
-/// Sky-mask quality, below the people-mask quality.
-pub(crate) fn sky_mask_quality_control(ui: &mut Ui, app: &mut CalibRawApp, id_salt: &'static str) {
+/// Sky-mask quality.
+fn sky_mask_quality_control(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
     use calibraw_ai::models::sky::SkyMaskQuality;
-    let help = tr("Applies to newly generated sky masks.\n\
-                Low: SkySeg U2Net · fastest\n\
-                High: the scene depth model · cleaner around trees and buildings, takes longer \
-                unless the photo's scene depth was made at its highest quality");
     let quality = ai_quality_control(
         ui,
         app,
-        ("Sky mask quality", id_salt, help),
+        (setting, tr(setting.description)),
         SkyMaskQuality::ALL,
         app.ai.sky_mask_quality,
         SkyMaskQuality::label,
@@ -382,28 +367,13 @@ pub(crate) fn sky_mask_quality_control(ui: &mut Ui, app: &mut CalibRawApp, id_sa
     app.set_sky_mask_quality(quality);
 }
 
-/// Object-mask quality, below the sky-mask quality where the device
-/// offers a choice.
-pub(crate) fn object_mask_quality_control(
-    ui: &mut Ui,
-    app: &mut CalibRawApp,
-    id_salt: &'static str,
-) {
+/// Object-mask quality, where the device offers a choice.
+fn object_mask_quality_control(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
     use calibraw_ai::models::object::ObjectMaskQuality;
-    if ObjectMaskQuality::AVAILABLE.len() < 2 {
-        return;
-    }
-    let help = tr(
-        "Applies to newly generated object masks, also in Subject refinement.\n\
-                Low: fastest\n\
-                Medium: closer edges on fine detail · 870 MB download, takes longer\n\
-                High: Medium with refined edges · 1.1 GB download, for computers with \
-                a dedicated GPU",
-    );
     let quality = ai_quality_control(
         ui,
         app,
-        ("Object mask quality", id_salt, help),
+        (setting, tr(setting.description)),
         ObjectMaskQuality::AVAILABLE,
         app.ai.object_mask_quality,
         ObjectMaskQuality::label,
@@ -412,66 +382,67 @@ pub(crate) fn object_mask_quality_control(
     app.set_object_mask_quality(quality);
 }
 
-fn denoise_quality_control(ui: &mut Ui, app: &mut CalibRawApp) {
+fn denoise_quality_control(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
     use calibraw_ai::models::denoise::AiDenoiseQuality;
     let current = app.ai.ai_denoise_quality;
     let mut chosen = current;
-    ui.add_enabled_ui(!app.ai_denoise_running() && app.ai.consent.is_none(), |ui| {
-        moduwu_design::form_combo_with_help(ui,tr("AI denoise quality"),"settings-ai-denoise-quality",current.label(),160.0,
-            tr("Applies to new results. To update this photo, turn AI denoise off and back on."),
-            |ui| {
-                for option in AiDenoiseQuality::ALL {
-                    moduwu_design::combo_value(ui,&mut chosen,option,option.label());
-                }
-            });
-    });
+    ui.add_enabled_ui(
+        !app.ai_denoise_running() && app.ai.consent.is_none(),
+        |ui| {
+            moduwu_design::form_combo_with_help(
+                ui,
+                tr(setting.label),
+                setting.key,
+                current.label(),
+                160.0,
+                tr(setting.description),
+                |ui| {
+                    for option in AiDenoiseQuality::ALL {
+                        moduwu_design::combo_value(ui, &mut chosen, option, option.label());
+                    }
+                },
+            );
+        },
+    );
     if chosen != current {
         app.set_ai_denoise_quality(chosen);
     }
 }
 
-fn remove_quality_control(ui: &mut Ui, app: &mut CalibRawApp) {
+fn remove_quality_control(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
     use calibraw_ai::models::remove::RemoveQuality;
     let current = app.ai.ai_remove_quality;
     let mut chosen = current;
-    ui.add_enabled_ui(!app.inpaint_processing() && app.ai.consent.is_none(), |ui| {
-        moduwu_design::form_combo_with_help(
-            ui, tr("Remove quality"), "settings-remove-quality", current.label(), 160.0,
-            tr("Applies to new fills. Both FLUX sizes share a 4.35 GB download. FLUX 1024 can preserve more detail but requires more memory and time."),
-            |ui| {
-                for &option in RemoveQuality::available() {
-                    moduwu_design::combo_value(ui, &mut chosen, option, option.label());
-                }
-            },
-        );
-    });
+    ui.add_enabled_ui(
+        !app.inpaint_processing() && app.ai.consent.is_none(),
+        |ui| {
+            moduwu_design::form_combo_with_help(
+                ui,
+                tr(setting.label),
+                setting.key,
+                current.label(),
+                160.0,
+                tr(setting.description),
+                |ui| {
+                    for &option in RemoveQuality::available() {
+                        moduwu_design::combo_value(ui, &mut chosen, option, option.label());
+                    }
+                },
+            );
+        },
+    );
     if chosen != current {
         app.set_ai_remove_quality(chosen);
     }
 }
 
-/// Scene-depth quality, below the people-mask quality where the device
-/// offers a choice.
-pub(crate) fn scene_depth_quality_control(
-    ui: &mut Ui,
-    app: &mut CalibRawApp,
-    id_salt: &'static str,
-) {
+/// Scene-depth quality, where the device offers a choice.
+fn scene_depth_quality_control(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
     use calibraw_ai::models::depth::SceneDepthQuality;
-    if SceneDepthQuality::AVAILABLE.len() < 2 {
-        return;
-    }
-    let help = tr(
-        "Applies to newly estimated scene depth, which shapes Depth Range masks, Relight, Fog \
-         and other depth effects. All qualities share the same DA3Metric-Large model.\n\
-         Low: 504 px · fastest, lowest memory\n\
-         Medium: 756 px · balanced detail and speed\n\
-         High: 1008 px · finest edges and surface shapes",
-    );
     let quality = ai_quality_control(
         ui,
         app,
-        ("Scene depth quality", id_salt, help),
+        (setting, tr(setting.description)),
         SceneDepthQuality::AVAILABLE,
         app.ai.scene_depth_quality,
         SceneDepthQuality::label,
@@ -480,23 +451,18 @@ pub(crate) fn scene_depth_quality_control(
     app.set_scene_depth_quality(quality);
 }
 
-pub(crate) fn export_name_template_controls(
-    ui: &mut Ui,
-    app: &mut CalibRawApp,
-    id_salt: &'static str,
-) {
-    ui.label(tr("Name template"));
+/// The export file name template, in setup and on the Export page of Settings.
+fn export_name_template_controls(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
+    block_label(ui, setting, tr(setting.description));
     let changed = ui
         .add(
             moduwu_design::singleline_text_edit(&mut app.preferences.export_name_template)
-                .id_salt(id_salt)
+                .id_salt(setting.key)
                 .char_limit(crate::export_naming::MAX_EXPORT_NAME_TEMPLATE_CHARS)
                 .desired_width(f32::INFINITY)
                 .hint_text(crate::export_naming::DEFAULT_EXPORT_NAME_TEMPLATE),
         )
-        .on_hover_text(tr(
-            "Enter literal text and any of the placeholders listed below.",
-        ))
+        .on_hover_text(tr(setting.description))
         .changed();
     if changed {
         app.persist_performance_settings();
@@ -524,11 +490,8 @@ pub(crate) fn export_name_template_controls(
         .filter(|name| !name.is_empty())
         .unwrap_or("IMG_1234");
     let edited_at = app
-        .develop
-        .current_path
-        .as_deref()
-        .filter(|_| app.caps().has_folders())
-        .and_then(crate::export_naming::edited_time_for_path);
+        .open_folder_photo()
+        .and_then(crate::export_naming::edited_time);
     let context = if let Some(raw) = app.develop.loaded_raw.as_deref() {
         crate::export_naming::ExportNameContext::from_raw(original_name, raw, edited_at)
     } else {
@@ -623,7 +586,7 @@ impl Settings {
         let mut backdrop = app.preferences.preview_backdrop;
         let backdrop_help = match backdrop {
             crate::appearance::PreviewBackdrop::MatchPhoto => {
-                tr("Derives a quiet, low-contrast canvas color from each image without competing with the edit. Toolbars, sidebars, and panels keep the selected design.")
+                tr("Derives a quiet, low-contrast canvas color from each image without competing with the edit. Toolbars, sidebars, and panels keep the selected theme.")
             }
             _ => tr(setting.description),
         };
@@ -703,15 +666,15 @@ impl Settings {
         }
     }
 
-    fn show_decoded_raw_cache(ui: &mut Ui, app: &mut CalibRawApp) {
+    fn show_decoded_raw_cache(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
         let mut raw_cache_files = app.develop.decoded_raws.limit();
         if count_setting(
             ui,
-            tr("Decoded RAW cache (files)"),
+            tr(setting.label),
             &mut raw_cache_files,
             0..=maximum_raw_cache_limit(),
             crate::app::default_raw_cache_limit(),
-            tr("Keeps decoded RAW files in memory for faster switching, including the current image. Files beyond the current one are used to prepare the next and previous photos in advance. Set to 0 to disable reuse; the current edit stays loaded."),
+            tr(setting.description),
         ) {
             app.set_raw_cache_limit(raw_cache_files);
         }
@@ -726,7 +689,7 @@ impl Settings {
         if moduwu_design::toggle_with_help(
             ui,
             &mut automatic_workers,
-            tr("Automatic thumbnail workers"),
+            tr("Set thumbnail loading automatically"),
             &automatic_help,
         )
         .changed()
@@ -739,23 +702,19 @@ impl Settings {
             let mut thumbnail_workers = app.thumbnail_worker_count();
             if count_setting(
                 ui,
-                tr("Thumbnail workers"),
+                tr("Thumbnails loaded at once"),
                 &mut thumbnail_workers,
                 1..=maximum_thumbnail_worker_count(),
                 crate::ui::library::default_thumbnail_worker_count(),
-                tr("Concurrent thumbnail jobs. More workers can fill the library faster but use more memory, especially for edited RAW files or files without embedded previews. Changing this restarts the queue."),
+                tr("Higher values can fill the library faster but use more memory, especially for edited RAW files or files without embedded previews. Changing this restarts the queue."),
             ) {
                 app.set_thumbnail_worker_count(thumbnail_workers);
             }
         }
     }
 
-    fn show_thumbnail_cache(ui: &mut Ui, app: &mut CalibRawApp) {
-        moduwu_design::strong_with_help(
-            ui,
-            tr("Thumbnail cache"),
-            tr("Delete generated library previews. CalibRaw rebuilds them from the RAW files and saved edits when needed."),
-        );
+    fn show_thumbnail_cache(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
+        block_label(ui, setting, tr(setting.description));
         let cache_size = app.thumbnail_cache_size_label();
         moduwu_design::action_row(ui, |ui| {
             if moduwu_design::secondary_button(ui, tr("Clear thumbnail cache"))
@@ -774,6 +733,7 @@ impl Settings {
     fn show_graphics_backend(
         ui: &mut Ui,
         app: &mut CalibRawApp,
+        setting: &Setting,
         support: &crate::graphics_backend::BackendSupport,
     ) {
         use crate::graphics_backend::GraphicsBackend;
@@ -796,11 +756,11 @@ impl Settings {
         let mut choice = shown;
         moduwu_design::form_combo_with_help(
             ui,
-            tr("Graphics backend"),
-            "settings-graphics-backend",
+            tr(setting.label),
+            setting.key,
             label(choice),
             160.0,
-            tr("The graphics API CalibRaw draws its window and processes photos with. Automatic picks the best one for this device. Try another if the preview shows errors or CalibRaw is unstable. Takes effect after a restart."),
+            tr(setting.description),
             |ui| {
                 for option in std::iter::once(GraphicsBackend::Automatic)
                     .chain(support.available.iter().copied())
@@ -817,7 +777,7 @@ impl Settings {
         }
     }
 
-    fn show_new_photo_preset(ui: &mut Ui, app: &mut CalibRawApp) {
+    fn show_new_photo_preset(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
         let current = app
             .new_photo_preset_path()
             .filter(|path| app.presets.get(path).is_some());
@@ -828,11 +788,11 @@ impl Settings {
             .map_or_else(|| tr("None").to_owned(), |preset| preset.name().to_owned());
         moduwu_design::form_combo_with_help(
             ui,
-            tr("Default preset"),
-            "settings-new-photo-preset",
+            tr(setting.label),
+            setting.key,
             selected,
             220.0,
-            tr("Applied once, when the photo first opens in Develop."),
+            tr(setting.description),
             |ui| {
                 moduwu_design::combo_value(ui, &mut choice, None, tr("None"));
                 for stored in app.presets.all() {
@@ -852,17 +812,25 @@ impl Settings {
         }
     }
 
-    fn show_lens_correction(ui: &mut Ui, app: &mut CalibRawApp) {
+    fn show_lens_correction(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
         let previous = app.preferences.automatic_lens_correction;
         let mut automatic = previous;
         let mut missing_profile_prompt = app.preferences.missing_lens_profile_prompt;
         moduwu_design::toggle_with_help(
             ui,
             &mut automatic.enabled,
-            tr("Automatic lens correction"),
-            tr("Applies the Lensfun profile matched from the photo's RAW metadata when you open it. Enabled by default."),
+            tr(setting.label),
+            tr(setting.description),
         );
-        ui.add_enabled_ui(automatic.enabled, |ui| {
+        // Set in from the switch they depend on.
+        let options = egui::Frame::new().inner_margin(egui::Margin {
+            left: moduwu_design::SPACE_LG as i8,
+            ..egui::Margin::ZERO
+        });
+        options.show(ui, |ui| {
+            if !automatic.enabled {
+                ui.disable();
+            }
             moduwu_design::toggle_with_help(
                 ui,
                 &mut automatic.corrections.geometry,
@@ -890,15 +858,15 @@ impl Settings {
         app.set_missing_lens_profile_prompt(missing_profile_prompt);
     }
 
-    fn show_edit_replay_detail(ui: &mut Ui, app: &mut CalibRawApp) {
+    fn show_edit_replay_detail(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
         let mut detail = app.preferences.edit_replay_detail;
         moduwu_design::form_combo_with_help(
             ui,
-            tr("Edit replay"),
-            "settings-edit-replay-detail",
+            tr(setting.label),
+            setting.key,
             detail.label(),
             190.0,
-            tr("Normal replays the edit category by category. Detailed replays every Develop card and every mask on its own, highlighting each mask before it applies."),
+            tr(setting.description),
             |ui| {
                 for option in crate::services::replay::ReplayDetail::ALL {
                     moduwu_design::combo_value(ui, &mut detail, option, option.label());
@@ -909,11 +877,6 @@ impl Settings {
     }
 
     fn show_edit_in(ui: &mut Ui, app: &mut CalibRawApp) {
-        moduwu_design::strong_with_help(
-            ui,
-            tr("Edit In"),
-            tr("Renders the photo with its edits and opens it in another editor."),
-        );
         Self::show_edit_in_folder(ui, app);
 
         let mut format = app.preferences.edit_in.format;
@@ -956,7 +919,7 @@ impl Settings {
         }
     }
 
-    fn show_export_folder(ui: &mut Ui, app: &mut CalibRawApp) {
+    fn show_export_folder(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
         use crate::export_folders::ExportFolder;
         let export_folder = &app.preferences.export_folder;
         let (current, shown) = match &export_folder.choice {
@@ -972,11 +935,11 @@ impl Settings {
         let mut choice = current;
         moduwu_design::form_combo_with_help(
             ui,
-            tr("Export folder"),
-            "settings-export-folder",
+            tr(setting.label),
+            setting.key,
             choice.label(),
             190.0,
-            tr("The folder export dialogs open in."),
+            tr(setting.description),
             |ui| {
                 for option in [
                     FolderChoice::Photo,
@@ -1008,7 +971,7 @@ impl Settings {
     }
 
     /// Where exports go where they are published (Android).
-    fn show_export_location(ui: &mut Ui, app: &mut CalibRawApp) {
+    fn show_export_location(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
         use crate::export_folders::PublishedExportLocation;
         fn label(location: PublishedExportLocation) -> &'static str {
             match location {
@@ -1032,8 +995,8 @@ impl Settings {
         let mut choice = current;
         moduwu_design::form_combo_with_help(
             ui,
-            tr("Export folder"),
-            "settings-export-location",
+            tr(setting.label),
+            setting.key,
             label(choice),
             190.0,
             help,
@@ -1112,12 +1075,7 @@ impl Settings {
         );
     }
 
-    fn show_raw_color_profiles(ui: &mut Ui, app: &mut CalibRawApp) {
-        moduwu_design::strong_with_help(
-            ui,
-            tr("RAW color profiles"),
-            tr("Choose how CalibRaw builds the camera-to-working color transform and whether it applies DCP color-rendering stages."),
-        );
+    fn show_camera_profile_source(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
         let previous_mode = app.preferences.camera_profile_mode;
         let mut mode = previous_mode;
         let profile_mode_help = match mode {
@@ -1133,8 +1091,8 @@ impl Settings {
         };
         moduwu_design::form_combo_with_help(
             ui,
-            tr("Profile mode"),
-            "settings-camera-profile-mode",
+            tr(setting.label),
+            setting.key,
             tr(mode.label()),
             190.0,
             profile_mode_help,
@@ -1162,15 +1120,16 @@ impl Settings {
         if mode != previous_mode {
             app.set_camera_profile_mode(mode);
         }
+    }
 
-        moduwu_design::section_separator(ui);
+    fn show_camera_profile_folder(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
         let has_folders = app.caps().has_folders();
         let camera_folder_help = if has_folders {
             tr("Choose a top-level DCP profile folder. CalibRaw searches subfolders recursively. Auto-detect checks common CameraProfiles locations on Windows and macOS.")
         } else {
             tr("Choose a top-level CameraProfiles folder with Android's system picker. CalibRaw recursively imports only .dcp files into private persistent storage, groups matches by camera, and exposes them in Develop.")
         };
-        moduwu_design::strong_with_help(ui, tr("Camera profile folder"), camera_folder_help);
+        block_label(ui, setting, camera_folder_help);
         if let Some(label) = &app.android.camera_profile_folder_importing_label {
             ui.add(
                 egui::Label::new(
@@ -1459,8 +1418,11 @@ impl Settings {
         });
     }
 
-    fn show_updates_section(ui: &mut Ui, app: &mut CalibRawApp) {
+    fn show_version(ui: &mut Ui, _app: &mut CalibRawApp) {
         ui.strong(format!("CalibRaw {}", env!("CARGO_PKG_VERSION")));
+    }
+
+    fn show_updates_section(ui: &mut Ui, app: &mut CalibRawApp) {
         if !GITHUB_UPDATE_CHECKS_AVAILABLE {
             ui.small(tr_fmt(
                 "Updates are delivered through {store}.",
@@ -1469,7 +1431,6 @@ impl Settings {
             return;
         }
 
-        moduwu_design::section_separator(ui);
         let permission_denied = app.version_check_permission_denied();
         if permission_denied {
             ui.small(
@@ -1524,22 +1485,15 @@ impl Settings {
         ui.small(status);
     }
 
-    fn show_usage(ui: &mut Ui, app: &mut CalibRawApp) {
-        moduwu_design::property_row(ui, tr("Total app use"), |ui| {
+    fn show_usage(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
+        moduwu_design::property_row(ui, tr(setting.label), |ui| {
             ui.label(crate::app::format_usage_duration(app.app_usage_duration()));
         });
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs(1));
     }
 
-    fn show_about_section(ui: &mut Ui, app: &mut CalibRawApp) {
-        ui.strong(format!("CalibRaw {}", env!("CARGO_PKG_VERSION")));
-        moduwu_design::section_separator(ui);
-        moduwu_design::strong_with_help(
-            ui,
-            tr("Legal & attributions"),
-            tr("Adapted code, bundled data, native libraries, optional AI models, Rust crates, fonts, and icons retain their listed upstream terms and notices."),
-        );
+    fn show_licenses(ui: &mut Ui, app: &mut CalibRawApp) {
         ui.label("Copyright (C) 2026 Duecki and CalibRaw contributors");
         ui.label(tr_fmt(
             "Licensed under {license}.",
@@ -1633,7 +1587,7 @@ impl Settings {
         });
     }
 
-    /// The line under a section's header that says what its settings apply
+    /// The line under a group's heading that says what its settings apply
     /// to; Settings may keep descriptions.
     fn description(ui: &mut Ui, text: &str) {
         ui.add(

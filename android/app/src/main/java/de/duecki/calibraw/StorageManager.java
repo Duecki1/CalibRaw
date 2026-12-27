@@ -413,7 +413,7 @@ final class StorageManager {
         ArrayList<PickedDocument> companions = new ArrayList<>();
         for (Uri uri : uris) {
             PickedDocument document = new PickedDocument(uri, queryDisplayName(uri));
-            if (AndroidStorageContract.companionSuffix(document.displayName) != null) {
+            if (CompanionName.parse(document.displayName) != null) {
                 companions.add(document);
                 continue;
             }
@@ -528,16 +528,17 @@ final class StorageManager {
             PickedDocument companion, PickedDocument photo, LibraryStore.Stored stored)
             throws Exception {
         LibraryStore store = storeOf(stored.uri);
-        String suffix = AndroidStorageContract.companionSuffix(companion.displayName);
-        if (AndroidStorageContract.SIDECAR_SUFFIX.equals(suffix)) {
-            File cached = stageCompanion(companion, suffix, MAX_SIDECAR_BYTES);
+        CompanionName name = CompanionName.parse(companion.displayName);
+        String suffix = name.versionSuffix();
+        if (AndroidStorageContract.SIDECAR_SUFFIX.equals(name.suffix)) {
+            File cached = stageCompanion(companion, name.suffix, MAX_SIDECAR_BYTES);
             try {
-                store.publishSidecar(cached, stored.uri, stored.displayName);
+                store.publishSidecar(cached, stored.uri, stored.displayName, suffix);
             } finally {
                 deleteRawTemporaryFile(cached, "imported sidecar");
             }
-        } else if (AndroidStorageContract.XMP_SUFFIX.equals(suffix)) {
-            File cached = stageCompanion(companion, suffix, LibraryStore.MAX_XMP_BYTES);
+        } else if (AndroidStorageContract.XMP_SUFFIX.equals(name.suffix)) {
+            File cached = stageCompanion(companion, name.suffix, LibraryStore.MAX_XMP_BYTES);
             try {
                 boolean basename = AndroidStorageContract.isBasenameXmpOf(
                         companion.displayName, photo.displayName);
@@ -734,31 +735,34 @@ final class StorageManager {
                 "CalibRaw library open").start();
     }
 
-    void removeRawSidecar(String rawUriText, String displayName) throws Exception {
+    /**
+     * Deletes the saved edits of the photo's virtual copy {@code copy}, or its own for 0, and
+     * what was made for them.
+     */
+    void removeRawSidecar(String rawUriText, String displayName, int copy) throws Exception {
         Uri rawUri = Uri.parse(rawUriText);
         LibraryStore store = storeOf(rawUri);
         store.verify(rawUri, displayName);
-        store.deleteEdits(rawUri, displayName);
+        store.deleteEdits(rawUri, displayName, copy);
+    }
+
+    /** The numbers of the photo's virtual copies, in order, one per line. */
+    String listVirtualCopies(String rawUriText, String displayName) throws Exception {
+        Uri rawUri = Uri.parse(rawUriText);
+        LibraryStore store = storeOf(rawUri);
+        store.verify(rawUri, displayName);
+        StringBuilder result = new StringBuilder();
+        for (int copy : store.virtualCopies(rawUri, displayName)) {
+            result.append(copy).append('\n');
+        }
+        return result.toString();
     }
 
     /**
-     * Returns the local file for the RAW's AI-denoise result, which native code reads and writes
+     * The local file of an AI result kept beside the photo, which native code reads and writes
      * directly: it is too large to stage through the cache directory like the sidecar.
      */
-    String aiDenoiseResultPath(String rawUriText, String displayName) throws Exception {
-        return companionPath(rawUriText, displayName, AndroidStorageContract.AI_DENOISE_SUFFIX);
-    }
-
-    /**
-     * Returns the local file for the RAW's people analysis, which native code reads and writes
-     * directly, as it does the AI-denoise result.
-     */
-    String peopleAnalysisPath(String rawUriText, String displayName) throws Exception {
-        return companionPath(
-                rawUriText, displayName, AndroidStorageContract.PEOPLE_ANALYSIS_SUFFIX);
-    }
-
-    private String companionPath(String rawUriText, String displayName, String suffix)
+    String photoCompanionPath(String rawUriText, String displayName, String suffix)
             throws Exception {
         Uri rawUri = Uri.parse(rawUriText);
         LibraryStore store = storeOf(rawUri);
@@ -808,7 +812,8 @@ final class StorageManager {
                 publishRawSidecar(
                         sourceSidecar.getAbsolutePath(),
                         imported.uri.toString(),
-                        imported.displayName);
+                        imported.displayName,
+                        AndroidStorageContract.SIDECAR_SUFFIX);
             }
             return imported.uri.toString() + "\n" + imported.displayName;
         } catch (Exception error) {
@@ -852,11 +857,16 @@ final class StorageManager {
         store.delete(rawUri, displayName);
     }
 
-    String materializeRawSidecar(String rawUriText, String displayName) throws Exception {
+    /**
+     * A private copy of the sidecar the photo's name with {@code suffix} names, or "" when there
+     * is none.
+     */
+    String materializeRawSidecar(String rawUriText, String displayName, String suffix)
+            throws Exception {
         Uri rawUri = Uri.parse(rawUriText);
         LibraryStore store = storeOf(rawUri);
         store.verify(rawUri, displayName);
-        try (InputStream sidecar = store.openSidecar(rawUri, displayName)) {
+        try (InputStream sidecar = store.openSidecar(rawUri, displayName, suffix)) {
             return sidecar == null
                     ? ""
                     : copySidecarToCache(sidecar, ".calibraw", MAX_SIDECAR_BYTES);
@@ -905,19 +915,8 @@ final class StorageManager {
         return File.createTempFile("calibraw-sidecar-", ".calibraw", storage.getCacheDir()).getAbsolutePath();
     }
 
+    /** Saves {@code cachedPath} beside the photo, under its name with {@code suffix}. */
     String publishRawSidecar(
-            String cachedPath,
-            String rawUriText,
-            String displayName) throws Exception {
-        File cached = stagedSidecar(cachedPath);
-        Uri rawUri = Uri.parse(rawUriText);
-        LibraryStore store = storeOf(rawUri);
-        store.verify(rawUri, displayName);
-        return store.publishSidecar(cached, rawUri, displayName);
-    }
-
-    /** Keeps a sidecar that is about to be replaced, under the photo's name with {@code suffix}. */
-    String publishRawSidecarCopy(
             String cachedPath,
             String rawUriText,
             String displayName,
@@ -926,7 +925,7 @@ final class StorageManager {
         Uri rawUri = Uri.parse(rawUriText);
         LibraryStore store = storeOf(rawUri);
         store.verify(rawUri, displayName);
-        return store.publishSidecarCopy(cached, rawUri, displayName, suffix);
+        return store.publishSidecar(cached, rawUri, displayName, suffix);
     }
 
     private static File stagedSidecar(String cachedPath) {
@@ -1105,16 +1104,18 @@ final class StorageManager {
     }
 
     /**
-     * One tab-separated line: the encoded URI, name and path, the byte size, the modification
-     * time in seconds, the byte size and modification time in milliseconds of the sidecar, the
-     * XMP sidecar named after the full name and the one named after the name without its
-     * extension, each "-\t-" when the photo has none, then the encoded subfolder, empty for the
-     * listed folder itself. Read by {@code parse_library_record} in calibraw-ffi.
+     * One tab-separated line: the encoded URI and name, the number of the virtual copy (0 for
+     * the photo's own edits), the encoded path, the byte size, the modification time in seconds,
+     * the byte size and modification time in milliseconds of the sidecar, the XMP sidecar named
+     * after the full name and the one named after the name without its extension, each "-\t-"
+     * when there is none, then the encoded subfolder, empty for the listed folder itself. Read by
+     * {@code parse_library_record} in calibraw-ffi.
      */
     private static void appendLibraryRecord(
             StringBuilder result, LibraryStore.Document record, String subfolder) {
         result.append(Uri.encode(record.uri)).append('\t')
                 .append(Uri.encode(record.displayName)).append('\t')
+                .append(record.copy).append('\t')
                 .append(Uri.encode(record.displayPath)).append('\t')
                 .append(record.bytes).append('\t')
                 .append(record.modifiedSeconds).append('\t');
@@ -1142,7 +1143,11 @@ final class StorageManager {
     private static final Comparator<LibraryStore.Document> RAW_LIBRARY_OUTPUT_ORDER =
             (left, right) -> {
                 int modifiedOrder = Long.compare(right.modifiedSeconds, left.modifiedSeconds);
-                return modifiedOrder != 0 ? modifiedOrder : left.uri.compareTo(right.uri);
+                if (modifiedOrder != 0) {
+                    return modifiedOrder;
+                }
+                int uriOrder = left.uri.compareTo(right.uri);
+                return uriOrder != 0 ? uriOrder : Integer.compare(left.copy, right.copy);
             };
 
     static String storageLimitMessage(long maximumBytes) {

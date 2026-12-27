@@ -14,7 +14,7 @@
 mod embedded;
 mod mapping;
 
-use super::{atomic_write, xmp_sidecar_path_for_raw, PhotoReview, SidecarError};
+use super::{atomic_write, xmp_sidecar_path_for_raw, PhotoFile, PhotoReview, SidecarError};
 pub use mapping::{export_packet, XmpReview};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
@@ -154,10 +154,14 @@ impl XmpFiles for DesktopXmpFiles<'_> {
     }
 }
 
-/// The review of the photo at `raw_path`, from the review in its CalibRaw
-/// sidecar (`None` when it has no sidecar) and, as the settings say, its XMP.
-pub fn resolve_photo_review(raw_path: &Path, sidecar_review: Option<PhotoReview>) -> PhotoReview {
-    resolve_review(&DesktopXmpFiles(raw_path), sidecar_review)
+/// The review of `photo`, from the review in its CalibRaw sidecar (`None` when
+/// it has no sidecar) and, as the settings say, its XMP, which records none
+/// for a virtual copy.
+pub fn resolve_photo_review(photo: &PhotoFile, sidecar_review: Option<PhotoReview>) -> PhotoReview {
+    if photo.copy().is_some() {
+        return sidecar_review.unwrap_or_default();
+    }
+    resolve_review(&DesktopXmpFiles(photo.path()), sidecar_review)
 }
 
 /// [`resolve_photo_review`] for a photo whose XMP `files` reaches.
@@ -220,12 +224,15 @@ pub fn read_xmp_review(files: &dyn XmpFiles, preferred: XmpSidecarName) -> XmpRe
     }
 }
 
-/// [`save_review`] for the photo at a desktop path.
+/// [`save_review`] for a photo at a desktop path; nothing for a virtual copy.
 pub(super) fn save_photo_xmp_review(
-    raw_path: &Path,
+    photo: &PhotoFile,
     review: PhotoReview,
 ) -> Result<(), SidecarError> {
-    save_review(&DesktopXmpFiles(raw_path), review)
+    if photo.copy().is_some() {
+        return Ok(());
+    }
+    save_review(&DesktopXmpFiles(photo.path()), review)
 }
 
 /// Saves `review` to the photo's XMP sidecar when the settings write XMP,

@@ -1,54 +1,54 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 
-pub(super) fn desktop_paths(assets: &[LibraryAsset]) -> Vec<PathBuf> {
-    assets
-        .iter()
-        .filter_map(|asset| asset.desktop_path().map(Path::to_path_buf))
-        .collect()
+/// The photos of `assets`, each with the version it shows.
+pub(super) fn photos_of(assets: &[LibraryAsset]) -> Vec<SidecarTarget> {
+    assets.iter().map(|asset| asset.locator.clone()).collect()
 }
 
-pub(super) fn android_targets(assets: &[LibraryAsset]) -> Vec<(String, String)> {
-    assets
-        .iter()
-        .filter_map(|asset| {
-            asset
-                .android_uri()
-                .map(|uri| (uri.to_owned(), asset.display_name.clone()))
-        })
-        .collect()
+/// `asset` as the same version of `renamed`, its photo file's new name and
+/// address.
+pub(super) fn renamed_library_asset(asset: &LibraryAsset, renamed: &SidecarTarget) -> LibraryAsset {
+    let locator = renamed.with_copy(asset.virtual_copy());
+    let display_name = locator.file_name().into_owned();
+    LibraryAsset {
+        id: LibraryAssetId::from(&locator),
+        display_path: Path::new(&asset.display_path)
+            .with_file_name(&display_name)
+            .display()
+            .to_string(),
+        display_name,
+        locator,
+        metadata: asset.metadata.clone(),
+    }
 }
 
-/// Renames the folder photo at `path`, with the files beside it.
-pub(super) fn rename_desktop_asset(
-    asset: &LibraryAsset,
-    path: &Path,
-    requested_name: &str,
-) -> Result<LibraryAsset, String> {
-    let destination = rename_raw_bundle(path, requested_name)?;
-    let mut renamed = asset.clone();
-    renamed.id = LibraryAssetId::Desktop(destination.clone());
-    renamed.display_name = requested_name.to_owned();
-    renamed.display_path = destination.display().to_string();
-    renamed.locator = LibraryLocator::Desktop(destination);
-    Ok(renamed)
-}
-
-/// The media-library photo `asset` under its new name and address.
-pub(super) fn renamed_media_library_asset(
-    asset: &LibraryAsset,
-    renamed_uri: String,
-    name: &str,
-) -> LibraryAsset {
-    let mut renamed = asset.clone();
-    renamed.id = LibraryAssetId::Android(renamed_uri.clone());
-    renamed.display_name = name.to_owned();
-    renamed.display_path = Path::new(&asset.display_path)
-        .parent()
-        .map(|parent| parent.join(name).display().to_string())
-        .unwrap_or_else(|| name.to_owned());
-    renamed.locator = LibraryLocator::Android { uri: renamed_uri };
-    renamed
+impl LibraryState {
+    /// What deleting `assets` asks about. Deleting a photo takes its virtual
+    /// copies with it, so those among `assets` are not deleted on their own.
+    pub(super) fn confirm_delete(
+        &self,
+        mut assets: Vec<LibraryAsset>,
+    ) -> LibraryDeleteConfirmation {
+        let originals = assets
+            .iter()
+            .filter(|asset| asset.virtual_copy().is_none())
+            .map(|asset| asset.id.clone())
+            .collect::<HashSet<_>>();
+        let goes_with_original = |asset: &LibraryAsset| {
+            asset.virtual_copy().is_some()
+                && originals.contains(&LibraryAssetId::from(&asset.locator.with_copy(None)))
+        };
+        assets.retain(|asset| !goes_with_original(asset));
+        LibraryDeleteConfirmation {
+            assets,
+            lost_copies: self
+                .entries
+                .iter()
+                .filter(|entry| goes_with_original(&entry.asset))
+                .count(),
+        }
+    }
 }
 
 /// Why a confirmed delete left a photo in place.
@@ -60,80 +60,62 @@ pub(super) enum DeleteAssetError {
     Failed(String),
 }
 
-pub(super) fn delete_desktop_asset(
+/// Closes the open photo if deleting `photo` deletes its edits: that virtual
+/// copy, or any version of a photo file. Returns which one it was.
+pub(super) fn close_for_deletion(
     app: &mut CalibRawApp,
-    path: &Path,
-) -> Result<(), DeleteAssetError> {
-    let was_current = app.develop.current_path.as_deref() == Some(path);
-    if was_current {
-        app.detach_current_file_for_library_action(path);
+    photo: &SidecarTarget,
+) -> Option<SidecarTarget> {
+    if photo.copy().is_some() {
+        app.close_if_open(photo).then(|| photo.clone())
+    } else {
+        app.close_open_version_of(photo)
     }
-    recycle_local_raw_bundle(path).map_err(DeleteAssetError::NotRecycled)?;
-    if was_current {
+}
+
+/// Deletes a folder photo, or a virtual copy of one, by `delete`.
+fn delete_folder_photo(
+    app: &mut CalibRawApp,
+    asset: &LibraryAsset,
+    delete: impl FnOnce(DeletedFiles) -> Result<(), DeleteAssetError>,
+) -> Result<(), DeleteAssetError> {
+    let SidecarTarget::Desktop(photo) = &asset.locator else {
+        return Err(DeleteAssetError::Failed(
+            tr("Library asset is not available from desktop storage").to_owned(),
+        ));
+    };
+    let was_open = close_for_deletion(app, &asset.locator).is_some();
+    delete(DeletedFiles::of(photo).map_err(DeleteAssetError::Failed)?)?;
+    if was_open {
         app.develop.current_path = None;
     }
     Ok(())
 }
 
-/// Deletes a folder photo, its companions and developed thumbnail without the
-/// trash. Only for photos the trash refused, after the person confirmed it.
+pub(super) fn delete_desktop_asset(
+    app: &mut CalibRawApp,
+    asset: &LibraryAsset,
+) -> Result<(), DeleteAssetError> {
+    delete_folder_photo(app, asset, |files| {
+        files.recycle().map_err(DeleteAssetError::NotRecycled)
+    })
+}
+
+/// [`delete_desktop_asset`] without the trash. Only for photos the trash
+/// refused, after the person confirmed it.
 pub(super) fn delete_library_asset_permanently(
     app: &mut CalibRawApp,
     asset: &LibraryAsset,
-) -> Result<(), String> {
-    let path = asset
-        .desktop_path()
-        .ok_or_else(|| tr("Library asset is not available from desktop storage").to_owned())?;
-    let was_current = app.develop.current_path.as_deref() == Some(path);
-    if was_current {
-        app.detach_current_file_for_library_action(path);
-    }
-    remove_local_raw_bundle(path)?;
-    if was_current {
-        app.develop.current_path = None;
-    }
-    Ok(())
-}
-
-fn recycle_local_raw_bundle(raw_path: &Path) -> Result<(), String> {
-    crate::platform::trash(raw_path).map_err(|error| {
-        log::warn!(
-            "could not move {} to the system {}: {error}",
-            raw_path.display(),
-            crate::platform::trash_name()
-        );
-        tr_fmt(
-            "Could not move {raw_path} to the system {trash_name}: {error}",
-            &[
-                ("raw_path", &raw_path.display()),
-                ("trash_name", &crate::platform::trash_name()),
-                ("error", &error),
-            ],
-        )
-    })?;
-
-    for companion in crate::sidecar::raw_companion_paths(raw_path) {
-        if !companion.is_file() {
-            continue;
-        }
-        if let Err(error) = crate::platform::trash(&companion) {
-            log::warn!(
-                "moved RAW {} to the system {} but could not move {}: {error}",
-                raw_path.display(),
-                crate::platform::trash_name(),
-                companion.display()
-            );
-        }
-    }
-    if let Err(error) = crate::sidecar::invalidate_developed_thumbnail_cache(raw_path) {
-        log::warn!("could not remove the developed thumbnail after recycling a RAW: {error}");
-    }
-    Ok(())
+) -> Result<(), DeleteAssetError> {
+    delete_folder_photo(app, asset, |files| {
+        files.remove().map_err(DeleteAssetError::Failed)
+    })
 }
 
 #[derive(Debug)]
 pub(super) struct MaterializedLibraryAsset {
-    pub(super) raw_path: PathBuf,
+    /// The file, with the version of its edits the asset shows.
+    pub(super) photo: PhotoFile,
     pub(super) display_name: String,
     cleanup: bool,
 }
@@ -143,8 +125,8 @@ impl MaterializedLibraryAsset {
         if !self.cleanup {
             return;
         }
-        let _ = fs::remove_file(&self.raw_path);
-        let _ = fs::remove_file(crate::sidecar::sidecar_path_for_raw(&self.raw_path));
+        let _ = fs::remove_file(self.photo.path());
+        let _ = fs::remove_file(crate::sidecar::sidecar_path_for_raw(&self.photo));
     }
 }
 
@@ -155,16 +137,19 @@ pub(super) fn materialize_library_asset(
     platform: &dyn Platform,
 ) -> Result<MaterializedLibraryAsset, String> {
     match &asset.locator {
-        LibraryLocator::Desktop(path) => Ok(MaterializedLibraryAsset {
-            raw_path: path.clone(),
+        SidecarTarget::Desktop(photo) => Ok(MaterializedLibraryAsset {
+            photo: photo.clone(),
             display_name: asset.display_name.clone(),
             cleanup: false,
         }),
-        LibraryLocator::Android { uri } => {
-            let raw_path = platform.materialize_library_document(uri, &asset.display_name)?;
-            let sidecar = platform.materialize_raw_sidecar(uri, &asset.display_name)?;
+        SidecarTarget::Android(source) => {
+            let raw_path =
+                platform.materialize_library_document(&source.raw_uri, &source.display_name)?;
+            // The copy on disk holds this version's edits as its own.
+            let photo = PhotoFile::original(raw_path);
+            let sidecar = platform.materialize_raw_sidecar(source)?;
             if let Some(sidecar) = sidecar {
-                let destination = crate::sidecar::sidecar_path_for_raw(&raw_path);
+                let destination = crate::sidecar::sidecar_path_for_raw(&photo);
                 let copy_result = fs::copy(&sidecar, &destination)
                     .map(|_| ())
                     .map_err(|error| {
@@ -175,12 +160,12 @@ pub(super) fn materialize_library_asset(
                     });
                 let _ = fs::remove_file(sidecar);
                 if let Err(error) = copy_result {
-                    let _ = fs::remove_file(&raw_path);
+                    let _ = fs::remove_file(photo.path());
                     return Err(error);
                 }
             }
             Ok(MaterializedLibraryAsset {
-                raw_path,
+                photo,
                 display_name: asset.display_name.clone(),
                 cleanup: true,
             })
@@ -205,13 +190,14 @@ pub(super) fn duplicate_destination(
     asset: &LibraryAsset,
 ) -> Result<LibraryTransferDestination, String> {
     match &asset.locator {
-        LibraryLocator::Desktop(path) => {
-            let parent = path
+        SidecarTarget::Desktop(photo) => {
+            let parent = photo
+                .path()
                 .parent()
                 .ok_or_else(|| tr("Library asset has no destination folder").to_owned())?;
             Ok(LibraryTransferDestination::LocalFolder(parent.to_owned()))
         }
-        LibraryLocator::Android { .. } => Ok(LibraryTransferDestination::LocalLibrary),
+        SidecarTarget::Android(_) => Ok(LibraryTransferDestination::LocalLibrary),
     }
 }
 
@@ -221,22 +207,33 @@ pub(super) enum ImportedLibraryAsset {
     Android(crate::platform::ImportedLibraryDocument),
 }
 
+/// Copies the photo to `destination`: every version of it when `all_versions`,
+/// which only a photo in a folder can have beside it, else the edits the asset
+/// shows, as the new photo's own.
 pub(super) fn import_materialized_library_asset(
     materialized: &MaterializedLibraryAsset,
     destination: &LibraryTransferDestination,
+    all_versions: bool,
     platform: &dyn Platform,
 ) -> Result<ImportedLibraryAsset, String> {
     match destination {
         LibraryTransferDestination::LocalFolder(folder) => {
+            let raw_path = materialized.photo.path();
+            let versions = if all_versions {
+                BundledVersions::all(raw_path)?
+            } else {
+                BundledVersions::only(&materialized.photo)
+            };
             let destination = copy_raw_bundle_to_folder(
-                &materialized.raw_path,
+                raw_path,
                 std::ffi::OsStr::new(&materialized.display_name),
                 folder,
+                &versions,
             )?;
             Ok(ImportedLibraryAsset::Desktop(destination))
         }
         LibraryTransferDestination::LocalLibrary => platform
-            .import_local_library_document(&materialized.raw_path, &materialized.display_name)
+            .import_local_library_document(materialized.photo.path(), &materialized.display_name)
             .map(ImportedLibraryAsset::Android),
     }
 }
@@ -251,19 +248,21 @@ pub(super) fn preserve_imported_thumbnail(
     match imported {
         ImportedLibraryAsset::Desktop(_) => Ok(()),
         ImportedLibraryAsset::Android(imported) => {
-            let source_uri = asset.android_uri().ok_or_else(|| {
-                tr("Library asset is not available from Android storage").to_owned()
-            })?;
-            platform.copy_library_developed_thumbnail_cache(source_uri, &imported.uri)
+            let SidecarTarget::Android(source) = &asset.locator else {
+                return Err(tr("Library asset is not available from Android storage").to_owned());
+            };
+            platform.copy_library_developed_thumbnail_cache(source, &imported.uri)
         }
     }
 }
 
-pub(super) fn remove_library_asset(asset: &LibraryAsset) -> Result<(), String> {
+/// Removes the photo file of `asset`, with every version of it, once it was
+/// moved elsewhere.
+pub(super) fn remove_moved_photo(asset: &LibraryAsset) -> Result<(), String> {
     let path = asset
         .desktop_path()
         .ok_or_else(|| tr("Library asset is not available from desktop storage").to_owned())?;
-    remove_local_raw_bundle(path)
+    DeletedFiles::of(&PhotoFile::original(path))?.remove()
 }
 
 pub(super) fn rollback_imported_library_asset(
@@ -272,7 +271,9 @@ pub(super) fn rollback_imported_library_asset(
 ) {
     match imported {
         ImportedLibraryAsset::Desktop(path) => {
-            if let Err(error) = remove_local_raw_bundle(&path) {
+            let removed =
+                DeletedFiles::of(&PhotoFile::original(&path)).and_then(DeletedFiles::remove);
+            if let Err(error) = removed {
                 log::warn!(
                     "could not roll back imported Library bundle {}: {error}",
                     path.display()

@@ -59,8 +59,18 @@ pub const MAX_RESOLUTION_SCALE: u32 = 3;
 /// Pixels past a pixel that the tone guide sampled there averages.
 pub const TONE_GUIDE_SUPPORT: u32 =
     (TONE_GUIDE_RADIUS_CELLS * MAX_RESOLUTION_SCALE + 1) * TONE_GUIDE_CELL_SIZE;
-// Legacy capture sharpening and Sharpen effects (detail_capture.wgsl): a 5×5
-// blur at a step of at most 3, in the scene tone pass before the scene effects.
+/// Sampling reach of each noise reduction level of masks (mask_denoise.wgsl):
+/// 2 taps each side at steps 1, 2, 4 and 8. `layout_contract_tests` verifies
+/// this against the shader.
+pub const MASK_DENOISE_LEVEL_REACH: [u32; 4] = [2, 4, 8, 16];
+/// Cumulative reach of the levels, which run before the scene preparation.
+pub const MASK_DENOISE_SUPPORT: u32 = {
+    let [first, second, third, fourth] = MASK_DENOISE_LEVEL_REACH;
+    first + second + third + fourth
+};
+// Legacy capture sharpening, Sharpen effects and mask Sharpness
+// (detail_capture.wgsl): a 5×5 blur at a step of at most 3, in the scene tone
+// pass before the scene effects.
 pub const CAPTURE_SHARPEN_SUPPORT: u32 = 6;
 /// Pixels past a tile core that the haze grid's box means read in the export
 /// tone prepass (`HAZE_BOX_MAX` - 1 in haze_analysis.wgsl).
@@ -111,6 +121,7 @@ const EXPORT_CUMULATIVE_SUPPORT: u32 = HIGHLIGHT_RECONSTRUCTION_SUPPORT
     + COLOR_DENOISE_SUPPORT_HIGH
     + crate::pipeline::CAPTURE_DECONVOLUTION_MAX_SUPPORT
     + TONE_GUIDE_SUPPORT
+    + MASK_DENOISE_SUPPORT
     + LOCAL_EFFECTS_SUPPORT
     + NEON_SUPPORT
     + MASK_BLUR_SUPPORT
@@ -202,7 +213,6 @@ pub fn required_export_tile_halo(
     } else {
         0
     };
-    support += detail_sharpening.max(reach(ReachGroup::CaptureSharpening));
     let local_adjustment_active = |value: fn(&crate::pipeline::LocalAdjustments) -> f32| {
         masks.masks.iter().any(|mask| {
             mask.enabled
@@ -212,6 +222,20 @@ pub fn required_export_tile_halo(
                 && value(&mask.adjustments).abs() > 1e-6
         })
     };
+    // Mask Sharpness runs in the same pass and reads the same pixels.
+    let mask_sharpness = if local_adjustment_active(|a| a.sharpness) {
+        CAPTURE_SHARPEN_SUPPORT
+    } else {
+        0
+    };
+    support += detail_sharpening
+        .max(mask_sharpness)
+        .max(reach(ReachGroup::CaptureSharpening));
+    if local_adjustment_active(|a| a.luminance_denoise)
+        || local_adjustment_active(|a| a.color_denoise)
+    {
+        support += MASK_DENOISE_SUPPORT;
+    }
     let scene_effects_support = [
         (
             exposure.texture.abs() > 1e-6 || local_adjustment_active(|a| a.texture),

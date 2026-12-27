@@ -19,9 +19,12 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 
 /**
@@ -202,10 +205,11 @@ final class TreeLibraryStore implements LibraryStore {
         }
         Collections.sort(photos, (left, right) ->
                 Long.compare(right.modifiedMillis, left.modifiedMillis));
+        Map<String, List<Integer>> virtualCopies = CompanionName.virtualCopies(entries.keySet());
         ArrayList<Document> result = new ArrayList<>();
         for (Entry photo : photos.subList(0, Math.min(limit, photos.size()))) {
             String name = photo.displayName;
-            result.add(new Document(
+            Document document = new Document(
                     photoUri(normalized, name).toString(),
                     name,
                     displayPath(normalized, name),
@@ -219,7 +223,17 @@ final class TreeLibraryStore implements LibraryStore {
                     stampBeside(
                             entries,
                             name,
-                            photoName -> AndroidStorageContract.xmpDisplayName(photoName, true))));
+                            photoName -> AndroidStorageContract.xmpDisplayName(photoName, true)));
+            result.add(document);
+            for (int copy : virtualCopies.getOrDefault(name, Collections.emptyList())) {
+                String suffix = CompanionName.versionSuffix(
+                        copy, AndroidStorageContract.SIDECAR_SUFFIX);
+                result.add(document.virtualCopy(copy, stampBeside(
+                        entries,
+                        name,
+                        photoName ->
+                                AndroidStorageContract.companionDisplayName(photoName, suffix))));
+            }
         }
         return result;
     }
@@ -540,18 +554,8 @@ final class TreeLibraryStore implements LibraryStore {
 
     private static boolean holdsPhotoName(
             Map<String, Entry> entries, String name, boolean withCompanions) {
-        if (holdsName(entries, name)) {
-            return true;
-        }
-        if (withCompanions) {
-            for (String existing : entries.keySet()) {
-                if (AndroidStorageContract.isCompanionOf(existing, name)
-                        && !AndroidStorageContract.isBasenameXmpOf(existing, name)) {
-                    return true;
-                }
-            }
-        }
-        return false;
+        return holdsName(entries, name)
+                || (withCompanions && CompanionName.anyOfPhoto(entries.keySet(), name));
     }
 
     /**
@@ -582,6 +586,13 @@ final class TreeLibraryStore implements LibraryStore {
     }
 
     @Override
+    public List<Integer> virtualCopies(Uri raw, String displayName) throws Exception {
+        // Fresh: sync may have brought a copy whose number the next one must not take.
+        return CompanionName.virtualCopies(refresh(place(raw, displayName).folder).keySet())
+                .getOrDefault(displayName, Collections.emptyList());
+    }
+
+    @Override
     public Uri rename(Uri raw, String displayName, String requestedName) throws Exception {
         Place place = place(raw, displayName);
         if (!providerKeepsName(requestedName)) {
@@ -589,41 +600,44 @@ final class TreeLibraryStore implements LibraryStore {
                     "A name in a linked folder cannot contain \\ / : * ? \" < > | "
                             + "or control characters");
         }
+        // Rejects a name no companion can have before anything takes it.
+        AndroidStorageContract.sidecarDisplayName(requestedName);
         synchronized (sidecarWrites) {
             Map<String, Entry> entries = refresh(place.folder);
-            String sidecar = AndroidStorageContract.sidecarDisplayName(displayName);
-            String destinationSidecar = AndroidStorageContract.sidecarDisplayName(requestedName);
-            String xmp = AndroidStorageContract.xmpDisplayName(displayName, false);
-            String destinationXmp = AndroidStorageContract.xmpDisplayName(requestedName, false);
             // This also refuses changing only the case, which shared storage cannot tell apart,
             // as CalibRaw's own library does.
             if (holdsName(entries, requestedName)
-                    || holdsName(entries, destinationSidecar)
-                    || holdsName(entries, destinationXmp)) {
+                    || CompanionName.anyKeptOfPhoto(entries.keySet(), requestedName)) {
                 throw new IllegalStateException(requestedName + " already exists");
             }
             Entry photo = entries.get(displayName);
             if (photo == null) {
                 throw new FileNotFoundException(displayName + " is no longer in " + label);
             }
+            List<CompanionName> companions =
+                    CompanionName.allOfPhoto(entries.keySet(), displayName);
             synchronized (this) {
-                Entry renamed = renameExact(place.folder, photo, requestedName);
-                Entry renamedSidecar = null;
+                // What has its new name already, by its old one.
+                Map<String, Entry> renamed = new LinkedHashMap<>();
                 try {
-                    Entry sidecarEntry = entries.get(sidecar);
-                    if (sidecarEntry != null) {
-                        renamedSidecar =
-                                renameExact(place.folder, sidecarEntry, destinationSidecar);
-                    }
-                    Entry xmpEntry = entries.get(xmp);
-                    if (xmpEntry != null) {
-                        renameExact(place.folder, xmpEntry, destinationXmp);
+                    renamed.put(displayName, renameExact(place.folder, photo, requestedName));
+                    for (CompanionName companion : companions) {
+                        if (!companion.isRegenerated()) {
+                            String name = displayName + companion.versionSuffix();
+                            renamed.put(name, renameExact(
+                                    place.folder,
+                                    entries.get(name),
+                                    requestedName + companion.versionSuffix()));
+                        }
                     }
                 } catch (Exception error) {
                     // Each step is undone on its own, so one that fails still lets the photo
                     // get its name back.
-                    boolean restored = restoreName(error, place.folder, renamedSidecar, sidecar)
-                            & restoreName(error, place.folder, renamed, displayName);
+                    boolean restored = true;
+                    for (Map.Entry<String, Entry> moved : renamed.entrySet()) {
+                        restored &= restoreName(
+                                error, place.folder, moved.getValue(), moved.getKey());
+                    }
                     noteWrite(place.folder);
                     if (!restored) {
                         throw new IllegalStateException(
@@ -633,20 +647,19 @@ final class TreeLibraryStore implements LibraryStore {
                     }
                     throw error;
                 }
-                for (String suffix : AndroidStorageContract.REGENERATED_COMPANION_SUFFIXES) {
-                    // The local copy is named after the old URI, which no longer reaches it.
-                    deleteMirror(raw, suffix);
-                    Entry companion = entries.get(
-                            AndroidStorageContract.companionDisplayName(displayName, suffix));
-                    if (companion == null) {
+                // The local copies are named after the old URI, which no longer reaches them.
+                deleteAllMirrors(raw, companions);
+                for (CompanionName companion : companions) {
+                    if (!companion.isRegenerated()) {
                         continue;
                     }
+                    String suffix = companion.versionSuffix();
                     // The app can produce this file again, so a failed move only costs that.
                     try {
                         renameExact(
                                 place.folder,
-                                companion,
-                                AndroidStorageContract.companionDisplayName(requestedName, suffix));
+                                entries.get(displayName + suffix),
+                                requestedName + suffix);
                     } catch (Exception error) {
                         Log.w(LOG_TAG, "Renamed photo but could not keep " + suffix, error);
                     }
@@ -664,17 +677,17 @@ final class TreeLibraryStore implements LibraryStore {
             Map<String, Entry> entries = refresh(place.folder);
             synchronized (this) {
                 deleteIfPresent(place.folder, entries.get(displayName));
-                try {
-                    deleteEditsFrom(raw, place.folder, entries, displayName);
-                } catch (Exception error) {
-                    Log.w(LOG_TAG, "Deleted photo but could not clean up its edits", error);
-                }
-                try {
-                    deleteIfPresent(
-                            place.folder,
-                            entries.get(AndroidStorageContract.xmpDisplayName(displayName, false)));
-                } catch (Exception error) {
-                    Log.w(LOG_TAG, "Deleted photo but could not delete its XMP sidecar", error);
+                List<CompanionName> companions =
+                        CompanionName.allOfPhoto(entries.keySet(), displayName);
+                deleteAllMirrors(raw, companions);
+                for (CompanionName companion : companions) {
+                    try {
+                        deleteIfPresent(
+                                place.folder,
+                                entries.get(displayName + companion.versionSuffix()));
+                    } catch (Exception error) {
+                        Log.w(LOG_TAG, "Deleted photo but could not clean up beside it", error);
+                    }
                 }
                 noteWrite(place.folder);
             }
@@ -682,34 +695,28 @@ final class TreeLibraryStore implements LibraryStore {
     }
 
     @Override
-    public void deleteEdits(Uri raw, String displayName) throws Exception {
+    public void deleteEdits(Uri raw, String displayName, int copy) throws Exception {
         Place place = place(raw, displayName);
         synchronized (sidecarWrites) {
             Map<String, Entry> entries = refresh(place.folder);
             synchronized (this) {
-                deleteEditsFrom(raw, place.folder, entries, displayName);
+                deleteMirrors(raw, copy);
+                for (String suffix : AndroidStorageContract.VERSION_SUFFIXES) {
+                    deleteIfPresent(
+                            place.folder,
+                            entries.get(AndroidStorageContract.companionDisplayName(
+                                    displayName, CompanionName.versionSuffix(copy, suffix))));
+                }
                 noteWrite(place.folder);
             }
         }
     }
 
-    private void deleteEditsFrom(
-            Uri raw, String folder, Map<String, Entry> entries, String displayName)
-            throws Exception {
-        deleteIfPresent(
-                folder, entries.get(AndroidStorageContract.sidecarDisplayName(displayName)));
-        for (String suffix : AndroidStorageContract.REGENERATED_COMPANION_SUFFIXES) {
-            deleteIfPresent(
-                    folder,
-                    entries.get(AndroidStorageContract.companionDisplayName(displayName, suffix)));
-            deleteMirror(raw, suffix);
-        }
-    }
-
     @Override
-    public InputStream openSidecar(Uri raw, String displayName) throws Exception {
+    public InputStream openSidecar(Uri raw, String displayName, String suffix) throws Exception {
         return openSaved(
-                place(raw, displayName), AndroidStorageContract.sidecarDisplayName(displayName));
+                place(raw, displayName),
+                AndroidStorageContract.companionDisplayName(displayName, suffix));
     }
 
     @Override
@@ -776,17 +783,7 @@ final class TreeLibraryStore implements LibraryStore {
     }
 
     @Override
-    public String publishSidecar(File cached, Uri raw, String displayName) throws Exception {
-        Place place = place(raw, displayName);
-        String name = AndroidStorageContract.sidecarDisplayName(displayName);
-        synchronized (sidecarWrites) {
-            replaceDocument(place.folder, name, cached);
-        }
-        return displayPath(place.folder, name);
-    }
-
-    @Override
-    public String publishSidecarCopy(File cached, Uri raw, String displayName, String suffix)
+    public String publishSidecar(File cached, Uri raw, String displayName, String suffix)
             throws Exception {
         Place place = place(raw, displayName);
         String name = AndroidStorageContract.companionDisplayName(displayName, suffix);
@@ -906,6 +903,25 @@ final class TreeLibraryStore implements LibraryStore {
             throw new IllegalStateException("Could not create " + directory);
         }
         return new File(directory, AndroidStorageContract.sha256Hex(raw.toString()) + suffix);
+    }
+
+    /** Removes the local companions of all versions of a photo with these {@code companions}. */
+    private void deleteAllMirrors(Uri raw, List<CompanionName> companions) {
+        Set<Integer> versions = new HashSet<>();
+        versions.add(0);
+        for (CompanionName companion : companions) {
+            versions.add(companion.copy);
+        }
+        for (int copy : versions) {
+            deleteMirrors(raw, copy);
+        }
+    }
+
+    /** Removes the local companions of virtual copy {@code copy}, or of the photo's own edits. */
+    private void deleteMirrors(Uri raw, int copy) {
+        for (String suffix : AndroidStorageContract.VERSION_SUFFIXES) {
+            deleteMirror(raw, CompanionName.versionSuffix(copy, suffix));
+        }
     }
 
     private void deleteMirror(Uri raw, String suffix) {

@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::photo_label::photo_name;
 use crate::ui::capture_format::{
     format_aperture, format_focal_length, format_iso, format_shutter_speed,
 };
@@ -380,18 +381,16 @@ pub(super) fn thumbnail_tile(
 ) -> ThumbnailTile {
     let response = ui.interact(
         rect,
-        ui.make_persistent_id(("library-thumbnail-tile", entry.asset.display_path.as_str())),
+        ui.make_persistent_id(("library-thumbnail-tile", &entry.asset.id)),
         Sense::CLICK,
     );
-    response.widget_info(|| match selected {
-        Some(selected) => egui::WidgetInfo::selected(
-            egui::WidgetType::SelectableLabel,
-            true,
-            selected,
-            &entry.asset.display_name,
-        ),
-        None => {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &entry.asset.display_name)
+    response.widget_info(|| {
+        let name = photo_name(&entry.asset.locator);
+        match selected {
+            Some(selected) => {
+                egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, name)
+            }
+            None => egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name),
         }
     });
     let tile_rect = rect;
@@ -437,6 +436,7 @@ pub(super) fn thumbnail_tile(
         stale,
     };
     paint_edit_badge(ui, &mut badges, edit_badge);
+    paint_copy_badge(ui, &mut badges, entry.asset.virtual_copy());
     if entry.texture.is_some() {
         if let Some(label) = rendered_format_label(&entry.asset.display_name) {
             paint_format_badge(ui, &mut badges, label);
@@ -513,6 +513,9 @@ pub(super) fn thumbnail_file_fields(
 /// The known capture settings, most telling first: aperture, shutter speed,
 /// ISO and focal length.
 pub(super) fn thumbnail_capture_fields(asset: &LibraryAsset) -> Vec<String> {
+    if !asset.shows_capture_settings() {
+        return Vec::new();
+    }
     let metadata = &asset.metadata;
     [
         format_aperture(metadata.aperture),
@@ -564,10 +567,7 @@ pub(super) fn thumbnail_check_circle(
     let response = ui
         .interact(
             hit_rect,
-            ui.make_persistent_id((
-                "library-thumbnail-check-circle",
-                entry.asset.display_path.as_str(),
-            )),
+            ui.make_persistent_id(("library-thumbnail-check-circle", &entry.asset.id)),
             Sense::CLICK,
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -578,7 +578,7 @@ pub(super) fn thumbnail_check_circle(
             selected,
             tr_fmt(
                 "Select {display_name}",
-                &[("display_name", &entry.asset.display_name)],
+                &[("display_name", &photo_name(&entry.asset.locator))],
             ),
         )
     });

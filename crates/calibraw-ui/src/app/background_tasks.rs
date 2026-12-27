@@ -91,7 +91,7 @@ impl CalibRawApp {
     /// Reports a finished merge, and opens it in Develop
     /// when the user asked to.
     pub(super) fn poll_merge(&mut self, frame: &eframe::Frame) {
-        use crate::ui::library::{LibraryLocator, MergeOutcome};
+        use crate::ui::library::MergeOutcome;
         let Some((kind, outcome)) = self.library.poll_merge(&self.egui_ctx) else {
             return;
         };
@@ -119,13 +119,10 @@ impl CalibRawApp {
                 self.library.set_status(message.clone());
                 self.announce(message);
                 if saved.open {
-                    match saved.locator {
-                        LibraryLocator::Desktop(path) => self.open_path(path, frame),
-                        LibraryLocator::Android { uri } => {
-                            self.library.clear_selection();
-                            self.open_android_library_document(&uri, &saved.name);
-                        }
+                    if self.caps().has_media_library() {
+                        self.library.clear_selection();
                     }
+                    self.open_photo(saved.photo, frame);
                 }
             }
             MergeOutcome::Cancelled => {

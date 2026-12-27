@@ -2,8 +2,8 @@
 
 use super::error_dialogs::ErrorKind;
 use super::CalibRawApp;
-use crate::sidecar::PhotoReview;
-use crate::ui::library::{LibraryAsset, LibraryLocator, ReviewChange, ReviewFeedback, ReviewSave};
+use crate::sidecar::{PhotoReview, SidecarTarget};
+use crate::ui::library::{LibraryAsset, ReviewChange, ReviewFeedback, ReviewSave};
 
 impl CalibRawApp {
     /// Applies `change` to each photo. The open photo changes through its
@@ -28,7 +28,7 @@ impl CalibRawApp {
                     .map(|review| change.apply(review))
             };
             // A media-library document is saved whole, review included.
-            if current && matches!(asset.locator, LibraryLocator::Android { .. }) {
+            if current && matches!(asset.locator, SidecarTarget::Android(_)) {
                 self.library
                     .show_saved_review(&asset.id, self.develop.review);
                 self.queue_review_sidecar_save();

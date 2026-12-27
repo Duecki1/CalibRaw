@@ -2,8 +2,8 @@
 
 use super::*;
 
-pub fn load_desktop(raw_path: &Path) -> Result<Option<LoadedSidecar>, SidecarError> {
-    let path = sidecar_path_for_raw(raw_path);
+pub fn load_desktop(photo: &PhotoFile) -> Result<Option<LoadedSidecar>, SidecarError> {
+    let path = sidecar_path_for_raw(photo);
     match read_bounded(&path) {
         Ok(bytes) => decode(&bytes).map(Some),
         Err(SidecarError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -14,9 +14,9 @@ pub fn load_desktop(raw_path: &Path) -> Result<Option<LoadedSidecar>, SidecarErr
 /// [`load_desktop`] with the sidecar's [`render_fingerprint`], for rendering
 /// its edits.
 pub fn load_desktop_for_render(
-    raw_path: &Path,
+    photo: &PhotoFile,
 ) -> Result<Option<(LoadedSidecar, u64)>, SidecarError> {
-    let path = sidecar_path_for_raw(raw_path);
+    let path = sidecar_path_for_raw(photo);
     match read_bounded(&path) {
         Ok(bytes) => decode_for_render(&bytes).map(Some),
         Err(SidecarError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -37,6 +37,13 @@ pub fn decode_for_render(bytes: &[u8]) -> Result<(LoadedSidecar, u64), SidecarEr
 // a review update made from the gallery on another thread.
 static SIDECAR_SAVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+pub(super) fn lock_sidecar_saves() -> std::sync::MutexGuard<'static, ()> {
+    // The lock guards no data, so a poisoned one is usable.
+    SIDECAR_SAVE_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
+
 /// A written sidecar.
 #[derive(Clone, Debug)]
 pub struct SavedSidecar {
@@ -50,8 +57,8 @@ pub struct SavedSidecar {
 }
 
 /// Saves `edits`, keeping the sidecar's review, editing time and start.
-pub fn save_desktop(raw_path: &Path, edits: EditState) -> Result<SavedSidecar, SidecarError> {
-    save_desktop_impl(raw_path, edits, None, SidecarStart::Keep, None)
+pub fn save_desktop(photo: &PhotoFile, edits: EditState) -> Result<SavedSidecar, SidecarError> {
+    save_desktop_impl(photo, edits, None, SidecarStart::Keep, None)
 }
 
 /// Saves `edits` with `editing_time_ms` and `start`, keeping the review.
@@ -59,27 +66,25 @@ pub fn save_desktop(raw_path: &Path, edits: EditState) -> Result<SavedSidecar, S
 /// sidecar held when it was opened: edits saved over them since are kept in a
 /// copy first ([`SavedSidecar::kept`]), and when that fails nothing is saved.
 pub fn save_desktop_with_editing_time(
-    raw_path: &Path,
+    photo: &PhotoFile,
     edits: EditState,
     editing_time_ms: u64,
     start: SidecarStart,
     known: Option<&KnownEdits>,
 ) -> Result<SavedSidecar, SidecarError> {
-    save_desktop_impl(raw_path, edits, Some(editing_time_ms), start, known)
+    save_desktop_impl(photo, edits, Some(editing_time_ms), start, known)
 }
 
 fn save_desktop_impl(
-    raw_path: &Path,
+    photo: &PhotoFile,
     edits: EditState,
     editing_time_override_ms: Option<u64>,
     start: SidecarStart,
     known: Option<&KnownEdits>,
 ) -> Result<SavedSidecar, SidecarError> {
-    let _guard = SIDECAR_SAVE_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let path = sidecar_path_for_raw(raw_path);
-    let metadata = load_sidecar_metadata(raw_path)?;
+    let _guard = lock_sidecar_saves();
+    let path = sidecar_path_for_raw(photo);
+    let metadata = load_sidecar_metadata(photo)?;
     let companions = CompanionUse::of(&edits);
     let encoded = encode_with_review_and_editing_time(
         edits,
@@ -88,14 +93,14 @@ fn save_desktop_impl(
         start.fingerprint(metadata.start)?,
     )?;
     let kept = match known {
-        Some(known) if known.would_lose(&metadata, encoded.edits) => keep_sidecar_copy(raw_path)?,
+        Some(known) if known.would_lose(&metadata, encoded.edits) => keep_sidecar_copy(photo)?,
         _ => None,
     };
     atomic_write(&path, &encoded.bytes)?;
     if let Some(known) = known {
         known.wrote(encoded.edits);
     }
-    remove_unused_companions(raw_path, companions);
+    remove_unused_companions(photo, companions);
     Ok(SavedSidecar {
         location: path.display().to_string(),
         edited: encoded.edited,
@@ -103,18 +108,18 @@ fn save_desktop_impl(
     })
 }
 
-/// Copies the sidecar of the RAW at `raw_path` beside it under
+/// Copies the sidecar of `photo` beside it under
 /// [`conflict_copy_suffix`]'s name, before a save replaces it
 /// ([`KnownEdits::would_lose`]). `None` when the sidecar is gone.
-pub fn keep_sidecar_copy(raw_path: &Path) -> Result<Option<PathBuf>, SidecarError> {
-    let bytes = match read_bounded(&sidecar_path_for_raw(raw_path)) {
+pub fn keep_sidecar_copy(photo: &PhotoFile) -> Result<Option<PathBuf>, SidecarError> {
+    let bytes = match read_bounded(&sidecar_path_for_raw(photo)) {
         Ok(bytes) => bytes,
         Err(SidecarError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(None)
         }
         Err(error) => return Err(error),
     };
-    let copy = desktop::path_beside_raw(raw_path, &conflict_copy_suffix(&bytes));
+    let copy = photo.path_beside(&conflict_copy_suffix(&bytes));
     atomic_write(&copy, &bytes)?;
     Ok(Some(copy))
 }
@@ -124,23 +129,21 @@ pub fn keep_sidecar_copy(raw_path: &Path) -> Result<Option<PathBuf>, SidecarErro
 /// `known` is the open photo's, as for [`save_desktop_with_editing_time`].
 /// [`SavedSidecar::kept`] is the backup.
 pub fn backup_and_replace_desktop_sidecar(
-    raw_path: &Path,
+    photo: &PhotoFile,
     edits: EditState,
     editing_time_ms: u64,
     start: EditFingerprint,
     known: &KnownEdits,
 ) -> Result<SavedSidecar, SidecarError> {
-    let _guard = SIDECAR_SAVE_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let path = sidecar_path_for_raw(raw_path);
+    let _guard = lock_sidecar_saves();
+    let path = sidecar_path_for_raw(photo);
     let companions = CompanionUse::of(&edits);
     let encoded =
         encode_with_review_and_editing_time(edits, PhotoReview::default(), editing_time_ms, start)?;
     let backup = create_backup_copy(&path)?;
     atomic_write(&path, &encoded.bytes)?;
     known.wrote(encoded.edits);
-    remove_unused_companions(raw_path, companions);
+    remove_unused_companions(photo, companions);
     Ok(SavedSidecar {
         location: path.display().to_string(),
         edited: encoded.edited,
@@ -176,13 +179,13 @@ pub fn uses_people_analysis(edits: &EditState) -> bool {
 /// uses. A failure only leaves a stale file behind, so it is logged instead
 /// of failing the save. Android saves its library's sidecars through
 /// `calibraw-ffi`, which removes their companions, so it removes none here.
-fn remove_unused_companions(raw_path: &Path, uses: CompanionUse) {
+fn remove_unused_companions(photo: &PhotoFile, uses: CompanionUse) {
     if cfg!(target_os = "android") {
         return;
     }
     let unused = [
-        (!uses.ai_denoise).then(|| ai_denoise_path_for_raw(raw_path)),
-        (!uses.people).then(|| people_analysis_path_for_raw(raw_path)),
+        (!uses.ai_denoise).then(|| ai_denoise_path_for_raw(photo)),
+        (!uses.people).then(|| people_analysis_path_for_raw(photo)),
     ];
     for path in unused.into_iter().flatten() {
         match std::fs::remove_file(&path) {
@@ -230,50 +233,53 @@ fn create_backup_copy(path: &Path) -> Result<PathBuf, SidecarError> {
     }
 }
 
-/// Resets the edits of the RAW at `raw_path` to those a first open gives it
+/// Resets the edits of `photo` to those a first open gives it
 /// ([`reset_edit_state`]; `camera_match`: whether Camera match is on). The
 /// editing time is `editing_time_override_ms` when given, else the
-/// sidecar's. Returns whether a sidecar remains.
+/// sidecar's. Returns whether a sidecar remains: a virtual copy keeps its own,
+/// without which it would be gone.
 pub fn reset_desktop_adjustments(
-    raw_path: &Path,
+    photo: &PhotoFile,
     editing_time_override_ms: Option<u64>,
     camera_match: bool,
 ) -> Result<bool, String> {
-    let metadata = load_sidecar_metadata(raw_path).map_err(|error| error.to_string())?;
+    let metadata = load_sidecar_metadata(photo).map_err(|error| error.to_string())?;
     let review = metadata.review;
     let editing_time_ms = editing_time_override_ms.unwrap_or(metadata.editing_time_ms);
     // An unreadable edit state has no camera look to keep.
-    let previous = load_desktop(raw_path).ok().flatten();
+    let previous = load_desktop(photo).ok().flatten();
     let edits = reset_edit_state(previous.as_ref().map(|loaded| &loaded.edits), camera_match);
-    if review == PhotoReview::default() && editing_time_ms == 0 && edits.camera_match.is_off() {
-        return remove_desktop_edits(raw_path);
+    let nothing_to_keep =
+        review == PhotoReview::default() && editing_time_ms == 0 && edits.camera_match.is_off();
+    if nothing_to_keep && photo.copy().is_none() {
+        return remove_desktop_edits(photo);
     }
     // Reset, the photo is back at a start: the defaults with its camera look.
     let start = EditFingerprint::of(&edits).map_err(|error| error.to_string())?;
     save_desktop_with_editing_time(
-        raw_path,
+        photo,
         edits,
         editing_time_ms,
         SidecarStart::Set(start),
         None,
     )
     .map_err(|error| error.to_string())?;
-    invalidate_developed_thumbnail_cache(raw_path)?;
+    invalidate_developed_thumbnail_cache(photo)?;
     Ok(true)
 }
 
-/// Replaces the saved edit of the RAW at `raw_path` with `edits`, such as an
+/// Replaces the saved edit of `photo` with `edits`, such as an
 /// imported edit package's, keeping the photo's review. The editing time is
 /// `editing_time_override_ms` when given, else the sidecar's; `start` as
 /// [`SidecarStart`] says. The developed thumbnail is made again.
 pub fn restore_desktop_edits(
-    raw_path: &Path,
+    photo: &PhotoFile,
     edits: EditState,
     start: SidecarStart,
     editing_time_override_ms: Option<u64>,
 ) -> Result<SavedSidecar, SidecarError> {
-    let saved = save_desktop_impl(raw_path, edits, editing_time_override_ms, start, None)?;
-    invalidate_developed_thumbnail_cache(raw_path)
+    let saved = save_desktop_impl(photo, edits, editing_time_override_ms, start, None)?;
+    invalidate_developed_thumbnail_cache(photo)
         .map_err(|error| SidecarError::Io(std::io::Error::other(error)))?;
     Ok(saved)
 }
@@ -329,13 +335,13 @@ pub fn decode_sidecar_metadata(bytes: &[u8]) -> Result<SidecarMetadata, SidecarE
 /// absent. The review is the photo's, from the sidecar and its XMP as
 /// [`xmp_review::resolve_photo_review`] combines them, so a sidecar saved with
 /// it keeps a review read from XMP.
-pub fn load_sidecar_metadata(raw_path: &Path) -> Result<SidecarMetadata, SidecarError> {
-    let sidecar = match read_bounded(&sidecar_path_for_raw(raw_path)) {
+pub fn load_sidecar_metadata(photo: &PhotoFile) -> Result<SidecarMetadata, SidecarError> {
+    let sidecar = match read_bounded(&sidecar_path_for_raw(photo)) {
         Ok(bytes) => Some(decode_sidecar_metadata(&bytes)?),
         Err(SidecarError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
-    let review = xmp_review::resolve_photo_review(raw_path, sidecar.map(|sidecar| sidecar.review));
+    let review = xmp_review::resolve_photo_review(photo, sidecar.map(|sidecar| sidecar.review));
     Ok(SidecarMetadata {
         review,
         ..sidecar.unwrap_or_default()
@@ -343,17 +349,19 @@ pub fn load_sidecar_metadata(raw_path: &Path) -> Result<SidecarMetadata, Sidecar
 }
 
 /// Read review metadata without decoding embedded masks or development state.
-pub fn load_photo_review(raw_path: &Path) -> Result<PhotoReview, SidecarError> {
-    load_sidecar_metadata(raw_path).map(|metadata| metadata.review)
+pub fn load_photo_review(photo: &PhotoFile) -> Result<PhotoReview, SidecarError> {
+    load_sidecar_metadata(photo).map(|metadata| metadata.review)
 }
 
 /// Inspect preview geometry and edit presence without decoding embedded image assets.
-pub fn load_photo_preview_info(raw_path: &Path) -> Result<(GeometryTransform, bool), SidecarError> {
+pub fn load_photo_preview_info(
+    photo: &PhotoFile,
+) -> Result<(GeometryTransform, bool), SidecarError> {
     #[derive(Deserialize)]
     struct PreviewDocument {
         edits: serde_json::Value,
     }
-    let bytes = match read_bounded(&sidecar_path_for_raw(raw_path)) {
+    let bytes = match read_bounded(&sidecar_path_for_raw(photo)) {
         Ok(bytes) => bytes,
         Err(SidecarError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok((GeometryTransform::default(), false))
@@ -382,43 +390,64 @@ pub fn load_photo_preview_info(raw_path: &Path) -> Result<(GeometryTransform, bo
     Ok((geometry.sanitized(), document.edits != default))
 }
 
-pub fn save_photo_review(raw_path: &Path, review: PhotoReview) -> Result<(), SidecarError> {
-    save_photo_review_impl(raw_path, review, None)
+pub fn save_photo_review(photo: &PhotoFile, review: PhotoReview) -> Result<(), SidecarError> {
+    save_photo_review_impl(photo, review, None)
 }
 
 pub fn save_photo_review_with_editing_time(
-    raw_path: &Path,
+    photo: &PhotoFile,
     review: PhotoReview,
     editing_time_ms: u64,
 ) -> Result<(), SidecarError> {
-    save_photo_review_impl(raw_path, review, Some(editing_time_ms))
+    save_photo_review_impl(photo, review, Some(editing_time_ms))
 }
 
 fn save_photo_review_impl(
-    raw_path: &Path,
+    photo: &PhotoFile,
     review: PhotoReview,
     editing_time_override_ms: Option<u64>,
 ) -> Result<(), SidecarError> {
-    let _guard = SIDECAR_SAVE_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let _guard = lock_sidecar_saves();
     if review.rating > 5 {
         return Err(SidecarError::Invalid(
             "rating must be between 0 and 5".to_owned(),
         ));
     }
     // Validate the existing document before modifying it, preserving all adjustment assets.
-    load_sidecar_metadata(raw_path)?;
+    load_sidecar_metadata(photo)?;
     // XMP first: CalibRaw's sidecar keeps the old review if it fails, which
     // XMP would win over anyway.
-    xmp_review::save_photo_xmp_review(raw_path, review)?;
-    let path = sidecar_path_for_raw(raw_path);
-    let bytes = match read_bounded(&path) {
-        Ok(bytes) => bytes,
-        Err(SidecarError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-            encode(default_edit_state())?
-        }
+    xmp_review::save_photo_xmp_review(photo, review)?;
+    let bytes = sidecar_with_review(photo, review, editing_time_override_ms)?;
+    atomic_write(&sidecar_path_for_raw(photo), &bytes)
+}
+
+/// The sidecar of `photo`, or one at the defaults when it has none, with
+/// `review` and, when given, the editing time in place of its own.
+pub(super) fn sidecar_with_review(
+    photo: &PhotoFile,
+    review: PhotoReview,
+    editing_time_override_ms: Option<u64>,
+) -> Result<Vec<u8>, SidecarError> {
+    let stored = match read_bounded(&sidecar_path_for_raw(photo)) {
+        Ok(bytes) => Some(bytes),
+        Err(SidecarError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
+    };
+    replace_review(stored, review, editing_time_override_ms)
+}
+
+/// `stored`, the bytes of a sidecar, or one at the defaults for `None`, with
+/// `review` and, when given, the editing time in place of its own. The edits
+/// are not decoded, so they stay as they were written.
+pub fn replace_review(
+    stored: Option<Vec<u8>>,
+    review: PhotoReview,
+    editing_time_override_ms: Option<u64>,
+) -> Result<Vec<u8>, SidecarError> {
+    let bytes = match stored {
+        Some(bytes) => bytes,
+        None => encode(default_edit_state())?,
     };
     let mut document: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|error| SidecarError::Invalid(error.to_string()))?;
@@ -438,7 +467,7 @@ fn save_photo_review_impl(
     if bytes.len() as u64 > MAX_SIDECAR_BYTES {
         return Err(SidecarError::TooLarge(bytes.len() as u64));
     }
-    atomic_write(&path, &bytes)
+    Ok(bytes)
 }
 
 pub fn read_bounded(path: &Path) -> Result<Vec<u8>, SidecarError> {

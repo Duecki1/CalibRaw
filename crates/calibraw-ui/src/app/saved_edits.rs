@@ -9,6 +9,7 @@ use super::{
 };
 use crate::i18n::tr_fmt;
 use crate::luts::{LookLut, LutSources, ResolvedLook};
+use crate::photo_label::photo_label;
 use crate::pipeline::camera_look::CameraMatch;
 use crate::pipeline::ExposureParams;
 use crate::pipeline::{
@@ -17,7 +18,7 @@ use crate::pipeline::{
     MaskStack, ProxySpec, RawGpuPipeline, RawThumbnail, RemoveSceneContext, SourceCorrections,
 };
 use crate::platform::Platform;
-use crate::sidecar::{EditState, SidecarError};
+use crate::sidecar::{EditState, SidecarError, SidecarTarget};
 use eframe::wgpu;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -109,121 +110,107 @@ fn applied_lut<'a>(
     look_lut.filter(|_| exposure.card_on(CardSwitch::Lut))
 }
 
-/// Where a photo, its sidecar and its developed thumbnail live.
-#[derive(Clone, Debug)]
-pub(crate) enum EditedPhoto {
-    /// A file with its sidecar beside it and its developed thumbnail in the
-    /// desktop cache.
-    File(PathBuf),
-    /// A media-library photo, reached through the platform.
-    MediaLibrary { uri: String, display_name: String },
+/// The photo's saved edits and the sidecar's render fingerprint; `None`
+/// without a sidecar, or with one the editor would ignore as invalid.
+fn load_edits(
+    photo: &SidecarTarget,
+    platform: &dyn Platform,
+) -> Result<Option<(EditState, u64)>, String> {
+    let loaded = match photo {
+        SidecarTarget::Desktop(file) => crate::sidecar::load_desktop_for_render(file),
+        SidecarTarget::Android(photo) => platform.load_sidecar_for_render(photo),
+    };
+    match loaded {
+        Ok(loaded) => Ok(loaded.map(|(sidecar, fingerprint)| (sidecar.edits, fingerprint))),
+        Err(SidecarError::Invalid(error)) => {
+            log::warn!(
+                "ignoring the invalid sidecar of {} while rendering its edits: {error}",
+                photo_label(photo)
+            );
+            Ok(None)
+        }
+        Err(error) => Err(tr_fmt(
+            "could not load edits for {path}: {error}",
+            &[("path", &photo_label(photo)), ("error", &error)],
+        )),
+    }
 }
 
-impl EditedPhoto {
-    pub(crate) fn label(&self) -> String {
-        match self {
-            Self::File(path) => path.display().to_string(),
-            Self::MediaLibrary { display_name, .. } => display_name.clone(),
-        }
-    }
-
-    /// The saved edits and the sidecar's render fingerprint; `None` without a
-    /// sidecar, or with one the editor would ignore as invalid.
-    fn load_edits(&self, platform: &dyn Platform) -> Result<Option<(EditState, u64)>, String> {
-        let loaded = match self {
-            Self::File(path) => crate::sidecar::load_desktop_for_render(path),
-            Self::MediaLibrary { uri, display_name } => {
-                platform.load_sidecar_for_render(uri, display_name)
-            }
-        };
-        match loaded {
-            Ok(loaded) => Ok(loaded.map(|(sidecar, fingerprint)| (sidecar.edits, fingerprint))),
-            Err(SidecarError::Invalid(error)) => {
-                log::warn!(
-                    "ignoring the invalid sidecar of {} while rendering its edits: {error}",
-                    self.label()
-                );
-                Ok(None)
-            }
-            Err(error) => Err(tr_fmt(
-                "could not load edits for {path}: {error}",
-                &[("path", &self.label()), ("error", &error)],
-            )),
-        }
-    }
-
-    /// Decodes the photo with the camera profile `edits` name, with its
-    /// embedded preview when `camera_preview` (a pending Camera match fits
-    /// it); a media-library photo is readable only while it decodes.
-    fn decode(
-        &self,
-        platform: &dyn Platform,
-        settings: &SavedEditsSettings,
-        edits: &EditState,
-        camera_preview: bool,
-    ) -> Result<(LoadedRaw, Option<Arc<RawThumbnail>>), String> {
-        let profile_folder = settings.camera_profile_folder.as_deref();
-        let camera_profile =
-            CameraProfileChoice::from_saved(edits.camera_profile.as_deref(), profile_folder);
-        let decode = |path: &Path| {
-            let raw = load_raw_file_with_profile_selection(
-                path,
-                settings.camera_profile_mode,
-                profile_folder,
-                &camera_profile,
+/// Decodes the photo with the camera profile `edits` name, with its
+/// embedded preview when `camera_preview` (a pending Camera match fits
+/// it); a media-library photo is readable only while it decodes.
+fn decode_photo(
+    photo: &SidecarTarget,
+    platform: &dyn Platform,
+    settings: &SavedEditsSettings,
+    edits: &EditState,
+    camera_preview: bool,
+) -> Result<(LoadedRaw, Option<Arc<RawThumbnail>>), String> {
+    let profile_folder = settings.camera_profile_folder.as_deref();
+    let camera_profile =
+        CameraProfileChoice::from_saved(edits.camera_profile.as_deref(), profile_folder);
+    let decode = |path: &Path| {
+        let raw = load_raw_file_with_profile_selection(
+            path,
+            settings.camera_profile_mode,
+            profile_folder,
+            &camera_profile,
+        )
+        .map_err(|error| {
+            tr_fmt(
+                "could not decode edited RAW {path}: {error}",
+                &[
+                    ("path", &photo_label(photo)),
+                    ("error", &format!("{error:#}")),
+                ],
             )
-            .map_err(|error| {
-                tr_fmt(
-                    "could not decode edited RAW {path}: {error}",
-                    &[("path", &self.label()), ("error", &format!("{error:#}"))],
-                )
+        })?;
+        let preview = camera_preview
+            .then(|| crate::app::camera_match::read_camera_preview(path))
+            .flatten();
+        Ok((raw, preview))
+    };
+    match photo {
+        SidecarTarget::Desktop(file) => decode(file.path()),
+        SidecarTarget::Android(photo) => {
+            let mut decoded = None;
+            platform.read_library_photo(&photo.raw_uri, &photo.display_name, &mut |path| {
+                decoded = Some(decode(path)?);
+                Ok(())
             })?;
-            let preview = camera_preview
-                .then(|| crate::app::camera_match::read_camera_preview(path))
-                .flatten();
-            Ok((raw, preview))
-        };
-        match self {
-            Self::File(path) => decode(path),
-            Self::MediaLibrary { uri, display_name } => {
-                let mut decoded = None;
-                platform.read_library_photo(uri, display_name, &mut |path| {
-                    decoded = Some(decode(path)?);
-                    Ok(())
-                })?;
-                decoded.ok_or_else(|| format!("the platform returned no read of {display_name}"))
-            }
+            decoded.ok_or_else(|| {
+                format!(
+                    "the platform returned no read of {name}",
+                    name = photo.display_name
+                )
+            })
         }
     }
+}
 
-    /// Keeps `thumbnail` as the photo's developed thumbnail while the sidecar
-    /// still has `fingerprint`; false, and nothing kept, once it changed.
-    fn save_developed_thumbnail(
-        &self,
-        platform: &dyn Platform,
-        thumbnail: &RawThumbnail,
-        fingerprint: u64,
-    ) -> Result<bool, String> {
-        match self {
-            Self::File(path) => {
-                match crate::sidecar::save_developed_thumbnail_cache(path, thumbnail, fingerprint) {
-                    Ok(_) => Ok(true),
-                    // The cache refuses a thumbnail whose sidecar changed.
-                    Err(_)
-                        if crate::sidecar::desktop_sidecar_fingerprint(path)?
-                            != Some(fingerprint) =>
-                    {
-                        Ok(false)
-                    }
-                    Err(error) => Err(error),
+/// Keeps `thumbnail` as the photo's developed thumbnail while the sidecar
+/// still has `fingerprint`; false, and nothing kept, once it changed.
+fn save_developed_thumbnail(
+    photo: &SidecarTarget,
+    platform: &dyn Platform,
+    thumbnail: &RawThumbnail,
+    fingerprint: u64,
+) -> Result<bool, String> {
+    match photo {
+        SidecarTarget::Desktop(file) => {
+            match crate::sidecar::save_developed_thumbnail_cache(file, thumbnail, fingerprint) {
+                Ok(_) => Ok(true),
+                // The cache refuses a thumbnail whose sidecar changed.
+                Err(_)
+                    if crate::sidecar::desktop_sidecar_fingerprint(file)? != Some(fingerprint) =>
+                {
+                    Ok(false)
                 }
+                Err(error) => Err(error),
             }
-            Self::MediaLibrary { uri, display_name } => platform.save_rendered_developed_thumbnail(
-                uri,
-                display_name,
-                thumbnail,
-                fingerprint,
-            ),
+        }
+        SidecarTarget::Android(photo) => {
+            platform.save_rendered_developed_thumbnail(photo, thumbnail, fingerprint)
         }
     }
 }
@@ -244,7 +231,7 @@ pub(crate) enum EditedRender {
 
 /// One photo to render with its saved edits.
 pub(crate) struct EditedRenderJob<'a> {
-    pub(crate) photo: &'a EditedPhoto,
+    pub(crate) photo: &'a SidecarTarget,
     /// The long edge the result is fitted into.
     pub(crate) maximum_edge: u32,
     /// Whether the saved source corrections apply: the lens correction, which
@@ -266,7 +253,7 @@ impl EditedRenderJob<'_> {
     /// developed thumbnail. A render without the edit's LUT, which the
     /// library does not hold, is not kept, so the LUT shows once imported.
     pub(crate) fn run(&self) -> Result<EditedRender, String> {
-        let Some((edits, fingerprint)) = self.photo.load_edits(self.platform)? else {
+        let Some((edits, fingerprint)) = load_edits(self.photo, self.platform)? else {
             return Ok(EditedRender::Unedited);
         };
         if !crate::sidecar::edit_state_has_adjustments(&edits) {
@@ -283,8 +270,13 @@ impl EditedRenderJob<'_> {
                 .decode_gate
                 .read()
                 .unwrap_or_else(PoisonError::into_inner);
-            self.photo
-                .decode(self.platform, self.settings, &edits, fits_camera_match)?
+            decode_photo(
+                self.photo,
+                self.platform,
+                self.settings,
+                &edits,
+                fits_camera_match,
+            )?
         };
         if self.cancelled() {
             return Ok(EditedRender::Cancelled);
@@ -295,14 +287,12 @@ impl EditedRenderJob<'_> {
             full_raw: raw,
             edits,
             camera_preview: camera_preview.as_deref(),
-            label: &self.photo.label(),
+            label: &photo_label(self.photo),
             maximum_edge: self.maximum_edge,
             source_corrections: self.source_corrections,
         })?;
         let current = !complete
-            || self
-                .photo
-                .save_developed_thumbnail(self.platform, &thumbnail, fingerprint)?;
+            || save_developed_thumbnail(self.photo, self.platform, &thumbnail, fingerprint)?;
         Ok(EditedRender::Rendered { thumbnail, current })
     }
 

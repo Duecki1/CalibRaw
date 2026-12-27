@@ -46,6 +46,7 @@ Checked items are done. Order within a section is not a priority.
 - [X]  Depth mask (experimental)
 - [X]  Universal feather and grow
 - [X]  Luminance mask performance
+- [X]  Noise reduction and sharpness in masks
 - [X]  Movable masks
 - [X]  Mask overlay toggle
 - [X]  Subject mask: error when nothing is selected, faster on Android
@@ -64,7 +65,7 @@ Checked items are done. Order within a section is not a priority.
 - [X]  Narrower sidebar, larger default thumbnails
 - [X]  Full screen view
 - [X]  Warning instead of hard limit for large images
-- [ ]  Virtual copies
+- [X]  Virtual copies
 - [ ]  Culling tools
 - [ ]  Collections
 - [X]  Tiff thumbnails

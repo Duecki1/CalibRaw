@@ -1,18 +1,18 @@
-//! The Interface row and dialog that order the Develop cards.
+//! The row and dialog that order the Develop cards.
 
-use super::Settings;
+use super::{Setting, Settings};
 use crate::app::{CalibRawApp, DevelopCardOrder, SettingsDialog};
 use crate::i18n::{tr, tr_fmt};
 use eframe::egui::{self, Ui};
 
 impl Settings {
     /// The row that opens the Develop card order dialog.
-    pub(super) fn show_develop_card_order(ui: &mut Ui, app: &mut CalibRawApp) {
+    pub(super) fn show_develop_card_order(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
         moduwu_design::form_row_with_help(
             ui,
-            tr("Develop card order"),
+            tr(setting.label),
             160.0,
-            tr("The order of the Edit cards in the sidebar, and of the Edit tabs on phones in portrait."),
+            tr(setting.description),
             |ui, _| {
                 if moduwu_design::secondary_button(ui, tr("Reorder…")).clicked() {
                     app.ui.settings_dialog = Some(SettingsDialog::DevelopCardOrder);
@@ -30,7 +30,7 @@ impl Settings {
         let mut order = app.preferences.develop_card_order.clone();
         let mut close = false;
         let mut reset = false;
-        let moved = moduwu_design::Dialog::new("develop-card-order", tr("Develop card order"))
+        let moved = moduwu_design::Dialog::new("develop-card-order", tr("Card order"))
             .show_with_footer(
                 ctx,
                 |ui| {

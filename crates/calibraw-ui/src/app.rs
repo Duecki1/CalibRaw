@@ -462,9 +462,7 @@ pub(crate) use guide::{GuidePreferences, GuideState};
 mod unsupported_gpu;
 pub(crate) use unsupported_gpu::create_app;
 mod saved_edits;
-pub(crate) use saved_edits::{
-    EditedPhoto, EditedRender, EditedRenderJob, SavedEditsGpu, SavedEditsSettings,
-};
+pub(crate) use saved_edits::{EditedRender, EditedRenderJob, SavedEditsGpu, SavedEditsSettings};
 mod sidecar_persistence;
 #[cfg(test)]
 mod ui_review_tests;

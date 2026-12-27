@@ -25,6 +25,7 @@ mod mask_assets;
 pub mod package;
 mod remove_assets;
 mod size_limits;
+mod virtual_copy;
 pub mod xmp_review;
 use crate::migrations::{self, LegacyEdits};
 pub use conflict::{conflict_copy_suffix, KnownEdits, StoredEdits};
@@ -35,6 +36,10 @@ pub(crate) use mask_assets::decode_mask_png;
 use mask_assets::*;
 use remove_assets::*;
 pub use size_limits::*;
+pub use virtual_copy::{
+    create_virtual_copy, photo_versions, raw_companion_paths, version_suffix, virtual_copies,
+    LibraryPhoto, PhotoFile, VirtualCopy,
+};
 
 // The newest schema of the "CalibRaw edit sidecar" format. Bump this for every incompatible
 // serialized layout change; pre-release AuRaw sidecars use a different format discriminator.
@@ -165,16 +170,58 @@ const MAX_REMOVE_PATCH_EDGE: u32 = 32_768;
 const REMOVE_PATCH_BYTES_PER_PIXEL: u64 = 3 * 2 + 1;
 const MAX_EDIT_NAME_BYTES: usize = 4096;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Whose edits are meant: a photo's own or a virtual copy's, by where they are
+/// kept.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum SidecarTarget {
-    Desktop {
-        raw_path: PathBuf,
-    },
-    /// A photo in Android's media library.
-    Android {
-        raw_uri: String,
-        display_name: String,
-    },
+    /// Beside the photo file.
+    Desktop(PhotoFile),
+    /// With a photo in Android's media library, reached through the platform.
+    Android(LibraryPhoto),
+}
+
+impl SidecarTarget {
+    /// The virtual copy, or `None` for the photo's own edits.
+    pub const fn copy(&self) -> Option<VirtualCopy> {
+        match self {
+            Self::Desktop(photo) => photo.copy(),
+            Self::Android(photo) => photo.copy,
+        }
+    }
+
+    /// The version `copy` of the same photo file.
+    pub fn with_copy(&self, copy: Option<VirtualCopy>) -> Self {
+        match self {
+            Self::Desktop(photo) => Self::Desktop(PhotoFile::new(photo.path(), copy)),
+            Self::Android(photo) => Self::Android(LibraryPhoto {
+                copy,
+                ..photo.clone()
+            }),
+        }
+    }
+
+    /// Whether `other` is a version of the same photo file.
+    pub fn same_file(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Desktop(photo), Self::Desktop(other)) => photo.path() == other.path(),
+            (Self::Android(photo), Self::Android(other)) => {
+                photo.raw_uri == other.raw_uri && photo.display_name == other.display_name
+            }
+            _ => false,
+        }
+    }
+
+    /// The photo's file name.
+    pub fn file_name(&self) -> std::borrow::Cow<'_, str> {
+        match self {
+            Self::Desktop(photo) => photo
+                .path()
+                .file_name()
+                .unwrap_or(photo.path().as_os_str())
+                .to_string_lossy(),
+            Self::Android(photo) => photo.display_name.as_str().into(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -714,9 +761,10 @@ pub use desktop::{
     ai_denoise_path_for_raw, copy_developed_thumbnail_cache, desktop_sidecar_fingerprint,
     developed_thumbnail_cache_is_fresh, developed_thumbnail_path_for_raw,
     invalidate_developed_thumbnail_cache, is_raw_companion_name, load_developed_thumbnail_cache,
-    people_analysis_path_for_raw, raw_companion_paths, remove_desktop_edits,
-    save_developed_thumbnail_cache, xmp_sidecar_path_for_raw, RAW_COMPANION_SUFFIXES,
+    people_analysis_path_for_raw, remove_desktop_edits, save_developed_thumbnail_cache,
+    xmp_sidecar_path_for_raw, RAW_COMPANION_SUFFIXES,
 };
+use desktop::{path_beside_raw, VERSION_SUFFIXES};
 
 /// `edits` alone, for a photo that starts at the defaults.
 pub fn encode(edits: EditState) -> Result<Vec<u8>, SidecarError> {

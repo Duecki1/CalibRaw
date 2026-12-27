@@ -2,8 +2,8 @@ use super::{FileDialog, PlatformCaps};
 use crate::pipeline::RawThumbnail;
 use crate::sidecar::xmp_review::{XmpReview, XmpSidecarName};
 use crate::sidecar::{
-    EditState, KnownEdits, LoadedSidecar, PhotoCompanion, PhotoReview, SavedSidecar, SidecarError,
-    SidecarMetadata, SidecarStart, SidecarSummary,
+    EditState, KnownEdits, LibraryPhoto, LoadedSidecar, PhotoCompanion, PhotoReview, SavedSidecar,
+    SidecarError, SidecarMetadata, SidecarStart, SidecarSummary, VirtualCopy,
 };
 use calibraw_core::display_metadata_cache::{FileStamp, XmpSidecarStamps};
 use calibraw_core::luts::{DiskLutFolder, LutFolderSource};
@@ -41,6 +41,8 @@ pub(crate) struct PickedDocument {
 
 #[derive(Clone, Debug)]
 pub(crate) struct LibraryDocument {
+    /// The virtual copy this is, or `None` for the photo with its own edits.
+    pub(crate) copy: Option<VirtualCopy>,
     pub(crate) uri: String,
     pub(crate) display_name: String,
     pub(crate) display_path: String,
@@ -798,37 +800,47 @@ pub(crate) trait Platform: Send + Sync {
     ) -> Result<String, String> {
         Err(unavailable("the media library"))
     }
+    /// Deletes a library photo with all its virtual copies.
     fn delete_library_document(&self, _raw_uri: &str, _display_name: &str) -> Result<(), String> {
         Err(unavailable("the media library"))
+    }
+    /// Gives the photo of `source` another virtual copy, which starts with
+    /// the edits, review and derived files of `source`.
+    fn create_virtual_copy(&self, _source: &LibraryPhoto) -> Result<LibraryPhoto, String> {
+        Err(unavailable("virtual copies"))
+    }
+    /// Deletes `copy` of a library photo, which keeps its other edits.
+    fn delete_virtual_copy(
+        &self,
+        _raw_uri: &str,
+        _display_name: &str,
+        _copy: VirtualCopy,
+    ) -> Result<(), String> {
+        Err(unavailable("virtual copies"))
     }
 
     // --- Media-library sidecars and caches ---
 
-    fn load_sidecar(
-        &self,
-        _raw_uri: &str,
-        _display_name: &str,
-    ) -> Result<Option<LoadedSidecar>, SidecarError> {
+    fn load_sidecar(&self, _photo: &LibraryPhoto) -> Result<Option<LoadedSidecar>, SidecarError> {
         Ok(None)
     }
     /// The sidecar's review, editing time and start, without decoding its
     /// edits; `None` when the photo has no sidecar.
     fn load_sidecar_metadata(
         &self,
-        _raw_uri: &str,
-        _display_name: &str,
+        _photo: &LibraryPhoto,
     ) -> Result<Option<SidecarMetadata>, SidecarError> {
         Ok(None)
     }
     /// The review of a media-library photo, from the review in its sidecar
     /// (`None` when it has none) and, as the XMP settings say, its XMP.
-    /// `photo` is a readable path to the photo while the caller has it open.
+    /// XMP records none for a virtual copy. `file` is a readable path to the
+    /// photo while the caller has it open.
     fn resolve_photo_review(
         &self,
-        _raw_uri: &str,
-        _display_name: &str,
+        _photo: &LibraryPhoto,
         sidecar_review: Option<PhotoReview>,
-        _photo: Option<&Path>,
+        _file: Option<&Path>,
     ) -> PhotoReview {
         sidecar_review.unwrap_or_default()
     }
@@ -847,11 +859,11 @@ pub(crate) trait Platform: Send + Sync {
         XmpReview::default()
     }
     /// Saves a changed review to a media-library photo's XMP sidecar when the
-    /// XMP settings write XMP, before its sidecar is saved with it.
+    /// XMP settings write XMP, before its sidecar is saved with it; nothing
+    /// for a virtual copy.
     fn save_xmp_review(
         &self,
-        _raw_uri: &str,
-        _display_name: &str,
+        _photo: &LibraryPhoto,
         _review: PhotoReview,
     ) -> Result<(), SidecarError> {
         Ok(())
@@ -860,8 +872,7 @@ pub(crate) trait Platform: Send + Sync {
     /// time and start.
     fn save_sidecar(
         &self,
-        _raw_uri: &str,
-        _display_name: &str,
+        _photo: &LibraryPhoto,
         _edits: EditState,
     ) -> Result<SavedSidecar, SidecarError> {
         Err(SidecarError::Io(std::io::Error::other(unavailable(
@@ -875,8 +886,7 @@ pub(crate) trait Platform: Send + Sync {
     #[allow(clippy::too_many_arguments)]
     fn save_sidecar_with_review_and_editing_time(
         &self,
-        _raw_uri: &str,
-        _display_name: &str,
+        _photo: &LibraryPhoto,
         _edits: EditState,
         _review: PhotoReview,
         _editing_time_ms: u64,
@@ -892,8 +902,7 @@ pub(crate) trait Platform: Send + Sync {
     /// look (`reset_edit_state`).
     fn reset_adjustments(
         &self,
-        _raw_uri: &str,
-        _display_name: &str,
+        _photo: &LibraryPhoto,
         _editing_time_ms: Option<u64>,
         _camera_match: bool,
     ) -> Result<(), String> {
@@ -904,37 +913,27 @@ pub(crate) trait Platform: Send + Sync {
     /// sidecar's. Its developed thumbnail is made again.
     fn restore_edits(
         &self,
-        _raw_uri: &str,
-        _display_name: &str,
+        _photo: &LibraryPhoto,
         _edits: EditState,
         _start: SidecarStart,
         _editing_time_ms: Option<u64>,
     ) -> Result<(), String> {
         Err(unavailable("media-library sidecars"))
     }
-    fn materialize_raw_sidecar(
-        &self,
-        _raw_uri: &str,
-        _display_name: &str,
-    ) -> Result<Option<PathBuf>, String> {
+    fn materialize_raw_sidecar(&self, _photo: &LibraryPhoto) -> Result<Option<PathBuf>, String> {
         Err(unavailable("media-library sidecars"))
     }
-    fn ai_denoise_result_path(
-        &self,
-        _raw_uri: &str,
-        _display_name: &str,
-    ) -> Result<PathBuf, String> {
+    fn ai_denoise_result_path(&self, _photo: &LibraryPhoto) -> Result<PathBuf, String> {
         Err(unavailable("media-library AI denoise results"))
     }
-    fn people_analysis_path(&self, _raw_uri: &str, _display_name: &str) -> Result<PathBuf, String> {
+    fn people_analysis_path(&self, _photo: &LibraryPhoto) -> Result<PathBuf, String> {
         Err(unavailable("media-library people analyses"))
     }
     /// Makes the companion's local path hold what the photo's folder has,
     /// where that path is not the folder itself. May copy a large file.
     fn fetch_photo_companion(
         &self,
-        _raw_uri: &str,
-        _display_name: &str,
+        _photo: &LibraryPhoto,
         _companion: PhotoCompanion,
     ) -> Result<(), String> {
         Ok(())
@@ -943,8 +942,7 @@ pub(crate) trait Platform: Send + Sync {
     /// folder. May copy a large file.
     fn publish_photo_companion(
         &self,
-        _raw_uri: &str,
-        _display_name: &str,
+        _photo: &LibraryPhoto,
         _companion: PhotoCompanion,
     ) -> Result<(), String> {
         Ok(())
@@ -952,13 +950,12 @@ pub(crate) trait Platform: Send + Sync {
     /// Whether the photo's folder holds this companion.
     fn photo_companion_exists(
         &self,
-        raw_uri: &str,
-        display_name: &str,
+        photo: &LibraryPhoto,
         companion: PhotoCompanion,
     ) -> Result<bool, String> {
         let path = match companion {
-            PhotoCompanion::AiDenoise => self.ai_denoise_result_path(raw_uri, display_name),
-            PhotoCompanion::PeopleAnalysis => self.people_analysis_path(raw_uri, display_name),
+            PhotoCompanion::AiDenoise => self.ai_denoise_result_path(photo),
+            PhotoCompanion::PeopleAnalysis => self.people_analysis_path(photo),
         }?;
         Ok(path.is_file())
     }
@@ -1041,7 +1038,7 @@ pub(crate) trait Platform: Send + Sync {
     }
     /// Whether the app wrote the photo's sidecar after `count` was taken, so a
     /// listing taken before does not show it.
-    fn sidecar_written_since(&self, _raw_uri: &str, _count: u64) -> bool {
+    fn sidecar_written_since(&self, _photo: &LibraryPhoto, _count: u64) -> bool {
         false
     }
     /// What the library grid needs from a media-library photo's sidecar;
@@ -1049,8 +1046,7 @@ pub(crate) trait Platform: Send + Sync {
     /// sidecars ([`ListedSidecar::Present`]).
     fn load_sidecar_summary(
         &self,
-        _raw_uri: &str,
-        _display_name: &str,
+        _photo: &LibraryPhoto,
     ) -> Result<Option<SidecarSummary>, SidecarError> {
         Err(SidecarError::Platform(unavailable("sidecar summaries")))
     }
@@ -1069,8 +1065,7 @@ pub(crate) trait Platform: Send + Sync {
     /// rendering its edits; `None` when it has none.
     fn load_sidecar_for_render(
         &self,
-        _raw_uri: &str,
-        _display_name: &str,
+        _photo: &LibraryPhoto,
     ) -> Result<Option<(LoadedSidecar, u64)>, SidecarError> {
         Err(SidecarError::Platform(unavailable("rendering saved edits")))
     }
@@ -1079,8 +1074,7 @@ pub(crate) trait Platform: Send + Sync {
     /// longer has it.
     fn save_rendered_developed_thumbnail(
         &self,
-        _raw_uri: &str,
-        _display_name: &str,
+        _photo: &LibraryPhoto,
         _thumbnail: &RawThumbnail,
         _render_fingerprint: u64,
     ) -> Result<bool, String> {
@@ -1091,8 +1085,7 @@ pub(crate) trait Platform: Send + Sync {
     /// Asked only of platforms whose listing reports sidecars.
     fn load_current_developed_thumbnail(
         &self,
-        _raw_uri: &str,
-        _display_name: &str,
+        _photo: &LibraryPhoto,
         _render_fingerprint: u64,
         _maximum_edge: u32,
     ) -> Result<Option<RawThumbnail>, String> {
@@ -1100,23 +1093,23 @@ pub(crate) trait Platform: Send + Sync {
     }
     fn load_developed_thumbnail_cache(
         &self,
-        _raw_uri: &str,
-        _display_name: &str,
+        _photo: &LibraryPhoto,
         _maximum_edge: u32,
     ) -> Result<Option<RawThumbnail>, String> {
         Ok(None)
     }
     fn save_developed_thumbnail_cache(
         &self,
-        _raw_uri: &str,
-        _display_name: &str,
+        _photo: &LibraryPhoto,
         _thumbnail: &RawThumbnail,
     ) -> Result<(), String> {
         Err(unavailable("media-library thumbnails"))
     }
+    /// Carries the developed thumbnail of `source` over to the photo at
+    /// `destination_uri`, whose own edits are those of `source`.
     fn copy_library_developed_thumbnail_cache(
         &self,
-        _source_uri: &str,
+        _source: &LibraryPhoto,
         _destination_uri: &str,
     ) -> Result<(), String> {
         Err(unavailable("media-library thumbnails"))
