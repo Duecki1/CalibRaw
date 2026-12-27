@@ -309,6 +309,7 @@ impl CalibRawApp {
             self.ai.consent = None;
         }
         self.ai.object_pending_target = None;
+        self.ai.objects_waiting.clear();
         self.ai.object_cache = None;
         self.ai.people.pending.clear();
     }

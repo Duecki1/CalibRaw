@@ -309,14 +309,18 @@ impl CalibRawApp {
             return;
         }
         // An object part still waiting for its selection would fill nothing.
-        if self.inpaint.draft.parts().iter().any(|part| {
-            matches!(
-                &part.geometry,
-                crate::pipeline::MaskGeometry::Object { mask: None, strokes, .. } if !strokes.is_empty()
-            )
-        }) {
-            self.ui.notice = Some(tr("Wait for the object selection to finish.").to_owned());
-            return;
+        if self
+            .inpaint
+            .draft
+            .parts()
+            .iter()
+            .any(crate::pipeline::MaskComponent::awaits_object_selection)
+        {
+            if self.object_waits_for_mask() {
+                self.ui.notice = Some(tr("Wait for the object selection to finish.").to_owned());
+                return;
+            }
+            self.drop_unanswered_remove_prompts();
         }
         self.inpaint.area_pointer = AreaPointer::default();
         self.inpaint.pending_remove = Some(RemoveSelection::Area(self.inpaint.draft.clone()));

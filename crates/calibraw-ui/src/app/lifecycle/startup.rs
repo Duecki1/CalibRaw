@@ -293,6 +293,7 @@ impl CalibRawApp {
                 consent_answer: None,
                 previous_models: calibraw_ai::AiFeatureSet::EMPTY,
                 object_pending_target: None,
+                objects_waiting: Vec::new(),
                 object_cache: None,
                 people: PeopleState::default(),
                 denoise_resume_pending: false,

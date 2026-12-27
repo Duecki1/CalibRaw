@@ -1,10 +1,10 @@
 use super::*;
+use crate::app::AreaOwner;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::{MaskComponent, ObjectSource};
-use calibraw_ai::AiDownloads;
+use calibraw_ai::{AiDownloads, AiFeature};
 
-const OBJECT_JOB: ForegroundOperationKind =
-    ForegroundOperationKind::Ai(calibraw_ai::AiFeature::Object);
+const OBJECT_JOB: ForegroundOperationKind = ForegroundOperationKind::Ai(AiFeature::Object);
 
 /// Where an object selection's prompt strokes are and its mask goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +106,106 @@ impl CalibRawApp {
         }
     }
 
+    /// Clears the prompt of an object selection that ended without a mask, as its
+    /// strokes would join the next prompt, and in Remove's area hold up Fill. An AI
+    /// update keeps the prompts it makes masks from again.
+    pub(super) fn drop_unanswered_object_prompt(&mut self, target: ObjectTarget) {
+        if self.ai.update.is_some() {
+            return;
+        }
+        let Some(component) = self
+            .object_component_mut(target)
+            .filter(|component| component.awaits_object_selection())
+        else {
+            return;
+        };
+        if let MaskGeometry::Object { strokes, .. } = &mut component.geometry {
+            strokes.clear();
+        }
+        match target {
+            ObjectTarget::Edit(ObjectSource::Mask { mask_index, .. }) => {
+                self.mark_mask_geometry_dirty(mask_index);
+            }
+            ObjectTarget::Edit(ObjectSource::Refinement { .. }) => {
+                self.mark_all_mask_layers_dirty();
+                self.remove_emptied_object_parts(AreaOwner::Refine);
+            }
+            ObjectTarget::RemoveDraft { .. } => {
+                self.note_remove_draft_changed();
+                self.remove_emptied_object_parts(AreaOwner::Remove);
+            }
+        }
+    }
+
+    /// Removes the parts at the end of `owner`'s area whose prompt was cleared: they are
+    /// nothing without it. One before other parts stays, empty, as a job or a stroke may
+    /// know those by their index.
+    fn remove_emptied_object_parts(&mut self, owner: AreaOwner) {
+        loop {
+            let parts = self.area_parts(owner);
+            let emptied = parts.last().is_some_and(|part| {
+                matches!(
+                    &part.geometry,
+                    MaskGeometry::Object { mask: None, strokes, .. } if strokes.is_empty()
+                )
+            });
+            if !emptied {
+                return;
+            }
+            let last = parts.len() - 1;
+            self.remove_area_part(owner, last);
+        }
+    }
+
+    /// Clears the prompts in Remove's area that no selection will answer any more.
+    pub(in crate::app) fn drop_unanswered_remove_prompts(&mut self) {
+        for part in (0..self.inpaint.draft.parts().len()).rev() {
+            self.drop_unanswered_object_prompt(ObjectTarget::RemoveDraft { part });
+        }
+    }
+
+    /// Whether an object prompt has yet to get its mask: it waits for the mask source or
+    /// for an answer about the model's download, or its selection runs.
+    pub(in crate::app) fn object_waits_for_mask(&self) -> bool {
+        self.object_job_staged_or_running() || self.objects_wait_for_mask_source()
+    }
+
+    fn object_job_staged_or_running(&self) -> bool {
+        self.foreground_operation_is(OBJECT_JOB) || self.ai_consent_is_for(AiFeature::Object)
+    }
+
+    /// Whether the staged or running selection is for `target`.
+    fn object_job_is_for(&self, target: ObjectTarget) -> bool {
+        let running = self.foreground_operation.as_ref().and_then(|operation| {
+            let ForegroundOperationContext::Object { target, .. } = &operation.context else {
+                return None;
+            };
+            Some(match target {
+                ObjectJobTarget::Mask(target) => ObjectTarget::Edit(ObjectSource::Mask {
+                    mask_index: target.mask_index,
+                    component_index: target.component_index,
+                }),
+                ObjectJobTarget::Area { target, .. } => *target,
+            })
+        });
+        running.or(self.ai.object_pending_target) == Some(target)
+    }
+
+    /// Selects the next object painted while the selection of another one ran.
+    fn select_waiting_object(&mut self) {
+        while !self.ai.objects_waiting.is_empty() && !self.object_job_staged_or_running() {
+            let target = self.ai.objects_waiting.remove(0);
+            self.request_object_mask(target);
+        }
+    }
+
+    /// Clears the prompts of the objects that wait for one that got no mask.
+    pub(super) fn drop_waiting_objects(&mut self) {
+        for target in std::mem::take(&mut self.ai.objects_waiting) {
+            self.drop_unanswered_object_prompt(target);
+        }
+    }
+
     pub(crate) fn request_object_mask(&mut self, target: ObjectTarget) {
         self.ui.error_dialogs.dismiss_kind(ErrorKind::AiMask);
         let Some(component) = self.object_component(target) else {
@@ -126,6 +226,16 @@ impl CalibRawApp {
             self.queue_mask_source(MaskSourceUse::Object(target));
             return;
         }
+        // Another object waits for its turn; the same one with more strokes starts again.
+        if self.ai.update.is_none()
+            && self.object_job_staged_or_running()
+            && !self.object_job_is_for(target)
+        {
+            if !self.ai.objects_waiting.contains(&target) {
+                self.ai.objects_waiting.push(target);
+            }
+            return;
+        }
         if self.foreground_operation_active() {
             if self.foreground_operation_is(OBJECT_JOB) {
                 self.ai.object_pending_target = Some(target);
@@ -133,12 +243,13 @@ impl CalibRawApp {
             } else {
                 self.ui.notice =
                     Some(tr("Finish or cancel the current editing operation first.").to_owned());
+                self.drop_unanswered_object_prompt(target);
             }
             return;
         }
 
         self.ai.object_pending_target = Some(target);
-        self.request_content_job(calibraw_ai::AiFeature::Object);
+        self.request_content_job(AiFeature::Object);
     }
 
     pub(in crate::app) fn start_object_worker(
@@ -160,6 +271,7 @@ impl CalibRawApp {
                 ErrorKind::AiMask,
                 tr("The original image source is unavailable for object selection.").to_owned(),
             );
+            self.drop_unanswered_object_prompt(target);
             return;
         };
         let (strokes, brush_size, edge_refine) = {
@@ -252,6 +364,7 @@ impl CalibRawApp {
             context: ForegroundOperationContext::Object {
                 target: job_target,
                 inference_started: false,
+                for_update: self.ai.update.is_some(),
             },
         });
     }
@@ -295,9 +408,11 @@ impl CalibRawApp {
             return;
         };
 
-        let target = match &operation.context {
-            ForegroundOperationContext::Object { target, .. } => Some(target.clone()),
-            _ => None,
+        let (target, for_update) = match &operation.context {
+            ForegroundOperationContext::Object {
+                target, for_update, ..
+            } => (Some(target.clone()), *for_update),
+            _ => (None, false),
         };
         let updating_all = self.ai.update.is_some() && target.is_some();
         let cancelled = operation.is_cancelled();
@@ -308,7 +423,7 @@ impl CalibRawApp {
         // An area selection whose strokes changed while the job ran.
         let mut resegment = None;
         if !cancelled && !stale {
-            match (target, result) {
+            match (&target, result) {
                 (Some(target), Ok(result)) => {
                     let calibraw_ai::models::object::ObjectMaskResult {
                         width,
@@ -323,7 +438,7 @@ impl CalibRawApp {
                                     .to_owned(),
                             );
                         }
-                        Some(mask) => match self.apply_object_mask(&target, mask) {
+                        Some(mask) => match self.apply_object_mask(target, mask) {
                             Ok(Some(applied)) => {
                                 self.ai.object_cache = Some((applied, cache));
                                 self.object_mask_changed(applied);
@@ -331,7 +446,7 @@ impl CalibRawApp {
                             }
                             Ok(None) => {
                                 if let ObjectJobTarget::Area { target, .. } = target {
-                                    resegment = self.object_component(target).map(|_| target);
+                                    resegment = self.object_component(*target).map(|_| *target);
                                 }
                             }
                             Err(error) => error_message = Some(error),
@@ -362,6 +477,8 @@ impl CalibRawApp {
         } else if cancelled || stale {
             if let Some(target) = self.ai.object_pending_target.take() {
                 self.request_object_mask(target);
+            } else if let Some(target) = target.filter(|_| !stale && !for_update) {
+                self.drop_unanswered_job_prompt(&target);
             }
         } else if let Some(target) = resegment {
             self.request_object_mask(target);
@@ -374,12 +491,47 @@ impl CalibRawApp {
                 }
             });
             self.report_error(ErrorKind::AiMask, message);
+            if let Some(target) = target.filter(|_| !for_update) {
+                self.drop_unanswered_job_prompt(&target);
+            }
+        } else {
+            self.select_waiting_object();
         }
         self.egui_ctx.request_repaint();
     }
 }
 
 impl CalibRawApp {
+    /// Where the object selection a job was started for is now; `None` for an
+    /// area selection whose strokes changed since, or that was taken back.
+    fn find_object_job_target(
+        &self,
+        target: &ObjectJobTarget,
+    ) -> std::result::Result<Option<ObjectTarget>, String> {
+        match target {
+            ObjectJobTarget::Mask(target) => {
+                let (mask_index, component_index) = self.masks.resolve_ai_target(target)?;
+                Ok(Some(ObjectTarget::Edit(ObjectSource::Mask {
+                    mask_index,
+                    component_index,
+                })))
+            }
+            ObjectJobTarget::Area { target, geometry } => Ok(self
+                .object_component(*target)
+                .filter(|component| component.geometry == *geometry)
+                .map(|_| *target)),
+        }
+    }
+
+    /// [`Self::drop_unanswered_object_prompt`] for a job, if its selection is still as
+    /// the job found it, and for the objects waiting for it.
+    fn drop_unanswered_job_prompt(&mut self, target: &ObjectJobTarget) {
+        self.drop_waiting_objects();
+        if let Ok(Some(target)) = self.find_object_job_target(target) {
+            self.drop_unanswered_object_prompt(target);
+        }
+    }
+
     /// Puts `mask` into the object selection the job made it for, and
     /// returns where that is now; `None` for an area selection whose strokes
     /// changed since, which needs segmenting again.
@@ -388,22 +540,8 @@ impl CalibRawApp {
         target: &ObjectJobTarget,
         mask: MaskImage,
     ) -> std::result::Result<Option<ObjectTarget>, String> {
-        let target = match target {
-            ObjectJobTarget::Mask(target) => {
-                let (mask_index, component_index) = self.masks.resolve_ai_target(target)?;
-                ObjectTarget::Edit(ObjectSource::Mask {
-                    mask_index,
-                    component_index,
-                })
-            }
-            ObjectJobTarget::Area { target, geometry } => {
-                match self.object_component(*target) {
-                    // The part was taken back: nothing waits for its mask.
-                    None => return Ok(None),
-                    Some(component) if component.geometry != *geometry => return Ok(None),
-                    Some(_) => *target,
-                }
-            }
+        let Some(target) = self.find_object_job_target(target)? else {
+            return Ok(None);
         };
         match self
             .object_component_mut(target)
