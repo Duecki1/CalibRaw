@@ -27,6 +27,9 @@
 //!   (`SavedWatermark::margin`), and the export watermark's kind, an image
 //!   before text watermarks existed, updated when the settings are loaded
 //!   (`calibraw-ui`, `performance_settings.rs`).
+//! - The dragged height of the tool sheet that v1.6.0 and v1.6.1 saved on
+//!   Android, which starts at its own height again (`calibraw-ui`,
+//!   `app/lifecycle/startup.rs`).
 //! - Saved AI-denoise results of version 2, whose Bayer samples above the
 //!   white level are restored from the RAW when they are loaded
 //!   (`calibraw-ai`, `models/denoise/result_cache.rs`).

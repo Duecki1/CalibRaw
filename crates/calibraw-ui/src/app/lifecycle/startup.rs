@@ -446,6 +446,7 @@ impl CalibRawApp {
                 preview_backdrop: performance.preview_backdrop,
                 ui_scale: performance.ui_scale,
                 // Also drops the height an earlier version saved on Android.
+                // migration: remove in v2.0.0. Listed in `calibraw_core`'s `migrations`.
                 develop_sheet_size: if caps.is_mobile() {
                     SheetSize::Auto
                 } else {
