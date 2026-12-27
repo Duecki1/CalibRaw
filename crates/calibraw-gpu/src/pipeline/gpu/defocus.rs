@@ -689,6 +689,9 @@ pub(super) struct DefocusDispatch {
     bind_group: wgpu::BindGroup,
     texels: [u32; 2],
     covers: Covers,
+    /// Per-bin cost variant for `gather_defocus` so empty bins do not skew
+    /// timing estimates of occupied bins.
+    cost_variant: u64,
 }
 
 /// Which span of [`DefocusSpans`] a dispatch covers when a render reads only
@@ -831,6 +834,7 @@ impl DefocusSources<'_> {
             ),
             texels: image,
             covers: Covers::All,
+            cost_variant: 0,
         };
         let mut local_dispatches = Vec::new();
         // Each bin's gather right after its sources: the bins share their
@@ -850,6 +854,7 @@ impl DefocusSources<'_> {
                 ),
                 texels: level_texels(local.levels[bin]),
                 covers: Covers::Sources(bin),
+                cost_variant: 0,
             });
             local_dispatches.push(DefocusDispatch {
                 program: GATHER,
@@ -862,6 +867,7 @@ impl DefocusSources<'_> {
                 ),
                 texels: level_texels(local.levels[bin]),
                 covers: Covers::Gather(bin),
+                cost_variant: bin as u64,
             });
         }
         local_dispatches.push(DefocusDispatch {
@@ -876,6 +882,7 @@ impl DefocusSources<'_> {
             ),
             texels: level_texels(local.levels[0]),
             covers: Covers::All,
+            cost_variant: 0,
         });
         for mip in 1..local.mips() as usize {
             local_dispatches.push(DefocusDispatch {
@@ -888,6 +895,7 @@ impl DefocusSources<'_> {
                 ),
                 texels: mip_size(local.slabs_size(), mip as u32),
                 covers: Covers::All,
+                cost_variant: 0,
             });
         }
         local_dispatches.push(DefocusDispatch {
@@ -910,6 +918,7 @@ impl DefocusSources<'_> {
             ),
             texels: image,
             covers: Covers::Composite,
+            cost_variant: 0,
         });
 
         let map_accumulate = (0..MAP_BINS as usize)
@@ -925,6 +934,7 @@ impl DefocusSources<'_> {
                 ),
                 texels: mip_size(map.grid, bin as u32),
                 covers: Covers::All,
+                cost_variant: 0,
             })
             .collect();
         let mut map_levels: Vec<DefocusDispatch> = (0..MAP_BINS as usize)
@@ -948,6 +958,7 @@ impl DefocusSources<'_> {
                 ),
                 texels: mip_size(map.grid, bin as u32),
                 covers: Covers::All,
+                cost_variant: 0,
             })
             .collect();
         for (bin, &slab_mip) in MAP_SLAB_MIPS.iter().enumerate() {
@@ -963,6 +974,7 @@ impl DefocusSources<'_> {
                 ),
                 texels: mip_size(map.grid, mip as u32),
                 covers: Covers::All,
+                cost_variant: (LOCAL_BINS + bin) as u64,
             });
         }
         for mip in 1..map.slabs.levels.len() {
@@ -976,6 +988,7 @@ impl DefocusSources<'_> {
                 ),
                 texels: mip_size(map.grid, mip as u32),
                 covers: Covers::All,
+                cost_variant: 0,
             });
         }
         DefocusBindGroups {
@@ -1375,18 +1388,24 @@ impl RawGpuPipeline {
     pub(super) fn encode_defocus(&self, encoder: &mut WorkEncoder<'_>, params: &GpuParams) {
         let groups = self.effect_inputs.defocus_bind_groups();
         let layers = defocus_layers(params);
+        let tier_flag = u64::from(params.render_tier() == RenderTier::Draft) << 4;
         encoder.clear_buffer(&groups.occupancy, 0, None);
-        self.dispatch_defocus(encoder, &groups.pixels, layers);
+        self.dispatch_defocus(encoder, &groups.pixels, layers, 0);
         if params.renders_whole_image()
             && params.needs_defocus_map()
             && self.effect_inputs.owns_defocus_map()
         {
             encoder.clear_buffer(&groups.map_cells, 0, None);
             for dispatch in &groups.map_accumulate {
-                self.dispatch_defocus(encoder, dispatch, layers);
+                self.dispatch_defocus(encoder, dispatch, layers, 0);
             }
             for dispatch in &groups.map_levels {
-                self.dispatch_defocus(encoder, dispatch, layers);
+                let variant = if dispatch.program == GATHER {
+                    dispatch.cost_variant | tier_flag
+                } else {
+                    0
+                };
+                self.dispatch_defocus(encoder, dispatch, layers, variant);
             }
             if let Some(map) = self.effect_inputs.defocus_map() {
                 map.revision.bump();
@@ -1396,7 +1415,12 @@ impl RawGpuPipeline {
         let spans = self.effect_inputs.defocus_spans();
         for dispatch in &groups.local {
             let texels = DefocusSpans::texels(spans.as_ref(), dispatch);
-            self.dispatch_defocus_over(encoder, dispatch, texels, layers);
+            let variant = if dispatch.program == GATHER {
+                dispatch.cost_variant | tier_flag
+            } else {
+                0
+            };
+            self.dispatch_defocus_over(encoder, dispatch, texels, layers, variant);
         }
     }
 
@@ -1405,8 +1429,9 @@ impl RawGpuPipeline {
         encoder: &mut WorkEncoder<'_>,
         dispatch: &DefocusDispatch,
         layers: u32,
+        variant: u64,
     ) {
-        self.dispatch_defocus_over(encoder, dispatch, dispatch.texels, layers);
+        self.dispatch_defocus_over(encoder, dispatch, dispatch.texels, layers, variant);
     }
 
     /// Dispatches `dispatch` over `texels` from the origin its uniforms give.
@@ -1416,6 +1441,7 @@ impl RawGpuPipeline {
         dispatch: &DefocusDispatch,
         texels: [u32; 2],
         layers: u32,
+        variant: u64,
     ) {
         let pass = &self.passes[self.indices.defocus_pass_index + dispatch.program];
         if let Some(demands) = encoder.program_demands() {
@@ -1434,7 +1460,7 @@ impl RawGpuPipeline {
                     layers.max(1),
                 ],
                 work: pass.pipeline.work,
-                variant: 0,
+                variant,
                 region: None,
             },
         );
@@ -1492,9 +1518,9 @@ impl RawGpuPipeline {
         let image_in_tex2 = self.encode_scene_adjustments(&mut encoder, params, bounds);
         self.encode_blur_stage_input(&mut encoder, image_in_tex2);
         let layers = defocus_layers(params);
-        self.dispatch_defocus(&mut encoder, &groups.pixels, layers);
+        self.dispatch_defocus(&mut encoder, &groups.pixels, layers, 0);
         for dispatch in &groups.map_accumulate {
-            self.dispatch_defocus(&mut encoder, dispatch, layers);
+            self.dispatch_defocus(&mut encoder, dispatch, layers, 0);
         }
         encoder.submit(timing);
     }
@@ -1510,8 +1536,14 @@ impl RawGpuPipeline {
         let groups = self.effect_inputs.defocus_bind_groups();
         let mut encoder = self.work(device, queue, "calibraw export Lens Blur map levels");
         let layers = defocus_layers(params);
+        let tier_flag = u64::from(params.render_tier() == RenderTier::Draft) << 4;
         for dispatch in &groups.map_levels {
-            self.dispatch_defocus(&mut encoder, dispatch, layers);
+            let variant = if dispatch.program == GATHER {
+                dispatch.cost_variant | tier_flag
+            } else {
+                0
+            };
+            self.dispatch_defocus(&mut encoder, dispatch, layers, variant);
         }
         if let Some(map) = self.effect_inputs.defocus_map() {
             map.revision.bump();

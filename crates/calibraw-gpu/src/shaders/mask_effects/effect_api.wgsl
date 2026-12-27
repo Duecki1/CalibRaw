@@ -197,8 +197,18 @@ fn effect_luma(rgb: vec3<f32>) -> f32 {
 
 // The image at `pos` in tile pixels, bilinearly filtered.
 fn mask_effect_source_linear_at(pos: vec2<f32>) -> vec3<f32> {
-    // Manual bilinear filtering also works with the non-filterable 32-bit
-    // working texture used for high-quality processing.
+#ifdef WORK_FILTERABLE
+    let size = vec2<f32>(textureDimensions(SceneAdjustments::local_effects_tex));
+    let uv = (pos + vec2<f32>(0.5)) / size;
+    return textureSampleLevel(
+        SceneAdjustments::local_effects_tex,
+        SceneAdjustments::local_mask_sampler,
+        uv,
+        0.0,
+    ).rgb;
+#else
+    // Manual bilinear filtering for the non-filterable 32-bit working texture
+    // used in high-quality processing.
     let base = vec2<i32>(floor(pos));
     let fraction = pos - vec2<f32>(base);
     let top = mix(
@@ -212,6 +222,7 @@ fn mask_effect_source_linear_at(pos: vec2<f32>) -> vec3<f32> {
         fraction.x,
     );
     return mix(top, bottom, fraction.y);
+#endif
 }
 
 // Contours (Neon, Edge Glow). A contour's tube is the Sobel energy at the
@@ -307,18 +318,23 @@ fn effect_hash(position: vec2<f32>) -> f32 {
 fn effect_noise(position: vec2<f32>) -> f32 {
     let cell = floor(position);
     let fraction = position - cell;
-    let smooth_fraction = fraction * fraction * (vec2<f32>(3.0) - 2.0 * fraction);
+    let s = fraction * fraction * (vec2<f32>(3.0) - 2.0 * fraction);
+    let c = bitcast<vec2<u32>>(vec2<i32>(cell));
+    let x0 = c.x * 1597334677u;
+    let x1 = (c.x + 1u) * 1597334677u;
+    let y0 = c.y * 3812015801u;
+    let y1 = (c.y + 1u) * 3812015801u;
     let bottom = mix(
-        effect_hash(cell),
-        effect_hash(cell + vec2<f32>(1.0, 0.0)),
-        smooth_fraction.x,
+        mask_effect_hash_unit(x0 ^ y0),
+        mask_effect_hash_unit(x1 ^ y0),
+        s.x,
     );
     let top = mix(
-        effect_hash(cell + vec2<f32>(0.0, 1.0)),
-        effect_hash(cell + vec2<f32>(1.0, 1.0)),
-        smooth_fraction.x,
+        mask_effect_hash_unit(x0 ^ y1),
+        mask_effect_hash_unit(x1 ^ y1),
+        s.x,
     );
-    return mix(bottom, top, smooth_fraction.y);
+    return mix(bottom, top, s.y);
 }
 
 // Octaves of `effect_noise`, each rotated and finer, weighted by powers of `gain`.
@@ -343,23 +359,27 @@ fn effect_fbm(position: vec2<f32>) -> f32 {
     return effect_fbm_octaves(position, 5u, 0.52);
 }
 
-fn effect_hash3(cell: vec3<i32>) -> f32 {
-    let p = bitcast<vec3<u32>>(cell);
-    return mask_effect_hash_unit(p.x * 1597334677u ^ p.y * 3812015801u ^ p.z * 2798796415u);
-}
-
 // Value noise in [0, 1] over a volume.
 fn effect_noise3(point: vec3<f32>) -> f32 {
     let cell = vec3<i32>(floor(point));
     let f = point - vec3<f32>(cell);
     let u = f * f * f * (f * (f * 6.0 - vec3<f32>(15.0)) + vec3<f32>(10.0));
+    let p = bitcast<vec3<u32>>(cell);
+    let x0 = p.x * 1597334677u;
+    let x1 = (p.x + 1u) * 1597334677u;
+    let y0 = p.y * 3812015801u;
+    let y1 = (p.y + 1u) * 3812015801u;
+    let z0 = p.z * 2798796415u;
+    let z1 = (p.z + 1u) * 2798796415u;
     let a = mix(
-        mix(effect_hash3(cell), effect_hash3(cell + vec3<i32>(1, 0, 0)), u.x),
-        mix(effect_hash3(cell + vec3<i32>(0, 1, 0)), effect_hash3(cell + vec3<i32>(1, 1, 0)), u.x), u.y,
+        mix(mask_effect_hash_unit(x0 ^ y0 ^ z0), mask_effect_hash_unit(x1 ^ y0 ^ z0), u.x),
+        mix(mask_effect_hash_unit(x0 ^ y1 ^ z0), mask_effect_hash_unit(x1 ^ y1 ^ z0), u.x),
+        u.y,
     );
     let b = mix(
-        mix(effect_hash3(cell + vec3<i32>(0, 0, 1)), effect_hash3(cell + vec3<i32>(1, 0, 1)), u.x),
-        mix(effect_hash3(cell + vec3<i32>(0, 1, 1)), effect_hash3(cell + vec3<i32>(1, 1, 1)), u.x), u.y,
+        mix(mask_effect_hash_unit(x0 ^ y0 ^ z1), mask_effect_hash_unit(x1 ^ y0 ^ z1), u.x),
+        mix(mask_effect_hash_unit(x0 ^ y1 ^ z1), mask_effect_hash_unit(x1 ^ y1 ^ z1), u.x),
+        u.y,
     );
     return mix(a, b, u.z);
 }

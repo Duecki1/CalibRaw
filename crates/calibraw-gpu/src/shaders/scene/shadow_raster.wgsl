@@ -4,44 +4,66 @@
 #import calibraw::scene::lights_common as Lights
 
 // L1: the shadow cubes of the light bake (lights_common.wgsl). Each face draws
-// the scene's visible surface as one mesh, built in the vertex shader from
-// `vertex_index`, with no vertex buffer.
+// the scene's visible surface as a compacted indexed mesh plus a compact list
+// of silhouette walls, built once per depth bake (`compact_scene_shadow_mesh`)
+// for both level 0 (Final) and level 1 (Draft).
 //
 // The mesh. Its vertices are the texel centres of a mesh level: the working
 // size, or half of it (the Draft tier, `SceneShadowLight.shape.w`). Each holds
 // the linear depth of the visible surface there (`prepare_scene_shadow_mesh`):
 // the near surface where it covers at least half the texel, else the far
 // one, so no vertex lies between two surfaces. Sky is no surface: a triangle
-// with a sky corner is not drawn, so a light behind the scene is not blocked
-// by it. Every quad of four texels is two triangles.
+// with a sky corner is omitted, so a light behind the scene is not blocked by
+// it. Every quad of four texels is two triangles.
 //
-// Walls. A triangle whose corners lie more than a wall's depth apart
-// (SCENE_WALL_DEPTH) spans a silhouette: drawn, it would be a sheet from the
-// near surface down to the far one, shading everything behind the outline.
-// Such a triangle is not drawn. Where two of its corners lie on the near side,
-// the edge between them is part of the near surface's outline, and a wall
-// hangs behind it instead: both corners pushed back along their own view rays
-// by the depth to the far corner, at most a wall's depth. That stands for the
-// near surface's unseen back, about as deep as objects are wide, so light
-// does not pass behind a silhouette as if the object were a sheet; and since
-// it lies straight behind the outline, a light behind and beside the object
-// still reaches its rim. Each triangle therefore has six vertices: its own
-// three and three spare, or the wall's two triangles; what is not drawn is
-// collapsed to a point outside the clip volume.
-//
-// Instances. Instance 6 · channel + face draws face `face` of the light in
-// `channel`, into a render pass whose target is that face's layer.
+// Walls and relief-scale invariance. In `camera.wgsl`, `z(d) = 1 + E · R · d`,
+// so `wall = SCENE_WALL_DEPTH · (E + z_near - 1) = SCENE_WALL_DEPTH · E · (1 + R · d_near)`
+// and `z_far - z_near = E · R · (d_far - d_near)`. For any positive relief
+// scale `E`, the classification `z_far - z_near <= wall` cancels `E` completely,
+// so the surface index list and silhouette wall list depend only on the depth
+// bake, never on light position or relief scale. Compacting once per bake lets
+// the surface pass use a hardware index buffer (sharing vertices in the
+// post-transform cache with one textureLoad per vertex and zero dead/sky
+// triangles) and draws only the sparse silhouette walls as instanced quads.
 
 // The mesh's visible depth: linear depth d at a texel, or -1 for sky.
-// r32float, two levels: the working size and half of it.
+// r32float, two levels: the working size and half of it. Bound as a single
+// mip level view during compaction and rasterization.
 @group(0) @binding(107) var scene_mesh_tex: texture_2d<f32>;
 @group(0) @binding(108) var scene_mesh_out: texture_storage_2d<r32float, write>;
+
+// Per-face draw parameters for shadow rasterization: x = light channel, y = face.
+@group(0) @binding(137) var<uniform> scene_shadow_draw: vec4<u32>;
+// Compacted surface triangle vertex indices (`y * width + x`) emitted by
+// `compact_scene_shadow_mesh` and bound as the index buffer during raster.
+@group(0) @binding(138) var<storage, read_write> scene_mesh_indices: array<u32>;
+// Compacted silhouette wall records emitted by `compact_scene_shadow_mesh` and
+// bound as an instanced vertex buffer during raster:
+// bits 0..11 = quad x, bits 12..23 = quad y, bit 24 = tri (0|1), bits 25..26 = far corner.
+@group(0) @binding(139) var<storage, read_write> scene_mesh_walls: array<u32>;
+
+// Indirect draw arguments for one compacted mesh level (48 bytes):
+// DrawIndexedIndirectArgs at byte offset 0, DrawIndirectArgs at byte offset 32.
+struct SceneMeshIndirect {
+    index_count: atomic<u32>,
+    surface_instances: u32,
+    first_index: u32,
+    base_vertex: i32,
+    surface_first_instance: u32,
+    pad0: u32,
+    pad1: u32,
+    pad2: u32,
+    wall_vertex_count: u32,
+    wall_instances: atomic<u32>,
+    wall_first_vertex: u32,
+    wall_first_instance: u32,
+}
+
+@group(0) @binding(140) var<storage, read_write> scene_mesh_indirect: SceneMeshIndirect;
 
 // How deep a wall reaches behind an outline, as a share of the outline's depth
 // in the frame of relief scale 1.
 const SCENE_WALL_DEPTH: f32 = 0.1;
-// Vertices per triangle of the grid: its own three and three spare, or a wall.
-const SCENE_VERTICES_PER_TRIANGLE: u32 = 6u;
 // Sky probability from which a surface is sky.
 const SCENE_MESH_SKY: f32 = 0.5;
 
@@ -92,14 +114,151 @@ fn reduce_scene_shadow_mesh(@builtin(global_invocation_id) dispatch_gid: vec3<u3
     textureStore(scene_mesh_out, texel, vec4<f32>(select(depth, -1.0, depth > 1.5), 0.0, 0.0, 0.0));
 }
 
-// The size of mesh level `level`, from level 0's (higher levels' sizes are
-// misreported by some drivers).
-fn scene_mesh_size(level: u32) -> vec2<i32> {
-    return max(vec2<i32>(textureDimensions(scene_mesh_tex, 0)) >> vec2<u32>(level), vec2<i32>(1));
-}
+// Shared 9x9 depth tile for an 8x8 block of quads, plus per-workgroup atomic
+// counters so compaction does only one global atomicAdd per 8x8 tile and keeps
+// emitted triangles spatially localized for the post-transform vertex cache.
+var<workgroup> mesh_depths: array<f32, 81>;
+var<workgroup> wg_surf_count: atomic<u32>;
+var<workgroup> wg_wall_count: atomic<u32>;
+var<workgroup> wg_surf_base: u32;
+var<workgroup> wg_wall_base: u32;
 
-// Outside every clip volume: a corner of a triangle that is not drawn.
-const SCENE_NOT_DRAWN: vec4<f32> = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+// Compacts one mesh level (`scene_mesh_tex`, single-mip view) into an indexed
+// surface triangle list (`scene_mesh_indices`) and a sparse list of silhouette
+// walls (`scene_mesh_walls`), updating `scene_mesh_indirect`.
+@compute @workgroup_size(8, 8, 1)
+fn compact_scene_shadow_mesh(
+    @builtin(global_invocation_id) dispatch_gid: vec3<u32>,
+    @builtin(local_invocation_id) local_id: vec3<u32>,
+    @builtin(local_invocation_index) local_index: u32,
+    @builtin(workgroup_id) dispatch_group: vec3<u32>,
+) {
+    let gid = Common::dispatch_id(dispatch_gid);
+    let group = Common::dispatch_group(dispatch_group, vec2<u32>(8u, 8u));
+    let size = vec2<i32>(textureDimensions(scene_mesh_tex, 0));
+    let max_texel = max(size - vec2<i32>(1), vec2<i32>(0));
+    let origin = vec2<i32>(group.xy * 8u);
+    for (var i = local_index; i < 81u; i = i + 64u) {
+        let tx = i32(i % 9u);
+        let ty = i32(i / 9u);
+        let p = clamp(origin + vec2<i32>(tx, ty), vec2<i32>(0), max_texel);
+        mesh_depths[i] = textureLoad(scene_mesh_tex, p, 0).x;
+    }
+    if local_index == 0u {
+        atomicStore(&wg_surf_count, 0u);
+        atomicStore(&wg_wall_count, 0u);
+    }
+    workgroupBarrier();
+
+    let bx = i32(gid.x);
+    let by = i32(gid.y);
+    let valid = bx < size.x - 1 && by < size.y - 1;
+    var has_surf0 = false;
+    var has_surf1 = false;
+    var surf_slot0 = 0u;
+    var surf_slot1 = 0u;
+    var has_wall0 = false;
+    var has_wall1 = false;
+    var wall_slot0 = 0u;
+    var wall_slot1 = 0u;
+    var wall_rec0 = 0u;
+    var wall_rec1 = 0u;
+
+    if valid {
+        let lx = i32(local_id.x);
+        let ly = i32(local_id.y);
+        let d00 = mesh_depths[ly * 9 + lx];
+        let d10 = mesh_depths[ly * 9 + lx + 1];
+        let d01 = mesh_depths[(ly + 1) * 9 + lx];
+        let d11 = mesh_depths[(ly + 1) * 9 + lx + 1];
+        let relief = Bake::scene_bake.camera.lens.w;
+
+        // Triangle 0: (0,0), (1,0), (0,1).
+        if d00 >= 0.0 && d10 >= 0.0 && d01 >= 0.0 {
+            let z0 = 1.0 + relief * d00;
+            let z1 = 1.0 + relief * d10;
+            let z2 = 1.0 + relief * d01;
+            let nearest = min(z0, min(z1, z2));
+            let farthest = max(z0, max(z1, z2));
+            let wall = SCENE_WALL_DEPTH * nearest;
+            if farthest - nearest <= wall {
+                has_surf0 = true;
+                surf_slot0 = atomicAdd(&wg_surf_count, 1u);
+            } else {
+                let n0 = z0 - nearest <= wall;
+                let n1 = z1 - nearest <= wall;
+                let n2 = z2 - nearest <= wall;
+                if u32(n0) + u32(n1) + u32(n2) == 2u {
+                    let far_c = select(select(2u, 1u, !n1), 0u, !n0);
+                    has_wall0 = true;
+                    wall_slot0 = atomicAdd(&wg_wall_count, 1u);
+                    wall_rec0 = u32(bx) | (u32(by) << 12u) | (far_c << 25u);
+                }
+            }
+        }
+
+        // Triangle 1: (1,0), (1,1), (0,1).
+        if d10 >= 0.0 && d11 >= 0.0 && d01 >= 0.0 {
+            let z0 = 1.0 + relief * d10;
+            let z1 = 1.0 + relief * d11;
+            let z2 = 1.0 + relief * d01;
+            let nearest = min(z0, min(z1, z2));
+            let farthest = max(z0, max(z1, z2));
+            let wall = SCENE_WALL_DEPTH * nearest;
+            if farthest - nearest <= wall {
+                has_surf1 = true;
+                surf_slot1 = atomicAdd(&wg_surf_count, 1u);
+            } else {
+                let n0 = z0 - nearest <= wall;
+                let n1 = z1 - nearest <= wall;
+                let n2 = z2 - nearest <= wall;
+                if u32(n0) + u32(n1) + u32(n2) == 2u {
+                    let far_c = select(select(2u, 1u, !n1), 0u, !n0);
+                    has_wall1 = true;
+                    wall_slot1 = atomicAdd(&wg_wall_count, 1u);
+                    wall_rec1 = u32(bx) | (u32(by) << 12u) | (1u << 24u) | (far_c << 25u);
+                }
+            }
+        }
+    }
+
+    workgroupBarrier();
+    if local_index == 0u {
+        let sc = atomicLoad(&wg_surf_count);
+        if sc > 0u {
+            wg_surf_base = atomicAdd(&scene_mesh_indirect.index_count, sc * 3u);
+        }
+        let wc = atomicLoad(&wg_wall_count);
+        if wc > 0u {
+            wg_wall_base = atomicAdd(&scene_mesh_indirect.wall_instances, wc);
+        }
+    }
+    workgroupBarrier();
+
+    if valid {
+        let width = u32(size.x);
+        let row0 = u32(by) * width + u32(bx);
+        let row1 = row0 + width;
+        if has_surf0 {
+            let base = wg_surf_base + surf_slot0 * 3u;
+            scene_mesh_indices[base] = row0;
+            scene_mesh_indices[base + 1u] = row0 + 1u;
+            scene_mesh_indices[base + 2u] = row1;
+        }
+        if has_surf1 {
+            let base = wg_surf_base + surf_slot1 * 3u;
+            scene_mesh_indices[base] = row0 + 1u;
+            scene_mesh_indices[base + 1u] = row1 + 1u;
+            scene_mesh_indices[base + 2u] = row1;
+        }
+        if has_wall0 {
+            scene_mesh_walls[wg_wall_base + wall_slot0] = wall_rec0;
+        }
+        if has_wall1 {
+            scene_mesh_walls[wg_wall_base + wall_slot1] = wall_rec1;
+        }
+    }
+}
 
 // The clip position of the mesh vertex at `texel` of a mesh level of `size`, at
 // frame depth `z`, seen from `light` through face `face`.
@@ -112,75 +271,59 @@ fn scene_mesh_clip(light: Lights::SceneShadowLight, face: u32, texel: vec2<i32>,
     return Lights::scene_cube_clip(c);
 }
 
+// Surface pass: indexed triangle list where vertex index = y * width + x.
+// One textureLoad per unique mesh vertex, zero dead or sky triangles.
 @vertex
-fn scene_shadow_vertex(
-    @builtin(vertex_index) vertex: u32,
-    @builtin(instance_index) instance: u32,
+fn scene_shadow_surface_vertex(@builtin(vertex_index) vertex: u32) -> @builtin(position) vec4<f32> {
+    let channel = scene_shadow_draw.x;
+    let face = scene_shadow_draw.y;
+    let light = Lights::scene_shadow_light(channel);
+    let size = vec2<i32>(textureDimensions(scene_mesh_tex, 0));
+    let width = u32(size.x);
+    let texel = vec2<i32>(i32(vertex % width), i32(vertex / width));
+    let d = textureLoad(scene_mesh_tex, texel, 0).x;
+    let z = Camera::scene_frame_depth(Bake::scene_bake.camera, d, light.position.w);
+    return scene_mesh_clip(light, face, texel, size, z);
+}
+
+// Silhouette wall pass: 6 vertices per compacted wall record (instanced).
+@vertex
+fn scene_shadow_wall_vertex(
+    @builtin(vertex_index) slot: u32,
+    @location(0) packed_wall: u32,
 ) -> @builtin(position) vec4<f32> {
-    let light = Lights::scene_shadow_light(instance / 6u);
-    let face = instance % 6u;
-    let level = u32(light.shape.w);
-    let size = scene_mesh_size(level);
-    let quads = max(size.x - 1, 1);
-    let triangle = vertex / SCENE_VERTICES_PER_TRIANGLE;
-    let slot = vertex % SCENE_VERTICES_PER_TRIANGLE;
-    let quad = i32(triangle / 2u);
-    let base = vec2<i32>(quad % quads, quad / quads);
-    // Corners of the quad's two triangles, counter-clockwise in the image.
+    let channel = scene_shadow_draw.x;
+    let face = scene_shadow_draw.y;
+    let light = Lights::scene_shadow_light(channel);
+    let size = vec2<i32>(textureDimensions(scene_mesh_tex, 0));
+    let base = vec2<i32>(i32(packed_wall & 0xfffu), i32((packed_wall >> 12u) & 0xfffu));
+    let tri = (packed_wall >> 24u) & 1u;
+    let far_corner = (packed_wall >> 25u) & 3u;
     var offsets = array<vec2<i32>, 6>(
         vec2<i32>(0, 0), vec2<i32>(1, 0), vec2<i32>(0, 1),
         vec2<i32>(1, 0), vec2<i32>(1, 1), vec2<i32>(0, 1),
     );
-    let first = 3u * (triangle % 2u);
+    let first = 3u * tri;
+    // Ascending order of the two near corners (matching the original triangle order).
+    let near0 = select(0u, 1u, far_corner == 0u);
+    let near1 = select(2u, 1u, far_corner == 2u);
+    let texel_a = base + offsets[first + near0];
+    let texel_b = base + offsets[first + near1];
+    let texel_far = base + offsets[first + far_corner];
     let relief_scale = light.position.w;
     let camera = Bake::scene_bake.camera;
-    var texels: array<vec2<i32>, 3>;
-    var depths: array<f32, 3>;
-    var nearest = 1e9;
-    var farthest = 0.0;
-    for (var corner = 0u; corner < 3u; corner = corner + 1u) {
-        let texel = base + offsets[first + corner];
-        let d = textureLoad(scene_mesh_tex, texel, i32(level)).x;
-        if d < 0.0 {
-            return SCENE_NOT_DRAWN;
-        }
-        let z = Camera::scene_frame_depth(camera, d, relief_scale);
-        texels[corner] = texel;
-        depths[corner] = z;
-        nearest = min(nearest, z);
-        farthest = max(farthest, z);
-    }
-    // The nearest corner's depth in the frame of relief scale 1 is
-    // 1 + (z − 1) / E, so a wall reaching T of it reaches T · (E + z − 1) here.
+    let za = Camera::scene_frame_depth(camera, textureLoad(scene_mesh_tex, texel_a, 0).x, relief_scale);
+    let zb = Camera::scene_frame_depth(camera, textureLoad(scene_mesh_tex, texel_b, 0).x, relief_scale);
+    let zf = Camera::scene_frame_depth(camera, textureLoad(scene_mesh_tex, texel_far, 0).x, relief_scale);
+    let nearest = min(za, zb);
     let wall = SCENE_WALL_DEPTH * (relief_scale + nearest - 1.0);
-    if farthest - nearest <= wall {
-        // A continuous surface: the triangle itself.
-        if slot >= 3u {
-            return SCENE_NOT_DRAWN;
-        }
-        return scene_mesh_clip(light, face, texels[slot], size, depths[slot]);
-    }
-    // Across a silhouette: a wall behind the edge of its two near corners.
-    var near = array<u32, 2>(0u, 0u);
-    var count = 0u;
-    for (var corner = 0u; corner < 3u; corner = corner + 1u) {
-        if depths[corner] - nearest <= wall {
-            if count < 2u {
-                near[count] = corner;
-            }
-            count = count + 1u;
-        }
-    }
-    if count != 2u {
-        return SCENE_NOT_DRAWN;
-    }
     // The wall's quad (a, b, b', a') as triangles (a, b, b') and (a, b', a').
-    var corners = array<u32, 6>(near[0], near[1], near[1], near[0], near[1], near[0]);
-    var pushed = array<bool, 6>(false, false, true, false, true, true);
-    let corner = corners[slot];
-    var z = depths[corner];
-    if pushed[slot] {
-        z = z + min(farthest - z, wall);
+    let use_b = slot == 1u || slot == 2u || slot == 4u;
+    let pushed = slot == 2u || slot == 4u || slot == 5u;
+    let texel = select(texel_a, texel_b, use_b);
+    var z = select(za, zb, use_b);
+    if pushed {
+        z = z + min(zf - z, wall);
     }
-    return scene_mesh_clip(light, face, texels[corner], size, z);
+    return scene_mesh_clip(light, face, texel, size, z);
 }

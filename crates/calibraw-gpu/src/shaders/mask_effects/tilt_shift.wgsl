@@ -34,19 +34,23 @@ fn mask_tilt_shift_at(pos: vec2<i32>, defocused_radius: f32, mask: MaskBlurCover
         let radial = (f32(ring) + 0.5) / f32(rings);
         let pairs = 2u * ring + 2u;
         let weight = radial * exp(-3.5 * radial * radial) / f32(pairs);
+        let step_angle = MASK_TILT_SHIFT_PI / f32(pairs);
+        let start_angle = fract(f32(ring) * 0.381966) * step_angle;
+        let ring_r = radius * radial;
+        let dc = cos(step_angle);
+        let ds = sin(step_angle);
+        var dir = vec2<f32>(cos(start_angle), sin(start_angle)) * ring_r;
         for (var pair = 0u; pair < 24u; pair += 1u) {
             if pair >= pairs { break; }
-            let angle = (f32(pair) + fract(f32(ring) * 0.381966))
-                * MASK_TILT_SHIFT_PI / f32(pairs);
-            let offset = vec2<f32>(cos(angle), sin(angle)) * (radius * radial);
-            let ahead = vec2<f32>(pos) + offset;
-            let behind = vec2<f32>(pos) - offset;
+            let ahead = vec2<f32>(pos) + dir;
+            let behind = vec2<f32>(pos) - dir;
             let ahead_weight = weight * mask_blur_tap_weight(mask, ahead);
             let behind_weight = weight * mask_blur_tap_weight(mask, behind);
             sum += mask_effect_source_linear_at(ahead) * ahead_weight
                 + mask_effect_source_linear_at(behind) * behind_weight;
             total_weight += ahead_weight + behind_weight;
             kernel_weight += 2.0 * weight;
+            dir = vec2<f32>(dir.x * dc - dir.y * ds, dir.x * ds + dir.y * dc);
         }
     }
     return mask_blur_masked_mean(sum, total_weight, kernel_weight, center);

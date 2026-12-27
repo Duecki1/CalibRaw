@@ -48,7 +48,7 @@ use crate::pipeline::effect_lanes::styled_glow::{
 use crate::pipeline::{GlowStyle, StarPoints};
 
 /// The programs of the Glow's passes, in the order the pass plan places them.
-pub(super) const STYLED_GLOW_PASSES: usize = 12;
+pub(super) const STYLED_GLOW_PASSES: usize = 13;
 pub(super) const STYLED_GLOW_ENTRIES: [&str; STYLED_GLOW_PASSES] = [
     "build_styled_glow_near_first",
     "build_styled_glow_near_level",
@@ -62,6 +62,7 @@ pub(super) const STYLED_GLOW_ENTRIES: [&str; STYLED_GLOW_PASSES] = [
     "build_styled_glow_shape",
     "build_styled_glow_wide",
     "average_styled_glow_map",
+    "prepare_styled_glow_shape",
 ];
 const NEAR_FIRST: usize = 0;
 const NEAR_LEVEL: usize = 1;
@@ -75,6 +76,7 @@ const SPLIT: usize = 8;
 const SHAPE: usize = 9;
 const NEAR_WIDE: usize = 10;
 const MAP_AVERAGE: usize = 11;
+const SHAPE_PREPARE: usize = 12;
 
 /// The shape pass's uniform x in the Draft tier
 /// (`STYLED_GLOW_SHAPE_DRAFT` in styled_glow.wgsl; [`shape_uniforms`]).
@@ -591,6 +593,8 @@ pub(super) struct StyledGlowBindGroups {
     pub(super) streak_last_add: StyledGlowDispatch,
     /// The split spread into the streak layers.
     pub(super) split: StyledGlowDispatch,
+    /// Precomputed per-tap light scales into `map.scratch`, per tier.
+    pub(super) shape_prepare: PerTier<StyledGlowDispatch>,
     /// The shapes into the streak layers, per tier ([`shape_uniforms`]).
     pub(super) shape: PerTier<StyledGlowDispatch>,
     /// The sums the accumulation adds to, cleared before a new image.
@@ -613,6 +617,7 @@ impl StyledGlowBindGroups {
             SPLIT => &self.split.bind_group,
             NEAR_WIDE => &self.near_wide.bind_group,
             MAP_AVERAGE => &self.map_average[0].bind_group,
+            SHAPE_PREPARE => &self.shape_prepare.for_tier(RenderTier::Final).bind_group,
             _ => &self.shape.for_tier(RenderTier::Final).bind_group,
         }
     }
@@ -869,6 +874,39 @@ impl StyledGlowSources<'_> {
                 texels: map.grid,
             }
         };
+        let shape_prepare = uniforms.shape.map(|uniform| StyledGlowDispatch {
+            bind_group: create_bind_group(
+                device,
+                "bg Glow shape prepare",
+                &self.layouts[SHAPE_PREPARE],
+                &[
+                    buffer_binding(0, self.camera_uniforms),
+                    sampler_binding(28, self.mask_sampler),
+                    buffer_binding(33, self.mask_data),
+                    texture_binding(119, &map.map_layers),
+                    texture_binding(120, &map.scratch.levels[0]),
+                    buffer_binding(123, uniform),
+                ],
+            ),
+            texels: map.grid,
+        });
+        let shape = uniforms.shape.map(|uniform| StyledGlowDispatch {
+            bind_group: create_bind_group(
+                device,
+                "bg Glow shapes",
+                &self.layouts[SHAPE],
+                &[
+                    buffer_binding(0, self.camera_uniforms),
+                    sampler_binding(28, self.mask_sampler),
+                    buffer_binding(33, self.mask_data),
+                    texture_binding(119, &map.map_layers),
+                    texture_binding(120, &map.streaks),
+                    buffer_binding(123, uniform),
+                    texture_binding(136, &map.scratch.levels[0]),
+                ],
+            ),
+            texels: map.grid,
+        });
         StyledGlowBindGroups {
             near_first,
             near_levels,
@@ -880,9 +918,8 @@ impl StyledGlowSources<'_> {
             streak_lines,
             streak_last_add,
             split: into_streaks(SPLIT, "bg Glow split", None),
-            shape: uniforms
-                .shape
-                .map(|uniform| into_streaks(SHAPE, "bg Glow shapes", Some(uniform))),
+            shape_prepare,
+            shape,
             map_cells: map.cells.clone(),
         }
     }
@@ -1180,7 +1217,15 @@ pub(super) fn styled_glow_layout_entries() -> [Vec<wgpu::BindGroupLayoutEntry>; 
         texture_array_entry(119, wgpu::TextureSampleType::Float { filterable: true }),
         level_out,
     ];
-    let shape = [into_streaks.as_slice(), &[buffer_entry(123)]].concat();
+    let shape_prepare = [into_streaks.as_slice(), &[buffer_entry(123)]].concat();
+    let shape = [
+        shape_prepare.as_slice(),
+        &[texture_array_entry(
+            136,
+            wgpu::TextureSampleType::Float { filterable: true },
+        )],
+    ]
+    .concat();
     let wide = [into_streaks.as_slice(), &[parent]].concat();
     let from_image = vec![
         buffer_entry(0),
@@ -1251,6 +1296,7 @@ pub(super) fn styled_glow_layout_entries() -> [Vec<wgpu::BindGroupLayoutEntry>; 
         shape,
         wide,
         from_image,
+        shape_prepare,
     ]
 }
 
@@ -1267,6 +1313,7 @@ pub(super) const STYLED_GLOW_LAYOUT_LABELS: [&str; STYLED_GLOW_PASSES] = [
     "bgl Glow shapes",
     "bgl Glow wide sum",
     "bgl Glow map average",
+    "bgl Glow shape prepare",
 ];
 
 /// The layers the pyramids need for `params`: one per Glow slot.
@@ -1377,7 +1424,34 @@ impl RawGpuPipeline {
             self.dispatch_styled_glow(encoder, SPLIT, &groups.split);
         }
         if params.styled_glow_shapes() {
-            let shape = groups.shape.for_tier(params.render_tier());
+            let tier = params.render_tier();
+            let grid = groups.shape.for_tier(tier).texels;
+            let levels = mip_levels(grid);
+            let coarser = if tier == RenderTier::Draft { 1.0 } else { 0.0 };
+            let short_cells = grid[0].min(grid[1]) as f32;
+            let min_mip = params
+                .mask_slots()
+                .iter()
+                .filter(|mask| is_styled_glow(mask) && is_shape(mask))
+                .map(|mask| {
+                    let dispersion = mask.lane(DISPERSION);
+                    let widest = (dispersion * 0.243_925_58)
+                        .exp2()
+                        .max(1.0)
+                        .max((dispersion * -0.188_003_7).exp2());
+                    let radius_cells = (mask.lane(REACH) * short_cells).max(1e-3);
+                    let mip = ((radius_cells * widest).max(1.0) / 32.0).log2().ceil() + coarser;
+                    (mip.clamp(0.0, (levels - 1) as f32) as u32).saturating_sub(1)
+                })
+                .min()
+                .unwrap_or(0);
+            let prepare = groups.shape_prepare.for_tier(tier);
+            let prepare_dispatch = StyledGlowDispatch {
+                bind_group: prepare.bind_group.clone(),
+                texels: mip_size(grid, min_mip),
+            };
+            self.dispatch_styled_glow(encoder, SHAPE_PREPARE, &prepare_dispatch);
+            let shape = groups.shape.for_tier(tier);
             self.dispatch_styled_glow(encoder, SHAPE, shape);
         }
     }

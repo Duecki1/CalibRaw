@@ -86,15 +86,119 @@ fn mask_blur_stage_mix_sum(radius: f32) -> f32 {
 // so later stages read their taps' amounts with their colours; `amount` is
 // then the pixel's own stored amount, so equal amounts weigh exactly 1 at any
 // storage precision.
-fn mask_blur_diffused_at(pos: vec2<i32>, stage: u32, amount: f32, source_rgb: vec3<f32>) -> vec3<f32> {
-    let step = mask_blur_stage_step(stage);
+// True when every active Blur slot covers the full image without a mask layer,
+// so `mask_blur_stage_amount` is constant across the whole frame and stage 0
+// does not need 24 redundant per-tap evaluations per pixel.
+fn mask_blur_stage_is_uniform() -> bool {
+    let count = Common::mask_slot_count();
+    for (var index = 0u; index < count; index = index + 1u) {
+        let state = Common::mask_metadata(index);
+        if !Common::mask_slot_applies(state, MASK_EFFECT_BLUR_ID) {
+            continue;
+        }
+        if Common::mask_point_color_meta(index).z != 0xffffffffu {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Single-pass 5x5 binomial diffusion for stage 0 when only one Blur slot is
+// active for this stage: hoists slot parameters and `mask_blur_stage_mix_sum`
+// out of the 24 neighbour taps and skips `pow()` wherever a tap is at least as
+// covered as the centre pixel (the interior of a mask) or uncovered.
+fn mask_blur_diffused_single_slot_stage0(
+    pos: vec2<i32>,
+    step: i32,
+    slot_index: u32,
+    effect_amount: f32,
+    stage_share: f32,
+    inv_amount: f32,
+    source_rgb: vec3<f32>,
+) -> vec3<f32> {
+    let center_cov = SceneAdjustments::local_mask_weight(pos, slot_index);
     var sum = vec3<f32>(0.0);
     var total_weight = 0.0;
-    var kernel_weight = 0.0;
     for (var y = -2; y <= 2; y = y + 1) {
+        let wy = Common::binomial5_weight(y);
         for (var x = -2; x <= 2; x = x + 1) {
-            let weight = Common::binomial5_weight(x)
-                * Common::binomial5_weight(y);
+            let weight = Common::binomial5_weight(x) * wy;
+            let tap = pos + vec2<i32>(x * step, y * step);
+            let rgb = SceneAdjustments::local_effects_at(tap);
+            var masked = weight;
+            if x != 0 || y != 0 {
+                let tap_cov = SceneAdjustments::local_mask_weight(tap, slot_index);
+                if tap_cov < center_cov {
+                    let tap_a = effect_amount * tap_cov;
+                    if tap_a <= 1e-6 {
+                        masked = 0.0;
+                    } else {
+                        let tap_amount = 1.0 - pow(1.0 - min(tap_a, 0.995), stage_share);
+                        masked = weight * min(tap_amount * inv_amount, 1.0);
+                    }
+                }
+            }
+            sum = sum + rgb * masked;
+            total_weight = total_weight + masked;
+        }
+    }
+    return mask_blur_masked_mean(sum, total_weight, 256.0, source_rgb);
+}
+
+fn mask_blur_diffused_at(pos: vec2<i32>, stage: u32, amount: f32, source_rgb: vec3<f32>) -> vec3<f32> {
+    let step = mask_blur_stage_step(stage);
+    let inv_amount = 1.0 / amount;
+    if stage == 0u {
+        if mask_blur_stage_is_uniform() {
+            var sum = vec3<f32>(0.0);
+            for (var y = -2; y <= 2; y = y + 1) {
+                let wy = Common::binomial5_weight(y);
+                for (var x = -2; x <= 2; x = x + 1) {
+                    let weight = Common::binomial5_weight(x) * wy;
+                    let tap = pos + vec2<i32>(x * step, y * step);
+                    sum = sum + SceneAdjustments::local_effects_at(tap) * weight;
+                }
+            }
+            return sum * (1.0 / 256.0);
+        }
+        var active_count = 0u;
+        var single_index = 0u;
+        var single_effect_amount = 0.0;
+        var single_stage_share = 0.0;
+        let count = Common::mask_slot_count();
+        for (var index = 0u; index < count; index = index + 1u) {
+            let state = Common::mask_metadata(index);
+            if !Common::mask_slot_applies(state, MASK_EFFECT_BLUR_ID) {
+                continue;
+            }
+            let params = mask_effect_params(index);
+            let radius = mask_effect_lane(params, BLUR_RADIUS_LANE);
+            let stage_mix = mask_blur_stage_mix(radius, 0u);
+            if stage_mix <= 1e-6 { continue; }
+            active_count = active_count + 1u;
+            if active_count > 1u { break; }
+            single_index = index;
+            single_effect_amount = mask_effect_percent(params, BLUR_AMOUNT_LANE);
+            single_stage_share = stage_mix / max(mask_blur_stage_mix_sum(radius), 1.0);
+        }
+        if active_count == 1u {
+            return mask_blur_diffused_single_slot_stage0(
+                pos,
+                step,
+                single_index,
+                single_effect_amount,
+                single_stage_share,
+                inv_amount,
+                source_rgb,
+            );
+        }
+    }
+    var sum = vec3<f32>(0.0);
+    var total_weight = 0.0;
+    for (var y = -2; y <= 2; y = y + 1) {
+        let wy = Common::binomial5_weight(y);
+        for (var x = -2; x <= 2; x = x + 1) {
+            let weight = Common::binomial5_weight(x) * wy;
             let tap = pos + vec2<i32>(x * step, y * step);
             let input = SceneAdjustments::local_effects_rgba_at(tap);
             var masked = weight;
@@ -103,14 +207,13 @@ fn mask_blur_diffused_at(pos: vec2<i32>, stage: u32, amount: f32, source_rgb: ve
                 if stage == 0u {
                     tap_amount = mask_blur_stage_amount(tap, stage);
                 }
-                masked = weight * min(tap_amount / amount, 1.0);
+                masked = weight * min(tap_amount * inv_amount, 1.0);
             }
             sum = sum + input.xyz * masked;
             total_weight = total_weight + masked;
-            kernel_weight = kernel_weight + weight;
         }
     }
-    return mask_blur_masked_mean(sum, total_weight, kernel_weight, source_rgb);
+    return mask_blur_masked_mean(sum, total_weight, 256.0, source_rgb);
 }
 
 // How much this stage of the Blur pyramid mixes the pixel at `pos` toward its

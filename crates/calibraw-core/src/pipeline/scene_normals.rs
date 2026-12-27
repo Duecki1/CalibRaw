@@ -124,6 +124,23 @@ struct DepthMap<'a> {
     pixel: f32,
 }
 
+/// Piecewise-linear lookup table for `exp(-u) + VOTE_DEPTH_FLOOR` over `u in [0, 16]`.
+/// Step size 1/32 gives max interpolation error < 1.2e-4 (vs 0.004 octahedral 8-bit LSB)
+/// while avoiding 120M+ `libm::expf` calls per depth map on mobile CPUs.
+const EXP_LUT_MAX_U: f32 = 16.0;
+const EXP_LUT_SCALE: f32 = 32.0;
+const EXP_LUT_LEN: usize = (EXP_LUT_MAX_U * EXP_LUT_SCALE) as usize + 2;
+
+fn depth_weight_lut() -> &'static [f32; EXP_LUT_LEN] {
+    static LUT: std::sync::OnceLock<[f32; EXP_LUT_LEN]> = std::sync::OnceLock::new();
+    LUT.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let u = i as f32 / EXP_LUT_SCALE;
+            (-u).exp() + VOTE_DEPTH_FLOOR
+        })
+    })
+}
+
 impl DepthMap<'_> {
     /// The image point of a pixel's centre.
     fn point(&self, x: usize, y: usize) -> [f32; 2] {
@@ -193,7 +210,7 @@ impl DepthMap<'_> {
 
     /// One pass of the vote (module docs).
     fn vote(&self, normals: &[Normal], log_depth: &[f32], sky: &[f32]) -> Vec<Normal> {
-        let votes: Vec<f32> = normals
+        let weighted_normals: Vec<Normal> = normals
             .par_iter()
             .enumerate()
             .map(|(index, normal)| {
@@ -201,14 +218,16 @@ impl DepthMap<'_> {
                 let ray = unit([x, y, 1.0]);
                 let facing = -(normal[0] * ray[0] + normal[1] * ray[1] + normal[2] * ray[2]);
                 let facing = facing.max(VOTE_LEAST_FACING);
-                (1.0 - sky[index]).clamp(0.0, 1.0) * facing * facing
+                let vote = (1.0 - sky[index]).clamp(0.0, 1.0) * facing * facing;
+                [normal[0] * vote, normal[1] * vote, normal[2] * vote]
             })
             .collect();
         let near = |distance: isize| {
             (-((distance * distance) as f32) / (2.0 * VOTE_SIGMA * VOTE_SIGMA)).exp()
         };
         let near: [f32; VOTE_RADIUS as usize + 1] = std::array::from_fn(|d| near(d as isize));
-        let range = -0.5 / (VOTE_SIGMA_LOG_DEPTH * VOTE_SIGMA_LOG_DEPTH);
+        let neg_range = 0.5 / (VOTE_SIGMA_LOG_DEPTH * VOTE_SIGMA_LOG_DEPTH);
+        let exp_lut = depth_weight_lut();
 
         let mut voted = vec![TOWARD_CAMERA; normals.len()];
         voted
@@ -220,6 +239,7 @@ impl DepthMap<'_> {
                     if sky[index] >= 1.0 {
                         continue;
                     }
+                    let center_log_depth = log_depth[index];
                     let mut sum = [0.0f32; 3];
                     for dy in -VOTE_RADIUS..=VOTE_RADIUS {
                         let Some(y) = row.checked_add_signed(dy).filter(|y| *y < self.height)
@@ -231,17 +251,34 @@ impl DepthMap<'_> {
                         let reach = reach.min(VOTE_RADIUS) as usize;
                         let from = column.saturating_sub(reach);
                         let to = (column + reach).min(self.width - 1);
-                        for x in from..=to {
-                            let other = y * self.width + x;
-                            let step = log_depth[other] - log_depth[index];
-                            let weight = votes[other]
-                                * near[dy.unsigned_abs()]
-                                * near[x.abs_diff(column)]
-                                * ((step * step * range).exp() + VOTE_DEPTH_FLOOR);
-                            for (sum, part) in sum.iter_mut().zip(normals[other]) {
-                                *sum += weight * part;
-                            }
+                        let row_base = y * self.width;
+                        let depth_slice = &log_depth[row_base + from..=row_base + to];
+                        let wn_slice = &weighted_normals[row_base + from..=row_base + to];
+                        let mut row_sum = [0.0f32; 3];
+                        for (dx_idx, (&other_depth, wn)) in
+                            depth_slice.iter().zip(wn_slice).enumerate()
+                        {
+                            let x = from + dx_idx;
+                            let step = other_depth - center_log_depth;
+                            let u = step * step * neg_range;
+                            let w_depth = if u < EXP_LUT_MAX_U {
+                                let pos = u * EXP_LUT_SCALE;
+                                let idx = pos as usize;
+                                let frac = pos - idx as f32;
+                                // SAFETY/BOUNDS: u < 16.0 => idx <= 511, idx + 1 <= 512 < EXP_LUT_LEN (514).
+                                exp_lut[idx] + (exp_lut[idx + 1] - exp_lut[idx]) * frac
+                            } else {
+                                VOTE_DEPTH_FLOOR
+                            };
+                            let weight = near[x.abs_diff(column)] * w_depth;
+                            row_sum[0] += weight * wn[0];
+                            row_sum[1] += weight * wn[1];
+                            row_sum[2] += weight * wn[2];
                         }
+                        let wy = near[dy.unsigned_abs()];
+                        sum[0] += row_sum[0] * wy;
+                        sum[1] += row_sum[1] * wy;
+                        sum[2] += row_sum[2] * wy;
                     }
                     *voted = unit(sum);
                 }

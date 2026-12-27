@@ -165,16 +165,22 @@ fn mixer_hdr_guard(lightness: f32) -> f32 {
 }
 
 fn mixer_sample_from_rgb(rgb: vec3<f32>) -> MixerSample {
-    let lab = Color::linear_srgb_to_oklab(Common::REC2020_TO_SRGB * rgb);
-    let chroma = length(lab.yz);
-    var hue_vector = vec2<f32>(1.0, 0.0);
-    if chroma > 1e-9 {
-        hue_vector = lab.yz / chroma;
+    let lab = Color::rec2020_to_oklab(rgb);
+    let signal_confidence = mixer_signal_confidence(lab.x);
+    let chroma_sq = dot(lab.yz, lab.yz);
+    let min_chroma = 0.10 * max(0.028 + 0.095 * max(lab.x, 0.0), 0.028);
+    if signal_confidence <= 0.0 || chroma_sq <= 1e-18 {
+        let chroma = select(0.0, sqrt(chroma_sq), chroma_sq > 1e-18);
+        let hue_vector = select(vec2<f32>(1.0, 0.0), lab.yz / max(chroma, 1e-9), chroma > 1e-9);
+        return MixerSample(lab, chroma, hue_vector, 0.0);
     }
-
+    let chroma = sqrt(chroma_sq);
+    let hue_vector = lab.yz / chroma;
+    if chroma <= min_chroma {
+        return MixerSample(lab, chroma, hue_vector, 0.0);
+    }
     let relative_chroma = mixer_relative_chroma(chroma, lab.x);
     let chroma_confidence = smoothstep(0.10, 0.62, relative_chroma);
-    let signal_confidence = mixer_signal_confidence(lab.x);
     let confidence = chroma_confidence * signal_confidence;
     return MixerSample(lab, chroma, hue_vector, confidence);
 }
@@ -188,28 +194,32 @@ fn stabilized_mixer_sample(pos: vec2<i32>, center_rgb: vec3<f32>) -> MixerSample
     var vector_sum = center.hue_vector * center.confidence * 4.0;
     var weight_sum = center.confidence * 4.0;
     for (var dy = -2; dy <= 2; dy = dy + 1) {
+        let dy2 = f32(dy * dy);
         for (var dx = -2; dx <= 2; dx = dx + 1) {
             if dx == 0 && dy == 0 {
                 continue;
             }
-            let neighbour_rgb = textureLoad(SceneAdjustments::final_adjustment_tex, Common::clamp_pos(pos + vec2<i32>(dx, dy)), 0).xyz;
-            let neighbour = mixer_sample_from_rgb(neighbour_rgb);
+            let sample_pos = Common::clamp_pos(pos + vec2<i32>(dx, dy));
+            let n_rgb = textureLoad(SceneAdjustments::final_adjustment_tex, sample_pos, 0).xyz;
+            // Skip deep shadows whose OKLab lightness cannot exceed 0.035 (confidence == 0).
+            if max(n_rgb.r, max(n_rgb.g, n_rgb.b)) <= 4.0e-5 {
+                continue;
+            }
+            let neighbour = mixer_sample_from_rgb(n_rgb);
             if neighbour.confidence < 1e-5 {
                 continue;
             }
-
-            let distance_squared = f32(dx * dx + dy * dy);
-            let spatial = 1.0 / (1.0 + 0.65 * distance_squared);
+            let distance_squared = f32(dx * dx) + dy2;
             let lightness_delta = neighbour.lab.x - center.lab.x;
             let chroma_delta = neighbour.chroma - center.chroma;
             let hue_agreement = clamp(dot(center.hue_vector, neighbour.hue_vector), -1.0, 1.0);
-            let range_weight = 1.0 / (
+            let denom = (1.0 + 0.65 * distance_squared) * (
                 1.0
                 + 72.0 * lightness_delta * lightness_delta
                 + 34.0 * chroma_delta * chroma_delta
                 + 8.0 * (1.0 - hue_agreement)
             );
-            let weight = spatial * range_weight * neighbour.confidence;
+            let weight = neighbour.confidence / denom;
             vector_sum = vector_sum + neighbour.hue_vector * weight;
             weight_sum = weight_sum + weight;
         }
@@ -367,7 +377,7 @@ fn apply_color_grading_wheels(
     let rgb = input_rgb;
     let luminance = max(dot(rgb, Common::LUMA), 0.0);
     let weights = color_grade_tonal_weights(luminance, options);
-    let lab = Color::linear_srgb_to_oklab(Common::REC2020_TO_SRGB * rgb);
+    let lab = Color::rec2020_to_oklab(rgb);
 
     let grade_vector = color_grade_vector(shadows) * weights.x
         + color_grade_vector(midtones) * weights.y
@@ -575,15 +585,18 @@ fn monochrome_mix_colour(pos: vec2<i32>, center_lab: vec3<f32>) -> vec2<f32> {
     var ab_sum = center_lab.yz;
     var weight_sum = 1.0;
     for (var dy = -2; dy <= 2; dy = dy + 1) {
+        let dy2 = f32(dy * dy);
         for (var dx = -2; dx <= 2; dx = dx + 1) {
             if dx == 0 && dy == 0 {
                 continue;
             }
-            let neighbour_rgb = textureLoad(SceneAdjustments::final_adjustment_tex, Common::clamp_pos(pos + vec2<i32>(dx, dy)), 0).xyz;
-            let neighbour = Color::rec2020_to_oklab(neighbour_rgb);
+            let sample_pos = Common::clamp_pos(pos + vec2<i32>(dx, dy));
+            let neighbour = Color::rec2020_to_oklab(
+                textureLoad(SceneAdjustments::final_adjustment_tex, sample_pos, 0).xyz,
+            );
             let lightness_delta = (neighbour.x - center_lab.x) / MONOCHROME_MIX_LIGHTNESS;
             let colour_delta = (neighbour.yz - center_lab.yz) / MONOCHROME_MIX_COLOUR;
-            let distance_squared = f32(dx * dx + dy * dy);
+            let distance_squared = f32(dx * dx) + dy2;
             let weight = exp(-(
                 distance_squared / MONOCHROME_MIX_SPATIAL
                 + lightness_delta * lightness_delta
@@ -970,9 +983,8 @@ fn apply_view_node(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     let rgb = textureLoad(SceneAdjustments::final_adjustment_tex, pos, 0).xyz;
     // Black and white mixes the grey from the colours, then drops them; its
     // mix takes the colour mixers' place.
-    let monochrome = Common::scene_tone_uniforms.treatment.x == Common::TREATMENT_MONOCHROME;
     var mixed: vec3<f32>;
-    if monochrome {
+    if Common::scene_tone_uniforms.treatment.x == Common::TREATMENT_MONOCHROME {
         mixed = monochrome_grey(apply_monochrome_mix(pos, rgb));
     } else {
         mixed = apply_local_color_mixer(pos, apply_color_mixer(pos, rgb));
@@ -996,30 +1008,39 @@ fn apply_view_node(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     display_linear = Tonemap::apply_display_blacks_toe_value(display_linear, Common::scene_tone_uniforms.basic_tone.w);
     display_linear = apply_local_display_tone(pos, display_linear);
     // Sampling modes capture the input to global or local point color.
-    if Common::scene_tone_uniforms.point_color_meta.z == 1u {
+    let pc_meta = Common::scene_tone_uniforms.point_color_meta;
+    if pc_meta.z == 1u {
         textureStore(SceneAdjustments::display_linear_out, pos, vec4<f32>(display_linear, 1.0));
         return;
     }
     // Keep the global range preview anchored to the unadjusted color.
+    let has_global_pc = pc_meta.x > 0u || pc_meta.y > 0u;
+    let has_local_pc_vis = (pc_meta.w & 2u) != 0u;
     var point_color_delta = vec3<f32>(0.0);
-    if Common::scene_tone_uniforms.point_color_meta.y > 0u || (Common::scene_tone_uniforms.point_color_meta.w & 7u) != 0u {
+    if pc_meta.y > 0u || (pc_meta.w & 7u) != 0u {
         point_color_delta = point_color_guided_delta(pos, rgb, display_linear);
     }
-    let point_color_sample = point_color_hsl(max(display_linear + point_color_delta, vec3<f32>(0.0)));
-    display_linear = apply_point_colors(display_linear, point_color_sample);
-    if Common::scene_tone_uniforms.point_color_meta.z == 2u {
+    var point_color_sample = vec3<f32>(0.0);
+    if has_global_pc {
+        point_color_sample = point_color_hsl(max(display_linear + point_color_delta, vec3<f32>(0.0)));
+        display_linear = apply_point_colors(display_linear, point_color_sample);
+    }
+    if pc_meta.z == 2u {
         textureStore(SceneAdjustments::display_linear_out, pos, vec4<f32>(display_linear, 1.0));
         return;
     }
-    let local_point_color_sample = point_color_hsl(max(display_linear + point_color_delta, vec3<f32>(0.0)));
-    let local_selection = local_point_color_visualization(pos, local_point_color_sample);
+    var local_selection = 0.0;
+    if has_local_pc_vis {
+        let local_point_color_sample = point_color_hsl(max(display_linear + point_color_delta, vec3<f32>(0.0)));
+        local_selection = local_point_color_visualization(pos, local_point_color_sample);
+    }
     display_linear = apply_local_point_colors(pos, display_linear, point_color_delta);
     display_linear = LookLut::apply_look_lut(display_linear);
     display_linear = CreativeEffects::apply_film_finish_modules(pos, display_linear);
     textureStore(SceneAdjustments::display_linear_out, pos, vec4<f32>(display_linear, 1.0));
 
     var output_rgb = Profile::apply_output_encoding(display_linear, !Common::view_transform_renders_scene());
-    let visualize_index = Common::scene_tone_uniforms.point_color_meta.y;
+    let visualize_index = pc_meta.y;
     if visualize_index > 0u || local_selection > 0.0 {
         let selected_weight = max(
             select(0.0, point_color_selection_weight(point_color_sample, visualize_index - 1u), visualize_index > 0u),

@@ -292,19 +292,22 @@ struct DefocusAperture {
     shape: f32,
     blades: f32,
     rotation: f32,
-    // The polygon's inradius and the angle each blade spans.
+    // The polygon's inradius, the angle each blade spans, and its reciprocal.
     apothem: f32,
     sector: f32,
+    inv_sector: f32,
 }
 
 fn defocus_aperture(params: MaskEffectParams) -> DefocusAperture {
     let blades = clamp(round(mask_effect_lane(params, DEFOCUS_BLADES_LANE)), 3.0, 12.0);
+    let sector = 2.0 * DEFOCUS_PI / blades;
     return DefocusAperture(
         mask_effect_lane(params, DEFOCUS_SHAPE_LANE),
         blades,
         mask_effect_lane(params, DEFOCUS_ROTATION_LANE),
         cos(DEFOCUS_PI / blades),
-        2.0 * DEFOCUS_PI / blades,
+        sector,
+        1.0 / sector,
     );
 }
 
@@ -508,12 +511,20 @@ fn defocus_focus_visible(coc: f32) -> f32 {
 // radius, anti-aliased over `edge` radii (one texel), times its brightness
 // there for Bubble. `point` is the source's position from the image centre in
 // half-diagonals, which the Cat's eye follows.
-fn defocus_kernel(aperture: DefocusAperture, u: vec2<f32>, edge: f32, point: vec2<f32>) -> f32 {
-    let r = length(u);
+fn defocus_kernel_with_r(
+    aperture: DefocusAperture,
+    u: vec2<f32>,
+    r: f32,
+    edge: f32,
+    point: vec2<f32>,
+) -> f32 {
     let half = 0.5 * edge;
+    if aperture.shape == 0.0 {
+        return smoothstep(1.0 + half, 1.0 - half, r);
+    }
     if aperture.shape == DEFOCUS_SHAPE_BLADES {
         let theta = atan2(u.y, u.x) - aperture.rotation;
-        let within = (fract(theta / aperture.sector + 0.5) - 0.5) * aperture.sector;
+        let within = (fract(theta * aperture.inv_sector + 0.5) - 0.5) * aperture.sector;
         let boundary = aperture.apothem / max(cos(within), 0.25);
         return smoothstep(boundary + half, boundary - half, r);
     }
@@ -532,6 +543,10 @@ fn defocus_kernel(aperture: DefocusAperture, u: vec2<f32>, edge: f32, point: vec
         return min(a, b);
     }
     return disc;
+}
+
+fn defocus_kernel(aperture: DefocusAperture, u: vec2<f32>, edge: f32, point: vec2<f32>) -> f32 {
+    return defocus_kernel_with_r(aperture, u, length(u), edge, point);
 }
 
 // The aperture's area in squared radii, for a source at `point`.
@@ -984,14 +999,26 @@ fn defocus_side_scatter(
 ) -> DefocusScatter {
     let side = textureLoad(defocus_sources_tex, at, layer + 1u, mip);
     let radius = side.x;
+    if radius <= 0.0 {
+        return DefocusScatter(vec3<f32>(0.0), 0.0, side.y);
+    }
     // From the source's centroid to the output texel. The rim is one source
     // texel wide: narrower, the rims of neighbouring sources of an extended
     // light would show as rings at the sources' spacing.
     let from_source = offset - side.zw;
-    if radius <= 0.0 || length(from_source) >= radius + 0.5 {
+    let d2 = dot(from_source, from_source);
+    let limit = radius + 0.5;
+    if d2 >= limit * limit {
         return DefocusScatter(vec3<f32>(0.0), 0.0, side.y);
     }
-    let weight = defocus_kernel(aperture, from_source / radius, 1.0 / radius, point);
+    let inv_radius = 1.0 / radius;
+    let weight = defocus_kernel_with_r(
+        aperture,
+        from_source * inv_radius,
+        sqrt(d2) * inv_radius,
+        inv_radius,
+        point,
+    );
     let energy = weight * textureLoad(defocus_sources_tex, at, layer, mip);
     return DefocusScatter(energy.rgb, energy.w, side.y);
 }
@@ -1145,6 +1172,11 @@ fn gather_defocus(
     var residual = vec2<f32>(0.0);
     var behind = vec4<f32>(0.0);
     var area = 0.0;
+    let is_cats_eye = aperture.shape == DEFOCUS_SHAPE_CATS_EYE;
+    let nominal_limit = nominal + 0.5;
+    let nominal_limit_sq = nominal_limit * nominal_limit;
+    let inv_nominal = 1.0 / nominal;
+    let source_max = source_size - vec2<i32>(1);
     for (var dy = -reach; dy <= reach; dy = dy + 1) {
         let row = here.y - f32(nearest.y + dy);
         if abs(row) > covered { continue; }
@@ -1153,29 +1185,45 @@ fn gather_defocus(
         for (var dx = -half_row; dx <= half_row; dx = dx + 1) {
             let tap = nearest + vec2<i32>(dx, dy);
             let offset = here - vec2<f32>(tap);
-            let clamped = clamp(tap, vec2<i32>(0), source_size - vec2<i32>(1));
-            let point = defocus_point((vec2<f32>(tap) + origin) * uv_scale);
-            let distance = length(offset);
-            var nominal_weight = 0.0;
-            if distance < nominal + 0.5 {
-                nominal_weight = defocus_kernel(aperture, offset / nominal, 1.0 / nominal, point);
+            let clamped = clamp(tap, vec2<i32>(0), source_max);
+            var point = vec2<f32>(0.0);
+            if is_cats_eye {
+                point = defocus_point((vec2<f32>(tap) + origin) * uv_scale);
             }
+            let dist_sq = dot(offset, offset);
+            let in_nominal = dist_sq < nominal_limit_sq;
+            var front_res = 0.0;
+            var back_res = 0.0;
             if has_front {
-                let disc = smoothstep(nominal + 0.5, nominal - 0.5, distance);
-                if disc > 0.0 {
-                    area += disc;
-                    behind += disc * textureLoad(defocus_sources_tex, clamped, source_layer + 4u, mip);
+                if in_nominal {
+                    let disc = smoothstep(nominal_limit, nominal - 0.5, sqrt(dist_sq));
+                    if disc > 0.0 {
+                        area += disc;
+                        behind += disc * textureLoad(defocus_sources_tex, clamped, source_layer + 4u, mip);
+                    }
                 }
                 let front = defocus_side_scatter(clamped, source_layer, mip, aperture, offset, point);
                 colour_front += front.colour;
                 scattered.x += front.scattered;
-                residual.x += nominal_weight * front.residual;
+                front_res = front.residual;
             }
             if has_back {
                 let back = defocus_side_scatter(clamped, source_layer + 2u, mip, aperture, offset, point);
                 colour_back += back.colour;
                 scattered.y += back.scattered;
-                residual.y += nominal_weight * back.residual;
+                back_res = back.residual;
+            }
+            if in_nominal && (front_res > 0.0 || back_res > 0.0) {
+                let dist = sqrt(dist_sq);
+                let nominal_weight = defocus_kernel_with_r(
+                    aperture,
+                    offset * inv_nominal,
+                    dist * inv_nominal,
+                    inv_nominal,
+                    point,
+                );
+                residual.x += nominal_weight * front_res;
+                residual.y += nominal_weight * back_res;
             }
         }
     }
@@ -1453,18 +1501,25 @@ fn defocus_focus_slab(pos: vec2<i32>, layer: u32, aperture: DefocusAperture) -> 
         let coverage = clamp(own.w / max(own.w + own_extra.y, DEFOCUS_LEAST_SHOWN), 0.0, 1.0);
         return vec4<f32>(own.rgb * (coverage / max(own.w, 1e-9)), select(0.0, coverage, own.w > 0.0));
     }
-    let point = defocus_point(full_image_uv(pos));
+    let point = select(
+        vec2<f32>(0.0),
+        defocus_point(full_image_uv(pos)),
+        aperture.shape == DEFOCUS_SHAPE_CATS_EYE,
+    );
     // Pixels lie whole pixels apart, so the widest disc's total is the same
     // for each.
     let nominal_total = defocus_focus_total(aperture, widest_radius, point);
+    let reach_lim = f32(reach) + 0.5;
+    let reach_lim_sq = reach_lim * reach_lim;
     var colour = vec3<f32>(0.0);
     var scattered = 0.0;
     var residual = 0.0;
     for (var dy = -reach; dy <= reach; dy = dy + 1) {
         for (var dx = -reach; dx <= reach; dx = dx + 1) {
             let offset = vec2<f32>(f32(dx), f32(dy));
-            let distance = length(offset);
-            if distance > f32(reach) + 0.5 { continue; }
+            let dist_sq = dot(offset, offset);
+            if dist_sq > reach_lim_sq { continue; }
+            let distance = sqrt(dist_sq);
             let tap = Common::clamp_pos(pos + vec2<i32>(dx, dy));
             // Its radius, what it may show beyond its coverage, its depth and
             // one over its aperture's sum.

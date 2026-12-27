@@ -42,24 +42,34 @@ fn apply_smoke(pos: vec2<i32>, input_rgb: vec3<f32>, params: MaskEffectParams) -
     // Three translucent layers carry stretched, warped density sheets.
     // Density controls optical thickness; it never lowers a threshold until
     // every pixel becomes an opaque wash. Seed and scale live in image space.
+    let warp_strength = mix(0.3, 3.5, turbulence);
+    let width = mix(0.035, 0.105, softness);
+    let neg_inv_width_sq = -1.0 / (width * width);
+    let detail_mix = turbulence * (1.0 - softness) * 0.65;
+    let base_point = point * frequency;
     var optical_depth = 0.0;
     for (var layer = 0u; layer < 3u; layer += 1u) {
         let layer_scale = 1.0 + f32(layer) * 0.47;
         let layer_offset = offset + vec2<f32>(19.7, -13.1) * f32(layer);
-        let base = point * frequency * layer_scale;
-        let flow = vec2<f32>(
-            effect_fbm(base * 0.42 + layer_offset),
-            effect_fbm(base * 0.42 + layer_offset + vec2<f32>(17.2, 8.3)),
-        ) - vec2<f32>(0.5);
-        let warped = base + flow * mix(0.3, 3.5, turbulence);
-        let sheet = effect_fbm(warped * vec2<f32>(1.0, 0.32) + layer_offset);
-        let filament = abs(sheet - 0.5);
-        let width = mix(0.035, 0.105, softness);
-        let wisps = exp(-filament * filament / (width * width));
+        let base = base_point * layer_scale;
         let envelope = smoothstep(0.30, 0.72,
             effect_noise(base * 0.38 + layer_offset + vec2<f32>(4.3, 23.1)));
-        let erosion = effect_noise(warped * 2.7 + layer_offset);
-        let detail = mix(1.0, smoothstep(0.12, 0.72, erosion), turbulence * (1.0 - softness) * 0.65);
+        if envelope <= 0.0 { continue; }
+        let flow_coord = base * 0.42 + layer_offset;
+        let flow = vec2<f32>(
+            effect_fbm(flow_coord),
+            effect_fbm(flow_coord + vec2<f32>(17.2, 8.3)),
+        ) - vec2<f32>(0.5);
+        let warped = base + flow * warp_strength;
+        let sheet = effect_fbm(warped * vec2<f32>(1.0, 0.32) + layer_offset);
+        let filament = abs(sheet - 0.5);
+        let wisps = exp(filament * filament * neg_inv_width_sq);
+        if wisps <= 1e-6 { continue; }
+        var detail = 1.0;
+        if detail_mix > 1e-6 {
+            let erosion = effect_noise(warped * 2.7 + layer_offset);
+            detail = mix(1.0, smoothstep(0.12, 0.72, erosion), detail_mix);
+        }
         optical_depth += wisps * envelope * detail / layer_scale;
     }
     let transmission = exp(-optical_depth * density * density * amount * 2.8);

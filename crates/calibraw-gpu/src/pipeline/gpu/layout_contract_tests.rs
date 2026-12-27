@@ -1232,10 +1232,6 @@ fn scene_bake_uniforms_and_buffers_match_their_wgsl_declarations() {
         constant("SCENE_SHADOW_LIGHTS") as usize,
         SCENE_SHADOW_LIGHTS
     );
-    assert_eq!(
-        constant("SCENE_VERTICES_PER_TRIANGLE"),
-        super::scene::lights::VERTICES_PER_TRIANGLE
-    );
     for (context, module) in &bake_modules {
         let mut layouter = Layouter::default();
         layouter.update(module.to_ctx()).unwrap();
@@ -1247,6 +1243,17 @@ fn scene_bake_uniforms_and_buffers_match_their_wgsl_declarations() {
             assert_eq!(
                 u64::from(layouter[handle].size),
                 SCENE_FOCUS_BYTES,
+                "{context}"
+            );
+        }
+        if let Some((handle, _)) = module
+            .types
+            .iter()
+            .find(|(_, ty)| ty.name.as_deref().map(undecorated) == Some("SceneMeshIndirect"))
+        {
+            assert_eq!(
+                u64::from(layouter[handle].size),
+                super::scene::lights::SCENE_MESH_INDIRECT_BYTES,
                 "{context}"
             );
         }

@@ -17,8 +17,8 @@
 //! - A pass that was never measured runs in bands of [`PROBE_WORKGROUPS`].
 //! - A pass whose cost depends on what each texel shows also bounds its bands
 //!   ([`PassWork::uneven`]).
-//! - The light bake's shadow faces ([`WorkEncoder::draw_rows`]) are drawn in
-//!   ranges of mesh rows, measured like the bands of a pass.
+//! - The light bake's shadow faces ([`WorkEncoder::draw_shadow_face`]) are
+//!   drawn from compacted mesh buffers and accounted toward chunk budgets.
 //! - Every chunk's time is measured when the GPU reports it done and kept
 //!   per pass for the process ([`Costs`]).
 //!
@@ -94,10 +94,6 @@ const SAME_POLL: Duration = Duration::from_millis(1);
 /// estimates lowered to their sum. Above it the sum says too little about
 /// each pass: a later, larger render regroups them.
 const LOWER_BELOW: Duration = Duration::from_millis(25);
-
-/// The vertices in one range of a draw that was never measured: as many
-/// shader invocations as a probe band has ([`PROBE_WORKGROUPS`]).
-const PROBE_VERTICES: u64 = PROBE_WORKGROUPS * 64;
 
 /// The invocation rows of a workgroup of every banded pass.
 const WORKGROUP_ROWS: u32 = 8;
@@ -207,7 +203,7 @@ impl PassWork {
     /// ([`super::shaders::entry_reads_dispatch_band`]).
     pub(super) fn for_entry(device: &wgpu::Device, entry: &str) -> Self {
         let adapter = device.adapter_info();
-        let pace_each_band = entry == "gather_defocus"
+        let m11_gather = entry == "gather_defocus"
             && adapter.backend == wgpu::Backend::Vulkan
             && adapter.vendor == 0x13b5
             && adapter.device == 0x74021000;
@@ -220,11 +216,12 @@ impl PassWork {
             && adapter.driver_info == "25.1@6715691"
         {
             PROBE_WORKGROUPS
-        } else if pace_each_band {
-            // On the M11 cheap empty blur bins trained the estimator to send
-            // 63 x 94 groups at once. An occupied bin then held presentation
-            // for seconds. A typical fitted row here has 63 groups.
-            64
+        } else if m11_gather {
+            // Each defocus bin/tier now carries its own cost variant so empty
+            // bins cannot under-estimate occupied ones; cap uneven bands at
+            // 1024 workgroups on Mali-G52 so empty bins submit in few chunks
+            // while occupied bins are sized to `PREVIEW_CHUNK_TARGET` (33 ms).
+            1024
         } else {
             driver_workgroup_limit(&adapter).unwrap_or(u64::MAX)
         };
@@ -232,7 +229,7 @@ impl PassWork {
             key: cost_key(entry),
             banded: super::shaders::entry_reads_dispatch_band(entry),
             max_band_workgroups,
-            pace_each_band,
+            pace_each_band: false,
         }
     }
 
@@ -435,20 +432,24 @@ impl Share {
     }
 }
 
-/// A draw without vertex buffers whose image does not depend on the order of
-/// its primitives, cut between rows of vertices ([`WorkEncoder::draw_rows`]).
-pub(super) struct RowDraw<'a> {
-    /// The render pass and the draw's cost.
+/// One shadow cube face drawn from compacted indexed surface triangles and
+/// instanced silhouette walls ([`WorkEncoder::draw_shadow_face`]).
+pub(super) struct ShadowFaceDraw<'a> {
     pub(super) label: &'static str,
-    pub(super) pipeline: &'a wgpu::RenderPipeline,
+    pub(super) surface_pipeline: &'a wgpu::RenderPipeline,
+    pub(super) wall_pipeline: &'a wgpu::RenderPipeline,
     pub(super) bind_group: &'a wgpu::BindGroup,
+    pub(super) draw_uniform_offset: u32,
+    pub(super) indices: &'a wgpu::Buffer,
+    pub(super) walls: &'a wgpu::Buffer,
+    pub(super) indirect: &'a wgpu::Buffer,
+    pub(super) wall_indirect_offset: u64,
     /// The depth target, cleared to 0 first.
     pub(super) target: &'a wgpu::TextureView,
     /// Edge of the square viewport at the target's origin.
     pub(super) viewport: u32,
-    pub(super) rows: u32,
-    pub(super) row_vertices: u32,
-    pub(super) instance: u32,
+    /// Work units (grid quads) for adaptive chunk budgeting.
+    pub(super) cost_units: u64,
 }
 
 /// The bind group that holds the dispatch band (`dispatch_band` in
@@ -740,78 +741,56 @@ impl<'a> WorkEncoder<'a> {
         };
     }
 
-    /// Encodes `draw`, in ranges of its rows where it is expected to run
-    /// longer than a chunk as a whole. Every range after the first
-    /// keeps the depth of the ones before it, so the target ends the same
-    /// whatever its ranges.
-    pub(super) fn draw_rows(&mut self, draw: &RowDraw<'_>) {
-        let key = cost_key(draw.label);
-        let share = |rows: u32| Share {
-            key,
-            workgroups: u64::from(rows) * u64::from(draw.row_vertices),
-        };
-        let cuts = !matches!(self.target, Target::Discard);
-        let mut row = 0;
-        while row < draw.rows {
-            if crate::gpu_errors::device_was_lost() {
-                return;
-            }
-            let left = draw.rows - row;
-            let range = if cuts {
-                match share(left).estimate() {
-                    Some(rest) => fitting_rows(left, rest, self.chunk_target),
-                    None => probe_rows(PROBE_VERTICES, u64::from(draw.row_vertices), left),
-                }
-            } else {
-                left
-            };
-            let estimate = share(range).estimate();
-            self.make_room(estimate);
-            self.encode_draw(draw, row..row + range);
-            self.add_share(
-                share(range),
-                estimate,
-                format_args!("{} rows {row}..{}", draw.label, row + range),
-            );
-            if range < draw.rows || estimate.is_none() {
-                self.cut();
-            }
-            row += range;
+    /// Encodes one compacted shadow cube face (indexed surface triangles plus
+    /// instanced silhouette walls) in a single depth-only render pass, cutting
+    /// chunks between faces when the GPU cost exceeds the chunk budget.
+    pub(super) fn draw_shadow_face(&mut self, draw: &ShadowFaceDraw<'_>) {
+        if crate::gpu_errors::device_was_lost() {
+            return;
         }
-    }
-
-    fn encode_draw(&mut self, draw: &RowDraw<'_>, rows: std::ops::Range<u32>) {
-        let timestamps = stage_timing::next_pass(draw.label);
-        let load = if rows.start == 0 {
-            wgpu::LoadOp::Clear(0.0)
-        } else {
-            wgpu::LoadOp::Load
+        let share = Share {
+            key: cost_key(draw.label),
+            workgroups: draw.cost_units,
         };
-        let mut pass = self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some(draw.label),
-            color_attachments: &[],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: draw.target,
-                depth_ops: Some(wgpu::Operations {
-                    load,
-                    store: wgpu::StoreOp::Store,
+        let estimate = share.estimate();
+        self.make_room(estimate);
+        let timestamps = stage_timing::next_pass(draw.label);
+        {
+            let mut pass = self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some(draw.label),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: draw.target,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
                 }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: timestamps
-                .as_ref()
-                .map(stage_timing::PassTimestamps::render_writes),
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_pipeline(draw.pipeline);
-        pass.set_bind_group(0, draw.bind_group, &[]);
-        let edge = draw.viewport as f32;
-        pass.set_viewport(0.0, 0.0, edge, edge, 0.0, 1.0);
-        pass.draw(
-            rows.start * draw.row_vertices..rows.end * draw.row_vertices,
-            draw.instance..draw.instance + 1,
+                timestamp_writes: timestamps
+                    .as_ref()
+                    .map(stage_timing::PassTimestamps::render_writes),
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            let edge = draw.viewport as f32;
+            pass.set_viewport(0.0, 0.0, edge, edge, 0.0, 1.0);
+            pass.set_bind_group(0, draw.bind_group, &[draw.draw_uniform_offset]);
+            pass.set_pipeline(draw.surface_pipeline);
+            pass.set_index_buffer(draw.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed_indirect(draw.indirect, 0);
+            pass.set_pipeline(draw.wall_pipeline);
+            pass.set_vertex_buffer(0, draw.walls.slice(..));
+            pass.draw_indirect(draw.indirect, draw.wall_indirect_offset);
+        }
+        self.add_share(
+            share,
+            estimate,
+            format_args!("{} ({} quads)", draw.label, draw.cost_units),
         );
+        if estimate.is_none() || estimate.is_some_and(|d| d >= self.chunk_target) {
+            self.cut();
+        }
     }
 
     /// Encodes `pass`, in bands where it is expected to run longer than a

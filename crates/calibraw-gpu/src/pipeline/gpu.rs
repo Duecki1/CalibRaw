@@ -2162,6 +2162,7 @@ impl RawGpuPipeline {
     ) {
         let start = OutputStart::Creative {
             input_in_tex2: self.creative_input_in_tex2(params),
+            styled_glow_fresh: false,
         };
         self.dispatch_export_region(queue, device, params, Some(region), start);
     }
@@ -2659,18 +2660,25 @@ impl RawGpuPipeline {
                     let start = self.indices.scene_emission_pass_index;
                     self.encode_pass_range(encoder, start, start + SCENE_EMISSION_PASSES);
                 }
-                let creative_input_in_tex2 = match start {
-                    OutputStart::Creative { input_in_tex2 } => input_in_tex2,
-                    _ => self.encode_creative_input(
-                        encoder,
-                        params,
-                        bounds.map(|b| b.input).unwrap_or_default(),
+                let (creative_input_in_tex2, styled_glow_fresh) = match start {
+                    OutputStart::Creative {
+                        input_in_tex2,
+                        styled_glow_fresh,
+                    } => (input_in_tex2, styled_glow_fresh),
+                    _ => (
+                        self.encode_creative_input(
+                            encoder,
+                            params,
+                            bounds.map(|b| b.input).unwrap_or_default(),
+                        ),
+                        false,
                     ),
                 };
                 self.encode_creative_part(
                     encoder,
                     params,
                     creative_input_in_tex2,
+                    styled_glow_fresh,
                     bounds.map(|b| b.creative),
                 )
             }
@@ -2691,11 +2699,12 @@ impl RawGpuPipeline {
         encoder: &mut WorkEncoder<'_>,
         params: &GpuParams,
         creative_input_in_tex2: bool,
+        styled_glow_fresh: bool,
         creative_rect: Option<DispatchRect>,
     ) -> OutputTextures {
         let mut image_in_tex2 = creative_input_in_tex2;
         if params.needs_intermediate_adjustment_passes() {
-            if params.styled_glow_slots() > 0 {
+            if params.styled_glow_slots() > 0 && !styled_glow_fresh {
                 self.encode_styled_glow(encoder, params, image_in_tex2);
             }
             if params.needs_glow_passes() {

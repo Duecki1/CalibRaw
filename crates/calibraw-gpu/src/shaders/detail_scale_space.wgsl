@@ -135,30 +135,49 @@ fn store_detail_pyramid_level(gid: vec3<u32>, level: u32) {
     let targets = detail_target_variances();
     let previous = detail_pyramid_input_at(pos, level, pivot_ev);
     var filtered = previous.xyz;
+    let center_spatial = Common::binomial5_weight(0) * Common::binomial5_weight(0);
     if detail_texture_filters(level, max(targets.y, targets.z)) {
         // A channel that already holds its base filters meaningless values;
         // the result is discarded below.
-        var sums = vec3<f32>(0.0);
-        var weights = vec3<f32>(0.0);
+        var sums = previous.xyz * center_spatial;
+        var weights = vec3<f32>(center_spatial);
         for (var ky = -DETAIL_PYRAMID_KERNEL_RADIUS; ky <= DETAIL_PYRAMID_KERNEL_RADIUS; ky = ky + 1) {
+            let wy = Common::binomial5_weight(ky);
             for (var kx = -DETAIL_PYRAMID_KERNEL_RADIUS; kx <= DETAIL_PYRAMID_KERNEL_RADIUS; kx = kx + 1) {
-                let tap = detail_pyramid_input_at(pos + vec2<i32>(kx, ky) * step, level, pivot_ev).xyz;
-                let spatial = Common::binomial5_weight(kx) * Common::binomial5_weight(ky);
-                let delta = tap - previous.xyz;
-                let weight = spatial * exp(-DETAIL_CHAIN_RANGE_STRENGTHS * delta * delta);
-                sums = sums + tap * weight;
-                weights = weights + weight;
+                if kx == 0 && ky == 0 { continue; }
+                let spatial = Common::binomial5_weight(kx) * wy;
+                if level == 0u {
+                    let tap = detail_pyramid_input_at(pos + vec2<i32>(kx, ky), 0u, pivot_ev).x;
+                    let d2 = (tap - previous.x) * (tap - previous.x);
+                    // 10.5 == 10 * 1.05: reuse e1^10 instead of a third exp().
+                    let e1 = exp(-DETAIL_CHAIN_RANGE_STRENGTHS.x * d2);
+                    let e2 = e1 * e1;
+                    let e4 = e2 * e2;
+                    let e10 = e4 * e4 * e2;
+                    let ey = exp(-DETAIL_CHAIN_RANGE_STRENGTHS.y * d2);
+                    let weight = spatial * vec3<f32>(e1, ey, e10);
+                    sums = sums + tap * weight;
+                    weights = weights + weight;
+                } else {
+                    let tap = detail_pyramid_input_at(pos + vec2<i32>(kx, ky) * step, level, pivot_ev).xyz;
+                    let delta = tap - previous.xyz;
+                    let weight = spatial * exp(-DETAIL_CHAIN_RANGE_STRENGTHS * delta * delta);
+                    sums = sums + tap * weight;
+                    weights = weights + weight;
+                }
             }
         }
         filtered = sums / max(weights, vec3<f32>(1e-6));
     } else {
         // Only the Clarity chain goes on, for most of the cascade.
-        var sum = 0.0;
-        var total = 0.0;
+        var sum = previous.x * center_spatial;
+        var total = center_spatial;
         for (var ky = -DETAIL_PYRAMID_KERNEL_RADIUS; ky <= DETAIL_PYRAMID_KERNEL_RADIUS; ky = ky + 1) {
+            let wy = Common::binomial5_weight(ky);
             for (var kx = -DETAIL_PYRAMID_KERNEL_RADIUS; kx <= DETAIL_PYRAMID_KERNEL_RADIUS; kx = kx + 1) {
+                if kx == 0 && ky == 0 { continue; }
                 let tap = detail_pyramid_input_at(pos + vec2<i32>(kx, ky) * step, level, pivot_ev).x;
-                let spatial = Common::binomial5_weight(kx) * Common::binomial5_weight(ky);
+                let spatial = Common::binomial5_weight(kx) * wy;
                 let delta = tap - previous.x;
                 let weight = spatial * exp(-DETAIL_CHAIN_RANGE_STRENGTHS.x * delta * delta);
                 sum = sum + tap * weight;
@@ -168,7 +187,13 @@ fn store_detail_pyramid_level(gid: vec3<u32>, level: u32) {
         filtered.x = sum / max(total, 1e-6);
     }
 
-    let center = Common::log_luminance(SceneAdjustments::adjustment_base_at(pos)) - pivot_ev;
+    let needs_center = detail_base_completes_at(level, DETAIL_PYRAMID_TEXTURE_LEVEL_COUNT, targets.y)
+        || detail_base_completes_at(level, DETAIL_PYRAMID_TEXTURE_LEVEL_COUNT, targets.z)
+        || detail_base_completes_at(level, DETAIL_PYRAMID_LEVEL_COUNT, targets.x);
+    var center = previous.x;
+    if needs_center && level != 0u {
+        center = Common::log_luminance(SceneAdjustments::adjustment_base_at(pos)) - pivot_ev;
+    }
     var stored = vec4<f32>(
         filtered.x,
         detail_texture_channel(level, targets.y, previous.y, filtered.y, center),

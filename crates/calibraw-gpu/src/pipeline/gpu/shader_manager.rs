@@ -13,6 +13,10 @@ const SHADER_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/shaders/");
 
 pub(super) struct ShaderManager {
     composer: Composer,
+    /// True when working textures use a hardware-filterable format (Rgba16Float
+    /// for previews), allowing single-tap hardware bilinear sampling in place
+    /// of 4-tap manual textureLoad bilinear filtering.
+    work_filterable: bool,
 }
 
 impl ShaderManager {
@@ -21,6 +25,7 @@ impl ShaderManager {
     pub(super) fn new(work_format: wgpu::TextureFormat, cfa_kind: CfaKind) -> Result<Self> {
         let mut manager = Self {
             composer: Composer::default(),
+            work_filterable: work_format == wgpu::TextureFormat::Rgba16Float,
         };
         for module in &COMPOSABLE_MODULES {
             if module.sensor.is_some_and(|sensor| sensor != cfa_kind) {
@@ -49,6 +54,7 @@ impl ShaderManager {
     pub(super) fn with_modules(modules: &[ShaderSource]) -> Result<Self> {
         let mut manager = Self {
             composer: Composer::default(),
+            work_filterable: false,
         };
         for module in modules {
             manager.register(
@@ -88,8 +94,11 @@ impl ShaderManager {
         &mut self,
         source: &str,
         file_name: &str,
-        shader_defs: HashMap<String, ShaderDefValue>,
+        mut shader_defs: HashMap<String, ShaderDefValue>,
     ) -> Result<wgpu::naga::Module> {
+        if self.work_filterable {
+            shader_defs.insert("WORK_FILTERABLE".to_owned(), ShaderDefValue::Bool(true));
+        }
         let file_path = format!("{SHADER_ROOT}{file_name}");
         let result = self.composer.make_naga_module(NagaModuleDescriptor {
             source,

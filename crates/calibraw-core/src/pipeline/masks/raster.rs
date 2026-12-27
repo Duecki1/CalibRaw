@@ -411,6 +411,68 @@ pub(super) fn component_shape_margin_pixels(component: &MaskComponent, image_edg
     }
 }
 
+/// 1024-step piecewise-linear LUT for sRGB EOTF on `[0, 1]` (max error < 4e-7),
+/// avoiding 3M+ `powf(2.4)` calls per 1024px luminance/color range mask.
+const SRGB_LUT_STEPS: usize = 1024;
+
+fn srgb_decode_lut() -> &'static [f32; SRGB_LUT_STEPS + 2] {
+    static LUT: std::sync::OnceLock<[f32; SRGB_LUT_STEPS + 2]> = std::sync::OnceLock::new();
+    LUT.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let x = (i as f32 / SRGB_LUT_STEPS as f32).min(1.0);
+            srgb_decode_signed(x)
+        })
+    })
+}
+
+#[inline]
+fn srgb_decode_unit_fast(lut: &[f32; SRGB_LUT_STEPS + 2], value: f32) -> f32 {
+    let clamped = value.clamp(0.0, 1.0);
+    let pos = clamped * SRGB_LUT_STEPS as f32;
+    let idx = pos as usize;
+    let frac = pos - idx as f32;
+    lut[idx] + (lut[idx + 1] - lut[idx]) * frac
+}
+
+/// Fast cube root for non-negative `f32` via IEEE-754 bit seed + 2 Halley
+/// iterations (max relative error 1.96e-7; exact to f32 precision).
+#[inline]
+fn fast_cbrt_nonneg(x: f32) -> f32 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    let mut y = f32::from_bits(x.to_bits() / 3 + 0x2a51_7d47);
+    let y3 = y * y * y;
+    y *= (y3 + 2.0 * x) / (2.0 * y3 + x);
+    let y3 = y * y * y;
+    y * (y3 + 2.0 * x) / (2.0 * y3 + x)
+}
+
+#[inline]
+fn fast_luminance_to_lightness(luminance: f32) -> f32 {
+    let luminance = luminance.clamp(0.0, 1.0);
+    if luminance > CIE_EPSILON {
+        1.16 * fast_cbrt_nonneg(luminance) - 0.16
+    } else {
+        CIE_KAPPA * luminance / 100.0
+    }
+}
+
+#[inline]
+fn fast_srgb_to_oklab(lut: &[f32; SRGB_LUT_STEPS + 2], srgb: [f32; 3]) -> [f32; 3] {
+    let r = srgb_decode_unit_fast(lut, srgb[0]);
+    let g = srgb_decode_unit_fast(lut, srgb[1]);
+    let b = srgb_decode_unit_fast(lut, srgb[2]);
+    let l = fast_cbrt_nonneg(0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_99 * b);
+    let m = fast_cbrt_nonneg(0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b);
+    let s = fast_cbrt_nonneg(0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b);
+    [
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_05 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_04 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+    ]
+}
+
 pub(super) fn rasterize_luminance_range(
     width: u32,
     height: u32,
@@ -419,17 +481,27 @@ pub(super) fn rasterize_luminance_range(
     high: f32,
     feathers: [f32; 2],
 ) -> Vec<f32> {
+    let lut = srgb_decode_lut();
     let lightness = sample_rgb(width, height, source, |rgb| {
-        let linear = rgb.map(srgb_decode_signed);
-        luminance_to_lightness(0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2])
+        let r = srgb_decode_unit_fast(lut, rgb[0]);
+        let g = srgb_decode_unit_fast(lut, rgb[1]);
+        let b = srgb_decode_unit_fast(lut, rgb[2]);
+        fast_luminance_to_lightness(0.2126 * r + 0.7152 * g + 0.0722 * b)
     });
     let edge = raster_edge(width, source);
     let mut smoothed = lightness.clone();
     smooth_lightness(&mut smoothed, width as usize, height as usize, edge);
+    let low_l = luminance_to_lightness(low.min(high));
+    let high_l = luminance_to_lightness(high).max(low_l);
+    let [below, above] =
+        feathers.map(|feather| feather.clamp(0.0, LUMINANCE_FEATHER_MAX) * LUMINANCE_FEATHER_WIDTH);
     let mut coverage: Vec<f32> = smoothed
         .par_iter()
-        .map(|&lightness| {
-            luminance_range_weight(lightness_to_luminance(lightness), low, high, feathers)
+        .map(|&l| {
+            let l = l.clamp(0.0, 1.0);
+            let enter = smoothstep(low_l - below, low_l, l);
+            let leave = 1.0 - smoothstep(high_l, high_l + above, l);
+            enter * leave
         })
         .collect();
     refine_coverage(&mut coverage, &lightness, width as usize, edge);
@@ -497,15 +569,50 @@ pub(super) fn rasterize_color_range(
     let target = RangeColor::from_oklab(srgb_to_oklab(sample));
     let reach = tolerance.clamp(0.005, 1.0) / COLOR_RANGE_UNIT_TOLERANCE;
     let [full, none] = [1.0 - COLOR_RANGE_SOFTNESS, 1.0 + COLOR_RANGE_SOFTNESS].map(|f| f * reach);
+    let none_sq = none * none;
+    let target_hue_conf = smoothstep(0.02, 0.08, target.saturation);
+    let inv_target_sat = 1.0 / (target.saturation + COLOR_RANGE_SATURATION_OFFSET);
+    let inv_l_unit = 1.0 / COLOR_RANGE_LIGHTNESS_UNIT;
+    let inv_s_unit = 1.0 / COLOR_RANGE_SATURATION_UNIT;
+    let inv_h_unit = 1.0 / COLOR_RANGE_HUE_UNIT;
     let edge = raster_edge(width, source);
-    let mut lab = sample_rgb(width, height, source, srgb_to_oklab);
+    let lut = srgb_decode_lut();
+    let mut lab = sample_rgb(width, height, source, |rgb| fast_srgb_to_oklab(lut, rgb));
     let lightness: Vec<f32> = lab.par_iter().map(|color| color[0]).collect();
     smooth_for_classification(&mut lab, width as usize, height as usize, edge);
     let mut coverage: Vec<f32> = lab
         .par_iter()
-        .map(|&color| {
-            let distance = target.distance(&RangeColor::from_oklab(color));
-            1.0 - smoothstep(full, none, distance)
+        .map(|&[l, a, b]| {
+            let dl = (l - target.lightness) * inv_l_unit;
+            let dl2 = dl * dl;
+            if dl2 >= none_sq {
+                return 0.0;
+            }
+            let chroma = (a * a + b * b).sqrt();
+            let saturation = chroma / l.max(COLOR_RANGE_LIGHTNESS_FLOOR);
+            let ds =
+                ((saturation + COLOR_RANGE_SATURATION_OFFSET) * inv_target_sat).ln() * inv_s_unit;
+            let ls2 = dl2 + ds * ds;
+            if ls2 >= none_sq {
+                return 0.0;
+            }
+            let hue_conf = target_hue_conf * smoothstep(0.0, 0.06, saturation);
+            let dh = if hue_conf > 0.0 && chroma > 1e-6 {
+                let inv_c = 1.0 / chroma;
+                let hx = a * inv_c;
+                let hy = b * inv_c;
+                let angle = (target.hue[0] * hy - target.hue[1] * hx)
+                    .atan2(target.hue[0] * hx + target.hue[1] * hy)
+                    .abs();
+                angle * inv_h_unit * hue_conf
+            } else {
+                0.0
+            };
+            let dist_sq = ls2 + dh * dh;
+            if dist_sq >= none_sq {
+                return 0.0;
+            }
+            1.0 - smoothstep(full, none, dist_sq.sqrt())
         })
         .collect();
     drop(lab);
@@ -574,25 +681,6 @@ impl RangeColor {
             saturation: chroma / lightness.max(COLOR_RANGE_LIGHTNESS_FLOOR),
             hue,
         }
-    }
-
-    /// Distance of `other` from this sampled colour; distance 1 is half
-    /// selected at [`COLOR_RANGE_UNIT_TOLERANCE`]. Hue counts only where both
-    /// colours have one: a nearly neutral colour is told apart by its
-    /// saturation instead.
-    fn distance(&self, other: &Self) -> f32 {
-        let hue_angle = (self.hue[0] * other.hue[1] - self.hue[1] * other.hue[0])
-            .atan2(self.hue[0] * other.hue[0] + self.hue[1] * other.hue[1])
-            .abs();
-        let hue_confidence =
-            smoothstep(0.02, 0.08, self.saturation) * smoothstep(0.0, 0.06, other.saturation);
-        let hue = hue_angle / COLOR_RANGE_HUE_UNIT * hue_confidence;
-        let saturation = ((other.saturation + COLOR_RANGE_SATURATION_OFFSET)
-            / (self.saturation + COLOR_RANGE_SATURATION_OFFSET))
-            .ln()
-            / COLOR_RANGE_SATURATION_UNIT;
-        let lightness = (other.lightness - self.lightness) / COLOR_RANGE_LIGHTNESS_UNIT;
-        (hue * hue + saturation * saturation + lightness * lightness).sqrt()
     }
 }
 

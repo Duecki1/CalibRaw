@@ -94,7 +94,8 @@ fn light_shafts_flat_path_energy(
     spread: f32,
     softness: f32,
 ) -> f32 {
-    if Common::mask_point_color_meta(mask_index).z == 0xffffffffu { return 1.0; }
+    let layer = Common::mask_point_color_meta(mask_index).z;
+    if layer == 0xffffffffu { return 1.0; }
     let radial_pixels = (output_uv - source_uv) * full_size;
     let radial_length = length(radial_pixels);
     let path = source_uv - output_uv;
@@ -111,25 +112,61 @@ fn light_shafts_flat_path_energy(
     let perpendicular = vec2<f32>(-radial_pixels.y, radial_pixels.x) / max(radial_length, 1.0);
     let cone_slope = tan(radians(spread * 0.5));
     let atlas_size = vec2<f32>(textureDimensions(SceneAdjustments::full_image_mask_tex));
+    let half_texel = vec2<f32>(0.5) / atlas_size;
+    let max_uv = vec2<f32>(1.0) - half_texel;
     let path_texels = length(path * visible_end * atlas_size);
     let tap_count = u32(clamp(ceil(path_texels), 32.0, 192.0));
+    let inv_taps = 1.0 / f32(tap_count);
+    let side_base = perpendicular * (radial_length * cone_slope * 0.25) / full_size;
+    let side_blend = softness * 0.55;
+    let sample_sides = side_blend > 1e-6 && cone_slope > 1e-6;
+    let mask_layer = i32(layer);
+    let step_angle = LIGHT_SHAFTS_FLAT_PI * inv_taps;
+    let cos_step = cos(step_angle);
+    let sin_step = sin(step_angle);
+    var sin_t = sin(0.5 * step_angle);
+    var cos_t = cos(0.5 * step_angle);
     var energy = 0.0;
     var weights = 0.0;
     // Integrate source coverage along the visible path, emphasizing its source
     // end. Midpoint taps and an analytic frame intersection avoid edge bands.
     for (var tap = 0u; tap < 192u; tap = tap + 1u) {
         if tap >= tap_count { break; }
-        let t = (f32(tap) + 0.5) / f32(tap_count);
+        let t = (f32(tap) + 0.5) * inv_taps;
         let progress = visible_end * t;
-        let base_uv = mix(output_uv, source_uv, progress);
-        let side = perpendicular * radial_length * (1.0 - progress)
-            * cone_slope * sin(LIGHT_SHAFTS_FLAT_PI * t) * 0.25 / full_size;
-        let center = SceneAdjustments::full_image_mask_weight(base_uv, mask_index);
-        let sides = 0.5 * (SceneAdjustments::full_image_mask_weight(base_uv - side, mask_index)
-            + SceneAdjustments::full_image_mask_weight(base_uv + side, mask_index));
+        let base_uv = output_uv + path * progress;
+        let center = textureSampleLevel(
+            SceneAdjustments::full_image_mask_tex,
+            SceneAdjustments::local_mask_sampler,
+            clamp(base_uv, half_texel, max_uv),
+            mask_layer,
+            0.0,
+        ).x;
+        var sample_val = center;
+        if sample_sides {
+            let side = side_base * ((1.0 - progress) * sin_t);
+            let s0 = textureSampleLevel(
+                SceneAdjustments::full_image_mask_tex,
+                SceneAdjustments::local_mask_sampler,
+                clamp(base_uv - side, half_texel, max_uv),
+                mask_layer,
+                0.0,
+            ).x;
+            let s1 = textureSampleLevel(
+                SceneAdjustments::full_image_mask_tex,
+                SceneAdjustments::local_mask_sampler,
+                clamp(base_uv + side, half_texel, max_uv),
+                mask_layer,
+                0.0,
+            ).x;
+            sample_val = mix(center, 0.5 * (s0 + s1), side_blend);
+        }
         let weight = 0.35 + t * t * 1.65;
-        energy += mix(center, sides, softness * 0.55) * weight;
+        energy += sample_val * weight;
         weights += weight;
+        let next_sin = sin_t * cos_step + cos_t * sin_step;
+        cos_t = cos_t * cos_step - sin_t * sin_step;
+        sin_t = next_sin;
     }
     return energy / weights;
 }

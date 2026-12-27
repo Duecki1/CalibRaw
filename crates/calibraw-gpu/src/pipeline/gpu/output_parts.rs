@@ -118,6 +118,10 @@ pub(super) enum OutputStart {
     Scene,
     Creative {
         input_in_tex2: bool,
+        /// True when the StyledGlow near pyramid and map from the previous
+        /// render are still valid (neither creative input, Glow slots, their
+        /// masks, nor required Shape tier changed).
+        styled_glow_fresh: bool,
     },
     View {
         input_in_tex2: bool,
@@ -301,6 +305,41 @@ impl OutputInputs {
             })
     }
 
+    /// Whether the Glow pyramids built for `self` remain valid for `next` when
+    /// the Scene part (and thus the creative input texture) did not change.
+    fn same_styled_glow_inputs(&self, next: &Self, dirty_layers: &[bool; MAX_LOCAL_MASKS]) -> bool {
+        if self.effects.glow_diffusion[1..] != next.effects.glow_diffusion[1..]
+            || self.styled_glow_map != next.styled_glow_map
+        {
+            return false;
+        }
+        let mut last_glows = self
+            .slots
+            .iter()
+            .filter(|slot| styled_glow::is_styled_glow(slot));
+        let mut next_glows = next
+            .slots
+            .iter()
+            .filter(|slot| styled_glow::is_styled_glow(slot));
+        loop {
+            match (last_glows.next(), next_glows.next()) {
+                (Some(a), Some(b)) => {
+                    if !bytes_equal(a, b) {
+                        return false;
+                    }
+                    if dirty_layers
+                        .get(b.point_color_meta[2] as usize)
+                        .is_some_and(|dirty| *dirty)
+                    {
+                        return false;
+                    }
+                }
+                (None, None) => return true,
+                _ => return false,
+            }
+        }
+    }
+
     /// The first part that reads one of `layers` of the mask atlases: that of
     /// the first active slot masked by one. `None` when no active slot reads
     /// them, as inactive slots skip their mask.
@@ -370,6 +409,7 @@ impl OutputResume {
             inputs: last,
             textures,
             tiers,
+            styled_glow_tier,
         }) = &self.last
         else {
             return OutputStart::Scene;
@@ -385,9 +425,18 @@ impl OutputResume {
         .unwrap_or(OutputPart::Scene);
         match part {
             OutputPart::Scene => OutputStart::Scene,
-            OutputPart::Creative => OutputStart::Creative {
-                input_in_tex2: textures.creative_input_in_tex2,
-            },
+            OutputPart::Creative => {
+                let tier_ok = !styled_glow::styled_glow_shapes_of(next.slots.iter())
+                    || *styled_glow_tier == RenderTier::Final
+                    || next.render_tier == RenderTier::Draft;
+                let styled_glow_fresh = tier_ok
+                    && next.slots.iter().any(styled_glow::is_styled_glow)
+                    && last.same_styled_glow_inputs(next, &self.dirty_layers);
+                OutputStart::Creative {
+                    input_in_tex2: textures.creative_input_in_tex2,
+                    styled_glow_fresh,
+                }
+            }
             OutputPart::View => OutputStart::View {
                 input_in_tex2: textures.view_input_in_tex2,
                 creative_input_in_tex2: textures.creative_input_in_tex2,
@@ -405,14 +454,27 @@ impl OutputResume {
         textures: OutputTextures,
     ) {
         let kept = self.last.as_ref().map(|last| last.tiers);
+        let kept_glow_tier = self.last.as_ref().map(|last| last.styled_glow_tier);
         let tiers = OutputPart::ALL.map(|part| match kept {
             Some(kept) if part < start.part() => kept[part as usize],
             _ => inputs.render_tier,
         });
+        let styled_glow_tier = match (start, kept_glow_tier) {
+            (OutputStart::View { .. }, Some(tier))
+            | (
+                OutputStart::Creative {
+                    styled_glow_fresh: true,
+                    ..
+                },
+                Some(tier),
+            ) => tier,
+            _ => inputs.render_tier,
+        };
         self.last = Some(LastRender {
             inputs,
             textures,
             tiers,
+            styled_glow_tier,
         });
         self.dirty_layers = [false; MAX_LOCAL_MASKS];
     }
@@ -439,6 +501,9 @@ struct LastRender {
     textures: OutputTextures,
     /// The tier each part's result was rendered in.
     tiers: PartTiers,
+    /// The tier StyledGlow was last built in (preserved across Creative drags
+    /// that reuse the Glow pyramids).
+    styled_glow_tier: RenderTier,
 }
 
 /// A build of something other pipelines read: a number no other build of any

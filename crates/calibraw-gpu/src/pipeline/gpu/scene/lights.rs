@@ -23,12 +23,12 @@
 //! drawn: no surface lies in their direction, so no receiver reads them.
 
 use super::super::shader_manager::ShaderManager;
-use super::super::work::{RowDraw, WorkEncoder};
+use super::super::work::{ShadowFaceDraw, WorkEncoder};
 use super::super::RenderTier;
 use super::super::{
     buffer_entry, create_bind_group, create_bind_group_layout, create_gpu_buffer,
-    gpu_working_set_limit_bytes, shaders, storage_texture_entry, texture_size,
-    GpuBudgetReservation,
+    gpu_working_set_limit_bytes, shaders, storage_buffer_entry, storage_texture_entry,
+    texture_size, GpuBudgetReservation,
 };
 use super::program::{SceneBands, SceneProgram};
 use super::{SceneBake, FULL_BAKE_BUDGET};
@@ -43,8 +43,12 @@ pub(in crate::pipeline::gpu) const SCENE_SHADOW_LIGHTS: usize = 8;
 const LIGHTS_PER_GROUP: usize = 4;
 const VISIBILITY_GROUPS: usize = SCENE_SHADOW_LIGHTS / LIGHTS_PER_GROUP;
 const CUBE_FACES: u32 = 6;
-/// `SCENE_VERTICES_PER_TRIANGLE` in shadow_raster.wgsl.
-pub(in crate::pipeline::gpu) const VERTICES_PER_TRIANGLE: u32 = 6;
+/// Byte size of `SceneMeshIndirect` in `shadow_raster.wgsl`.
+pub(in crate::pipeline::gpu) const SCENE_MESH_INDIRECT_BYTES: u64 = 48;
+/// Byte offset of the wall `DrawIndirectArgs` inside `SceneMeshIndirect`.
+const SCENE_MESH_WALL_INDIRECT_OFFSET: u64 = 32;
+/// Initial indirect draw buffer bytes: surface `instance_count = 1`, wall `vertex_count = 6`.
+const SCENE_MESH_INDIRECT_INIT: [u32; 12] = [0, 1, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0];
 const CUBE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const MESH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const VISIBILITY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -224,6 +228,66 @@ struct VisibilityKey {
     taps: [u32; 2],
 }
 
+/// Compacted surface index buffer, silhouette wall buffer and indirect draw
+/// arguments for one shadow mesh level (`shadow_raster.wgsl`).
+struct CompactedMeshLevel {
+    indices: wgpu::Buffer,
+    walls: wgpu::Buffer,
+    indirect: wgpu::Buffer,
+}
+
+impl CompactedMeshLevel {
+    fn bytes([width, height]: [u32; 2]) -> u64 {
+        let max_tris = 2u64
+            * u64::from(width.saturating_sub(1).max(1))
+            * u64::from(height.saturating_sub(1).max(1));
+        max_tris * 3 * 4 + max_tris * 4 + SCENE_MESH_INDIRECT_BYTES
+    }
+
+    fn new(device: &wgpu::Device, [width, height]: [u32; 2], level: u32) -> Self {
+        let max_tris = 2u64
+            * u64::from(width.saturating_sub(1).max(1))
+            * u64::from(height.saturating_sub(1).max(1));
+        let indices = create_gpu_buffer(
+            device,
+            if level == 0 {
+                "calibraw scene shadow indices L0"
+            } else {
+                "calibraw scene shadow indices L1"
+            },
+            max_tris * 3 * 4,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDEX,
+        );
+        let walls = create_gpu_buffer(
+            device,
+            if level == 0 {
+                "calibraw scene shadow walls L0"
+            } else {
+                "calibraw scene shadow walls L1"
+            },
+            max_tris * 4,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
+        );
+        let indirect = create_gpu_buffer(
+            device,
+            if level == 0 {
+                "calibraw scene shadow indirect L0"
+            } else {
+                "calibraw scene shadow indirect L1"
+            },
+            SCENE_MESH_INDIRECT_BYTES,
+            wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_DST,
+        );
+        Self {
+            indices,
+            walls,
+            indirect,
+        }
+    }
+}
+
 /// The light bake's resources and what they hold.
 pub(super) struct SceneLightBake {
     /// Cube layers, six per light, for this many lights.
@@ -232,6 +296,8 @@ pub(super) struct SceneLightBake {
     cubes: wgpu::Texture,
     /// The visible surface's depth (shadow_raster.wgsl), two levels.
     mesh: wgpu::Texture,
+    /// Compacted geometry for mesh level 0 (Final) and level 1 (Draft).
+    compacted: [CompactedMeshLevel; 2],
     /// Two layers per group (visibility.wgsl).
     visibility: wgpu::Texture,
     uniforms: wgpu::Buffer,
@@ -248,12 +314,15 @@ pub(super) struct SceneLightBake {
 impl SceneLightBake {
     fn new(device: &wgpu::Device, size: [u32; 2], capacity: usize) -> Result<Self> {
         let [width, height] = size;
+        let half_size = size.map(|edge| (edge >> 1).max(1));
         let face_texels = RenderTier::Final.face_texels();
         let texels = u64::from(width) * u64::from(height);
         let cube_layers = CUBE_FACES * capacity as u32;
         let groups = capacity.div_ceil(LIGHTS_PER_GROUP) as u32;
         let bytes = u64::from(face_texels).pow(2) * 4 * u64::from(cube_layers)
             + texels * 4 * 5 / 4
+            + CompactedMeshLevel::bytes(size)
+            + CompactedMeshLevel::bytes(half_size)
             + texels * 4 * 2 * u64::from(groups);
         let reservation = GpuBudgetReservation::acquire_bytes(device, "scene light bake", bytes)?;
         let cubes = device.create_texture(&wgpu::TextureDescriptor {
@@ -280,6 +349,10 @@ impl SceneLightBake {
             usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
+        let compacted = [
+            CompactedMeshLevel::new(device, size, 0),
+            CompactedMeshLevel::new(device, half_size, 1),
+        ];
         let visibility = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("calibraw scene visibility"),
             size: wgpu::Extent3d {
@@ -315,6 +388,7 @@ impl SceneLightBake {
             face_texels,
             cubes,
             mesh,
+            compacted,
             visibility,
             uniforms,
             group_uniforms,
@@ -351,10 +425,17 @@ impl SceneLightBake {
 pub(in crate::pipeline::gpu) struct SceneLightPrograms {
     mesh_prepare: SceneProgram,
     mesh_reduce: SceneProgram,
+    mesh_compact: SceneProgram,
     visibility: SceneProgram,
     air: SceneProgram,
-    raster: wgpu::RenderPipeline,
+    raster_surface: wgpu::RenderPipeline,
+    raster_wall: wgpu::RenderPipeline,
     raster_layout: wgpu::BindGroupLayout,
+    /// Dynamic uniform table of `[channel, face, 0, 0]` for every light/face.
+    draw_uniforms: wgpu::Buffer,
+    draw_uniform_stride: u32,
+    /// Template copied into `CompactedMeshLevel::indirect` before compaction.
+    indirect_init: wgpu::Buffer,
     compare: wgpu::Sampler,
 }
 
@@ -377,6 +458,10 @@ mod binding {
     pub(super) const GROUP: u32 = 111;
     pub(super) const AIR: u32 = 115;
     pub(super) const AIR_OUT: u32 = 116;
+    pub(super) const SHADOW_DRAW: u32 = 137;
+    pub(super) const MESH_INDICES: u32 = 138;
+    pub(super) const MESH_WALLS: u32 = 139;
+    pub(super) const MESH_INDIRECT: u32 = 140;
 }
 
 /// The air light's texture format (air_light.wgsl).
@@ -457,6 +542,17 @@ impl SceneLightPrograms {
                     MESH_FORMAT,
                     wgpu::StorageTextureAccess::WriteOnly,
                 ),
+            ],
+        );
+        let mesh_compact = program(
+            &raster_module,
+            "compact_scene_shadow_mesh",
+            &[
+                uniform(binding::BAKE_UNIFORMS, compute),
+                float_texture(binding::MESH, false, compute),
+                storage_buffer_entry(binding::MESH_INDICES, false),
+                storage_buffer_entry(binding::MESH_WALLS, false),
+                storage_buffer_entry(binding::MESH_INDIRECT, false),
             ],
         );
         // Sky texels receive no light and return early.
@@ -547,6 +643,16 @@ impl SceneLightPrograms {
                 uniform(binding::BAKE_UNIFORMS, vertex),
                 uniform(binding::LIGHTS, vertex),
                 float_texture(binding::MESH, false, vertex),
+                wgpu::BindGroupLayoutEntry {
+                    binding: binding::SHADOW_DRAW,
+                    visibility: vertex,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: wgpu::BufferSize::new(16),
+                    },
+                    count: None,
+                },
             ],
         );
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -554,12 +660,20 @@ impl SceneLightPrograms {
             bind_group_layouts: &[Some(&raster_layout)],
             immediate_size: 0,
         });
-        let raster = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("scene shadow raster"),
+        let depth_stencil = Some(wgpu::DepthStencilState {
+            format: CUBE_FORMAT,
+            depth_write_enabled: Some(true),
+            // Reversed depth: nearer is larger.
+            depth_compare: Some(wgpu::CompareFunction::Greater),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        });
+        let raster_surface = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("scene shadow raster surface"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &raster_module,
-                entry_point: Some("scene_shadow_vertex"),
+                entry_point: Some("scene_shadow_surface_vertex"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers: &[],
             },
@@ -568,19 +682,60 @@ impl SceneLightPrograms {
                 cull_mode: None,
                 ..Default::default()
             },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: CUBE_FORMAT,
-                depth_write_enabled: Some(true),
-                // Reversed depth: nearer is larger.
-                depth_compare: Some(wgpu::CompareFunction::Greater),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
+            depth_stencil: depth_stencil.clone(),
             multisample: wgpu::MultisampleState::default(),
             fragment: None,
             multiview_mask: None,
             cache,
         });
+        const WALL_ATTRS: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Uint32];
+        let raster_wall = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("scene shadow raster walls"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &raster_module,
+                entry_point: Some("scene_shadow_wall_vertex"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 4,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &WALL_ATTRS,
+                })],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: None,
+            multiview_mask: None,
+            cache,
+        });
+        let draw_uniform_stride = device.limits().min_uniform_buffer_offset_alignment.max(16);
+        let draw_entries = SCENE_SHADOW_LIGHTS * CUBE_FACES as usize;
+        let mut draw_bytes = vec![0u8; draw_entries * draw_uniform_stride as usize];
+        for channel in 0..SCENE_SHADOW_LIGHTS {
+            for face in 0..CUBE_FACES as usize {
+                let idx = channel * CUBE_FACES as usize + face;
+                let offset = idx * draw_uniform_stride as usize;
+                let data = [channel as u32, face as u32, 0u32, 0u32];
+                draw_bytes[offset..offset + 16].copy_from_slice(bytemuck::bytes_of(&data));
+            }
+        }
+        let draw_uniforms = super::create_initialized_buffer(
+            device,
+            "calibraw scene shadow draw params",
+            &draw_bytes,
+            wgpu::BufferUsages::UNIFORM,
+        );
+        let indirect_init = super::create_initialized_buffer(
+            device,
+            "calibraw scene shadow indirect init",
+            bytemuck::bytes_of(&SCENE_MESH_INDIRECT_INIT),
+            wgpu::BufferUsages::COPY_SRC,
+        );
         let compare = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("calibraw scene shadow compare"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -594,10 +749,15 @@ impl SceneLightPrograms {
         Ok(Self {
             mesh_prepare,
             mesh_reduce,
+            mesh_compact,
             visibility,
             air,
-            raster,
+            raster_surface,
+            raster_wall,
             raster_layout,
+            draw_uniforms,
+            draw_uniform_stride,
+            indirect_init,
             compare,
         })
     }
@@ -863,6 +1023,7 @@ fn encode_mesh(
 ) {
     let level0 = lights.mesh_view(Some(0));
     let level1 = lights.mesh_view(Some(1));
+    let half_size = bake.size.map(|edge| (edge >> 1).max(1));
     programs.mesh_prepare.dispatch(
         device,
         encoder,
@@ -883,8 +1044,39 @@ fn encode_mesh(
             entry(binding::MESH, view(&level0)),
             entry(binding::MESH_OUT, view(&level1)),
         ],
-        bake.size.map(|edge| (edge >> 1).max(1)),
+        half_size,
     );
+    for (level_idx, (level_view, level_size)) in [(&level0, bake.size), (&level1, half_size)]
+        .into_iter()
+        .enumerate()
+    {
+        let compacted = &lights.compacted[level_idx];
+        encoder.copy_buffer_to_buffer(
+            &programs.indirect_init,
+            0,
+            &compacted.indirect,
+            0,
+            SCENE_MESH_INDIRECT_BYTES,
+        );
+        let quads = level_size.map(|edge| edge.saturating_sub(1));
+        if quads[0] > 0 && quads[1] > 0 {
+            programs.mesh_compact.dispatch(
+                device,
+                encoder,
+                &[
+                    entry(binding::BAKE_UNIFORMS, bake.uniforms.as_entire_binding()),
+                    entry(binding::MESH, view(level_view)),
+                    entry(binding::MESH_INDICES, compacted.indices.as_entire_binding()),
+                    entry(binding::MESH_WALLS, compacted.walls.as_entire_binding()),
+                    entry(
+                        binding::MESH_INDIRECT,
+                        compacted.indirect.as_entire_binding(),
+                    ),
+                ],
+                quads,
+            );
+        }
+    }
 }
 
 /// One light's cube to draw.
@@ -911,7 +1103,7 @@ fn encode_cube(
         face_texels,
         mesh_level,
     } = *draw;
-    let mesh = lights.mesh_view(None);
+    let mesh = lights.mesh_view(Some(mesh_level));
     let bind_group = create_bind_group(
         device,
         "scene shadow raster",
@@ -920,30 +1112,40 @@ fn encode_cube(
             entry(binding::BAKE_UNIFORMS, bake.uniforms.as_entire_binding()),
             entry(binding::LIGHTS, lights.uniforms.as_entire_binding()),
             entry(binding::MESH, view(&mesh)),
+            entry(
+                binding::SHADOW_DRAW,
+                wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &programs.draw_uniforms,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(16),
+                }),
+            ),
         ],
     );
     let [width, height] = bake.size.map(|edge| (edge >> mesh_level).max(1));
-    // Two triangles per quad of texels, six vertices each, row by row
-    // (shadow_raster.wgsl).
-    let row_vertices = 2 * VERTICES_PER_TRIANGLE * width.saturating_sub(1);
-    let rows = height.saturating_sub(1);
+    let quads = u64::from(width.saturating_sub(1)) * u64::from(height.saturating_sub(1));
+    let compacted = &lights.compacted[usize::from(mesh_level != 0)];
     for face in 0..CUBE_FACES {
         let instance = CUBE_FACES * channel as u32 + face;
         let target =
             SceneLightBake::layer_view(&lights.cubes, instance, "calibraw scene shadow face");
-        if !faces[face as usize] || rows == 0 || row_vertices == 0 {
+        if !faces[face as usize] || quads == 0 {
             clear_face(encoder, &target);
             continue;
         }
-        encoder.draw_rows(&RowDraw {
-            label: "scene_shadow_vertex",
-            pipeline: &programs.raster,
+        encoder.draw_shadow_face(&ShadowFaceDraw {
+            label: "scene_shadow_raster",
+            surface_pipeline: &programs.raster_surface,
+            wall_pipeline: &programs.raster_wall,
             bind_group: &bind_group,
+            draw_uniform_offset: instance * programs.draw_uniform_stride,
+            indices: &compacted.indices,
+            walls: &compacted.walls,
+            indirect: &compacted.indirect,
+            wall_indirect_offset: SCENE_MESH_WALL_INDIRECT_OFFSET,
             target: &target,
             viewport: face_texels,
-            rows,
-            row_vertices,
-            instance,
+            cost_units: quads,
         });
     }
 }

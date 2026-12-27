@@ -542,6 +542,7 @@ pub(in crate::pipeline::gpu) fn create_bind_group_layouts(
         )
     });
 
+    let work_filterable = work_format == wgpu::TextureFormat::Rgba16Float;
     let bgl_adjust_effects =
         reused_layout(plan.adjustment_effects_pass_index).unwrap_or_else(|| {
             create_bind_group_layout(
@@ -549,7 +550,12 @@ pub(in crate::pipeline::gpu) fn create_bind_group_layouts(
                 "bgl scene presence and color",
                 &[
                     buffer_entry(0),
-                    texture_entry(22, wgpu::TextureSampleType::Float { filterable: false }),
+                    texture_entry(
+                        22,
+                        wgpu::TextureSampleType::Float {
+                            filterable: work_filterable,
+                        },
+                    ),
                     storage_texture_entry(23, work_format, wgpu::StorageTextureAccess::WriteOnly),
                     texture_entry(50, wgpu::TextureSampleType::Float { filterable: false }),
                     texture_array_entry(27, wgpu::TextureSampleType::Float { filterable: true }),
@@ -623,7 +629,12 @@ pub(in crate::pipeline::gpu) fn create_bind_group_layouts(
                 &[
                     buffer_entry(0),
                     texture_entry(11, wgpu::TextureSampleType::Float { filterable: false }),
-                    texture_entry(24, wgpu::TextureSampleType::Float { filterable: false }),
+                    texture_entry(
+                        24,
+                        wgpu::TextureSampleType::Float {
+                            filterable: work_filterable,
+                        },
+                    ),
                     storage_texture_entry(25, work_format, wgpu::StorageTextureAccess::WriteOnly),
                     texture_entry(30, wgpu::TextureSampleType::Float { filterable: false }),
                     texture_array_entry(27, wgpu::TextureSampleType::Float { filterable: true }),

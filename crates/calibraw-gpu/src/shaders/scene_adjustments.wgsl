@@ -166,6 +166,27 @@ fn adjustment_base_at(pos: vec2<i32>) -> vec3<f32> {
     return DetailCapture::adjustment_base_at(pos);
 }
 
+fn adjustment_base_linear_at(pos: vec2<f32>) -> vec3<f32> {
+#ifdef WORK_FILTERABLE
+    let size = vec2<f32>(textureDimensions(DetailCapture::adjustment_base_tex));
+    let uv = (pos + vec2<f32>(0.5)) / size;
+    return textureSampleLevel(
+        DetailCapture::adjustment_base_tex,
+        local_mask_sampler,
+        uv,
+        0.0,
+    ).rgb;
+#else
+    let base = vec2<i32>(floor(pos));
+    let f = pos - vec2<f32>(base);
+    return mix(
+        mix(adjustment_base_at(base), adjustment_base_at(base + vec2<i32>(1, 0)), f.x),
+        mix(adjustment_base_at(base + vec2<i32>(0, 1)), adjustment_base_at(base + vec2<i32>(1, 1)), f.x),
+        f.y,
+    );
+#endif
+}
+
 fn local_effects_at(pos: vec2<i32>) -> vec3<f32> {
     return textureLoad(local_effects_tex, Common::clamp_pos(pos), 0).xyz;
 }

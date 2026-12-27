@@ -1,14 +1,12 @@
 //! The EXIF of the camera RAW containers kamadak-exif does not recognize: Canon
-//! CR3, Fujifilm RAF, Panasonic RW2 and Olympus ORF. All of them keep it near the
-//! start of the file, so the sensor data is never read.
+//! CR3, Fujifilm RAF, Panasonic RW2 and Olympus ORF. All but ORF keep it near the
+//! start of the file, so no more than that is read.
 
+use super::{MAX_EXIF_SCAN_BYTES, TIFF_HEAD_BYTES};
 use anyhow::{Context, Result};
 use exif::{Context as ExifContext, Exif, Field, In, Rational, Reader, Tag, Value};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-
-/// How much of a file is searched for its directories.
-const HEAD_BYTES: u64 = 1 << 20;
 
 /// How much of an embedded JPEG is read. Its EXIF is one segment of at most 64 KiB
 /// ahead of the image data.
@@ -54,7 +52,7 @@ fn raf_fields(file: &mut File) -> Result<Vec<Field>> {
 }
 
 fn rw2_fields(file: &mut File) -> Result<Vec<Field>> {
-    let head = read_at(file, 0, HEAD_BYTES)?;
+    let head = read_at(file, 0, TIFF_HEAD_BYTES)?;
     let offset = rw2_jpeg_offset(&head).context("RW2 embeds no JPEG")?;
     jpeg_fields(file, offset)
 }
@@ -72,23 +70,38 @@ fn rw2_jpeg_offset(head: &[u8]) -> Option<u32> {
     long(&entry[8..])
 }
 
-/// An ORF is a TIFF with a magic number of its own (ExifTool's `DoProcessTIFF`). Its
-/// maker note, which CalibRaw does not carry, may run past the head.
+/// Like a TIFF, an ORF is read whole when its head does not hold all of its fields:
+/// the maker note can take more than a megabyte, and programs that add a location
+/// write its directory after it.
 fn orf_fields(file: &mut File) -> Result<Vec<Field>> {
-    let mut head = read_at(file, 0, HEAD_BYTES)?;
-    let magic = if head.starts_with(b"II") {
+    let head = orf_as_tiff(file, TIFF_HEAD_BYTES)?;
+    let exif = match Reader::new().read_raw(head) {
+        Ok(exif) => exif,
+        Err(_) => parse_tiff(orf_as_tiff(file, MAX_EXIF_SCAN_BYTES)?)?,
+    };
+    Ok(exif.fields().cloned().collect())
+}
+
+/// Up to `length` bytes of an ORF, which is a TIFF but for its magic number
+/// (ExifTool's `DoProcessTIFF`), with that of a TIFF.
+fn orf_as_tiff(file: &mut File, length: u64) -> Result<Vec<u8>> {
+    let mut bytes = read_at(file, 0, length)?;
+    let magic = if bytes.starts_with(b"II") {
         42u16.to_le_bytes()
     } else {
         42u16.to_be_bytes()
     };
-    head[2..4].copy_from_slice(&magic);
-    Ok(parse_tiff(head)?.fields().cloned().collect())
+    bytes
+        .get_mut(2..4)
+        .context("ORF is truncated")?
+        .copy_from_slice(&magic);
+    Ok(bytes)
 }
 
 /// A CR3 keeps each EXIF directory in a box of its own, as the first directory of a
 /// TIFF (<https://github.com/lclevy/canon_cr3>).
 fn cr3_fields(file: &mut File) -> Result<Vec<Field>> {
-    let head = read_at(file, 0, HEAD_BYTES)?;
+    let head = read_at(file, 0, TIFF_HEAD_BYTES)?;
     let metadata = boxes(&head)
         .find(|(kind, _)| kind == b"moov")
         .and_then(|(_, moov)| {

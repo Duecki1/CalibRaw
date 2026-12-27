@@ -14,7 +14,8 @@ fn mask_motion_blur_at(pos: vec2<i32>, params: MaskEffectParams, mask: MaskBlurC
     for (var index = 0u; index < 432u; index += 1u) {
         if index >= sample_count { break; }
         let unit = (f32(index) + 0.5) / f32(sample_count) - 0.5;
-        let weight = 1.0 - 0.4 * pow(abs(unit) * 2.0, 4.0);
+        let u2 = (unit * 2.0) * (unit * 2.0);
+        let weight = 1.0 - 0.4 * (u2 * u2);
         let tap = vec2<f32>(pos) + direction * (unit * distance);
         let masked = weight * mask_blur_tap_weight(mask, tap);
         sum += mask_effect_source_linear_at(tap) * masked;

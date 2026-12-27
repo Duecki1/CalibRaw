@@ -86,30 +86,47 @@ fn signed_cuberoot(value: f32) -> f32 {
     return sign(value) * pow(abs(value), 1.0 / 3.0);
 }
 
+fn signed_cuberoot3(value: vec3<f32>) -> vec3<f32> {
+    return sign(value) * pow(abs(value), vec3<f32>(1.0 / 3.0));
+}
+
+// Product of SRGB_TO_OKLAB_LMS * Common::REC2020_TO_SRGB.
+const REC2020_TO_OKLAB_LMS: mat3x3<f32> = mat3x3<f32>(
+    vec3<f32>( 0.61675577,  0.26513304,  0.10010260),
+    vec3<f32>( 0.36019842,  0.63583938,  0.20390653),
+    vec3<f32>( 0.02304581,  0.09902759,  0.69599087),
+);
+
+// Product of Common::SRGB_TO_REC2020 * OKLAB_LMS_TO_SRGB.
+const OKLAB_LMS_TO_REC2020: mat3x3<f32> = mat3x3<f32>(
+    vec3<f32>( 2.13990680, -0.88473582, -0.04857391),
+    vec3<f32>(-1.24638965,  2.16323097, -0.45450306),
+    vec3<f32>( 0.10648285, -0.27849515,  1.50307697),
+);
+
+const OKLAB_LMS_ROOT_TO_LAB: mat3x3<f32> = mat3x3<f32>(
+    vec3<f32>( 0.21045426,  1.97799850,  0.02590404),
+    vec3<f32>( 0.79361779, -2.42859221,  0.78277177),
+    vec3<f32>(-0.00407205,  0.45059371, -0.80867577),
+);
+
+const OKLAB_LAB_TO_LMS_ROOT: mat3x3<f32> = mat3x3<f32>(
+    vec3<f32>(1.0, 1.0, 1.0),
+    vec3<f32>(0.39633778, -0.10556135, -0.08948418),
+    vec3<f32>(0.21580376, -0.06385417, -1.29148555),
+);
+
 fn linear_srgb_to_oklab(rgb: vec3<f32>) -> vec3<f32> {
     let lms = mat3x3<f32>(
         vec3<f32>(0.41222147, 0.21190350, 0.08830246),
         vec3<f32>(0.53633254, 0.68069955, 0.28171884),
         vec3<f32>(0.05144599, 0.10739696, 0.62997870),
     ) * rgb;
-    let root = vec3<f32>(
-        signed_cuberoot(lms.x),
-        signed_cuberoot(lms.y),
-        signed_cuberoot(lms.z),
-    );
-    return mat3x3<f32>(
-        vec3<f32>( 0.21045426,  1.97799850,  0.02590404),
-        vec3<f32>( 0.79361779, -2.42859221,  0.78277177),
-        vec3<f32>(-0.00407205,  0.45059371, -0.80867577),
-    ) * root;
+    return OKLAB_LMS_ROOT_TO_LAB * signed_cuberoot3(lms);
 }
 
 fn oklab_to_linear_srgb(lab: vec3<f32>) -> vec3<f32> {
-    let root = mat3x3<f32>(
-        vec3<f32>(1.0, 1.0, 1.0),
-        vec3<f32>(0.39633778, -0.10556135, -0.08948418),
-        vec3<f32>(0.21580376, -0.06385417, -1.29148555),
-    ) * lab;
+    let root = OKLAB_LAB_TO_LMS_ROOT * lab;
     let lms = root * root * root;
     return mat3x3<f32>(
         vec3<f32>( 4.07674166, -1.26843800, -0.00419609),
@@ -119,11 +136,12 @@ fn oklab_to_linear_srgb(lab: vec3<f32>) -> vec3<f32> {
 }
 
 fn rec2020_from_oklab(lab: vec3<f32>) -> vec3<f32> {
-    return Common::SRGB_TO_REC2020 * oklab_to_linear_srgb(lab);
+    let root = OKLAB_LAB_TO_LMS_ROOT * lab;
+    return OKLAB_LMS_TO_REC2020 * (root * root * root);
 }
 
 fn rec2020_to_oklab(rgb: vec3<f32>) -> vec3<f32> {
-    return linear_srgb_to_oklab(Common::REC2020_TO_SRGB * rgb);
+    return OKLAB_LMS_ROOT_TO_LAB * signed_cuberoot3(REC2020_TO_OKLAB_LMS * rgb);
 }
 
 fn rgb_is_nonnegative(rgb: vec3<f32>) -> bool {
@@ -151,6 +169,8 @@ fn rec2020_nonnegative_boundary(lightness: f32, hue: vec2<f32>, requested: f32) 
         if rgb_is_nonnegative(probe) {
             low = high;
             high = high * 2.0;
+        } else {
+            break;
         }
     }
     for (var iteration = 0; iteration < 11; iteration = iteration + 1) {

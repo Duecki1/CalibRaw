@@ -1,14 +1,7 @@
 // Neon runs before the blur stage: sample only the adjustment input here.
 
 fn neon_edge_sample(pos: vec2<f32>) -> f32 {
-    let base = vec2<i32>(floor(pos));
-    let f = pos - vec2<f32>(base);
-    let rgb = mix(
-        mix(SceneAdjustments::adjustment_base_at(base),
-        SceneAdjustments::adjustment_base_at(base + vec2<i32>(1, 0)), f.x),
-        mix(SceneAdjustments::adjustment_base_at(base + vec2<i32>(0, 1)),
-        SceneAdjustments::adjustment_base_at(base + vec2<i32>(1, 1)), f.x), f.y,
-    );
+    let rgb = SceneAdjustments::adjustment_base_linear_at(pos);
     // A soft black floor rejects shadow noise without singular log(black) edges.
     return log2(1.0 + max(Common::safe_luma(rgb), 0.0) / 0.08);
 }
