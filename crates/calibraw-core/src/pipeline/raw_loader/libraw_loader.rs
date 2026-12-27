@@ -257,9 +257,9 @@ pub(super) fn load_raw_file_with_profile_selection(
             let source_metadata = read_exif_capture_metadata_or_default(path);
             let as_shot_white_xy = read_dng_as_shot_white_xy(path);
 
-            let ctx = LibRawContext::new()?;
+            let mut ctx = LibRawContext::new()?;
             let identify_started = Instant::now();
-            open_libraw_file(&ctx, path, "open RAW file")?;
+            open_libraw_file(&mut ctx, path, "open RAW file")?;
             crate::diagnostics::record(format!(
                 "LibRaw identify/open_file finished in {:.3}s",
                 identify_started.elapsed().as_secs_f64()
@@ -404,8 +404,8 @@ fn display_metadata_from_context(ctx: &LibRawContext) -> Result<super::RawDispla
 }
 
 fn open_libraw(path: &Path) -> Result<LibRawContext> {
-    let ctx = LibRawContext::new()?;
-    open_libraw_file(&ctx, path, "open RAW thumbnail")?;
+    let mut ctx = LibRawContext::new()?;
+    open_libraw_file(&mut ctx, path, "open RAW thumbnail")?;
     validate_opened_thumbnail_geometry(&ctx)?;
     Ok(ctx)
 }
@@ -439,9 +439,9 @@ fn load_raw_file_with_selected_profile(
             let source_metadata = read_exif_capture_metadata_or_default(path);
             let as_shot_white_xy = read_dng_as_shot_white_xy(path);
 
-            let ctx = LibRawContext::new()?;
+            let mut ctx = LibRawContext::new()?;
 
-            open_libraw_file(&ctx, path, "open RAW file")?;
+            open_libraw_file(&mut ctx, path, "open RAW file")?;
             validate_opened_raw_geometry(&ctx)?;
             Ok((source_metadata, as_shot_white_xy, ctx))
         })?;
@@ -481,8 +481,8 @@ pub(super) fn unpack_dng_samples(
 ) -> Result<Vec<u16>> {
     validate_input_file(path, MAX_RAW_FILE_BYTES, "RAW input")?;
     let ctx = crate::serialized_reads::run(|| -> Result<_> {
-        let ctx = LibRawContext::new()?;
-        open_libraw_file(&ctx, path, "open DNG")?;
+        let mut ctx = LibRawContext::new()?;
+        open_libraw_file(&mut ctx, path, "open DNG")?;
         validate_opened_raw_geometry(&ctx)?;
         unpack(&ctx, "unpack DNG")?;
         Ok(ctx)
@@ -570,7 +570,7 @@ pub(super) fn read_exif_capture_metadata_or_default(path: &Path) -> super::Captu
     })
 }
 
-fn open_libraw_file(ctx: &LibRawContext, path: &Path, action: &str) -> Result<()> {
+fn open_libraw_file(ctx: &mut LibRawContext, path: &Path, action: &str) -> Result<()> {
     // Windows' narrow API uses the current code page, not UTF-8. Pass the
     // native UTF-16 path so every LibRaw caller can open Unicode filenames.
     #[cfg(windows)]
@@ -587,7 +587,9 @@ fn open_libraw_file(ctx: &LibRawContext, path: &Path, action: &str) -> Result<()
         // NUL-terminated and outlives the call.
         unsafe { ffi::libraw_open_file(ctx.raw, c_path.as_ptr()) }
     };
-    check_libraw(result, action)
+    check_libraw(result, action)?;
+    trim_masked_columns(ctx);
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -648,7 +650,8 @@ impl LibRawContext {
         unsafe { &*self.raw }
     }
 
-    /// Mutable access, for processing parameters set before a LibRaw call.
+    /// Mutable access, for processing parameters and active-area corrections
+    /// set before a LibRaw call.
     fn data_mut(&mut self) -> &mut ffi::libraw_data_t {
         // SAFETY: as in `data`; `&mut self` makes this the only reference.
         unsafe { &mut *self.raw }
@@ -1239,8 +1242,8 @@ mod tests {
             // than fail to open. This exercises native file I/O without a large
             // camera fixture and catches code-page conversion on Windows.
             std::fs::write(&path, [0u8; 4096]).unwrap();
-            let ctx = super::LibRawContext::new().unwrap();
-            let error = super::open_libraw_file(&ctx, &path, "open RAW file").unwrap_err();
+            let mut ctx = super::LibRawContext::new().unwrap();
+            let error = super::open_libraw_file(&mut ctx, &path, "open RAW file").unwrap_err();
             assert!(
                 error.is::<super::super::UnsupportedRawFormat>(),
                 "{}: {error:#}",
@@ -1248,9 +1251,9 @@ mod tests {
             );
             drop(ctx);
             std::fs::remove_file(&path).unwrap();
-            let missing_ctx = super::LibRawContext::new().unwrap();
+            let mut missing_ctx = super::LibRawContext::new().unwrap();
             let missing_error =
-                super::open_libraw_file(&missing_ctx, &path, "open RAW file").unwrap_err();
+                super::open_libraw_file(&mut missing_ctx, &path, "open RAW file").unwrap_err();
             assert!(!missing_error.is::<super::super::UnsupportedRawFormat>());
         }
     }

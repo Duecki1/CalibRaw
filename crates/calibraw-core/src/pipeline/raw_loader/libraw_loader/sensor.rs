@@ -1,4 +1,4 @@
-//! Sensor data from LibRaw: active-area pixel copy, CFA layout, black and white levels.
+//! Sensor data from LibRaw: active area, its pixel copy, CFA layout, black and white levels.
 
 use super::*;
 
@@ -14,6 +14,42 @@ where
 pub(super) fn zeroed_samples(len: usize) -> Result<Vec<u16>> {
     bytemuck::allocation::try_zeroed_vec(len)
         .map_err(|()| anyhow!("no memory for {len} RAW samples"))
+}
+
+/// Pentax cameras whose sensor masks its last columns, which the pinned LibRaw
+/// keeps in the active area of their PEFs: LibRaw's normalized model, the
+/// sensor's `[width, height]`, and the columns from the left that record light.
+///
+/// Measured on PEFs of both cameras: columns 5492 to 5503 hold only the black
+/// level. rawspeed's data/cameras.xml crops the same 12 columns, and the
+/// cameras' own DNGs leave them out of their ActiveArea.
+const MASKED_RIGHT_COLUMNS: [(&str, [u16; 2], u16); 2] =
+    [("K-S1", [5504, 3664], 5492), ("K-S2", [5504, 3664], 5492)];
+
+/// Takes the columns of [`MASKED_RIGHT_COLUMNS`] out of the active area of the
+/// file just opened in `ctx`.
+pub(super) fn trim_masked_columns(ctx: &mut LibRawContext) {
+    let data = ctx.data_mut();
+    // A DNG declares its own active area.
+    if data.idata.dng_version != 0 || c_array_to_string(&data.idata.normalized_make) != "Pentax" {
+        return;
+    }
+    let model = c_array_to_string(&data.idata.normalized_model);
+    let sensor = [data.sizes.raw_width, data.sizes.raw_height];
+    let Some((_, _, width)) = MASKED_RIGHT_COLUMNS
+        .iter()
+        .find(|(name, dimensions, _)| *name == model && *dimensions == sensor)
+    else {
+        return;
+    };
+    // Margins of LibRaw's own, once it has them for these cameras, win.
+    if data.sizes.left_margin != 0 || data.sizes.width != data.sizes.raw_width {
+        return;
+    }
+    // `libraw_open_file` fills both, and `libraw_unpack` copies the first over
+    // the second; LibRaw's `adjust_to_raw_inset_crop` sets both as well.
+    data.sizes.width = *width;
+    data.rawdata.sizes.width = *width;
 }
 
 type ActivePixelData = (
