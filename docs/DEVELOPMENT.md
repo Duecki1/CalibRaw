@@ -988,13 +988,13 @@ the tone guide nor reserves its halo, and tiles of the default size are
 shrunk to the smallest square core that covers the photo in as many tiles,
 except for an edit with a Lens Blur or Glow map, whose cell sums depend on
 where tiles meet. Where the export keeps the RAW-stage scene from
-the tone prepass, later passes never run the RAW stage again. Phones and
-tablets keep it for every edit with a tone prepass, other GPUs only for one
-with a full-image map such as Glow's. It is held in memory up to an eighth of
-the memory available and otherwise staged beside the output, except on a GPU
-with its own memory: that one runs the RAW stage again rather than wait for a
-disk. For an edit with a Glow
-map it keeps the creative pass's input the same way: the Glow map prepass
+the tone prepass, later passes never run the RAW stage again. It is held in
+memory up to an eighth of the memory available. A scene that does not fit is
+staged beside the output on phones and tablets, and on a computer whose GPU has
+no memory of its own for an edit with a full-image map such as Glow's; other
+exports run the RAW stage again rather than wait for a disk, and so does every
+export on macOS, where the available memory is not known. For an edit with a
+Glow map it keeps the creative pass's input the same way: the Glow map prepass
 renders it for every tile, so the final tiles start there and do not repeat the
 tone passes and Lens Blur. PNG uses fast lossless compression; file size
 can increase.

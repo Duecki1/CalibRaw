@@ -17,8 +17,8 @@
 //! row and column of tiles) the texture keeps the previous tile's texels, which lie farther than
 //! the halo from the core.
 //!
-//! The canvas is held in memory while the export's share of RAM has room for it, and otherwise
-//! in a staging file beside the output: running the RAW stage again for every tile of every
+//! The canvas is held in memory while the export's share of RAM has room for it, and otherwise,
+//! where the export allows one, in a staging file beside the output: running the RAW stage again for every tile of every
 //! later pass costs a phone or tablet far more (about 0.9 s for a 1344 px tile on a Lenovo Tab
 //! M11's Mali-G52 MC2) than reading the tile's texels back from storage. A
 //! `calibraw-export-scene-read` thread reads the next tile's texels from the file while the GPU
@@ -350,7 +350,7 @@ impl<'a> TileStore<'a> {
         let bytes = Self::bytes(plan, texel_bytes)?;
         let megabytes = bytes as f64 / MIB;
         let fits_available = match available {
-            Some(available) if bytes > available / AVAILABLE_MEMORY_DIVISOR => {
+            Some(available) if bytes > Self::available_share(Some(available)) => {
                 calibraw_core::diagnostics::record(format!(
                     "Export {label} ({megabytes:.1} MiB) exceeds 1/{AVAILABLE_MEMORY_DIVISOR} of the {:.0} MiB of system memory available",
                     available as f64 / MIB,
@@ -401,6 +401,20 @@ impl<'a> TileStore<'a> {
             photo: [plan.full_width, plan.full_height],
             texel_bytes,
         })
+    }
+
+    /// The most a store may take of the memory the system has `available`.
+    fn available_share(available: Option<u64>) -> u64 {
+        available.map_or(u64::MAX, |available| available / AVAILABLE_MEMORY_DIVISOR)
+    }
+
+    /// Whether a store of `bytes` would be held in memory now, if the allocation succeeds.
+    pub(super) fn fits_memory(
+        bytes: u64,
+        memory: &IntermediateMemory,
+        available: Option<u64>,
+    ) -> bool {
+        bytes <= Self::available_share(available) && bytes <= memory.available()
     }
 
     /// The pixels of the canvas for the tiles of `plan`.

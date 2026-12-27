@@ -247,7 +247,7 @@ Not now: both items raise memory use, which risks out-of-memory crashes. Revisit
 ## Not measured
 
 - **Low-RAM devices:** this phone has 12 GB. Items 7 and 8 are deferred until they are validated on the M11 and on the phone that failed before.
-- **Desktop integrated GPUs:** none was available. There, the RAW stage is computed again in every traversal. Keeping the scene, as phones do, may help.
+- **Desktop integrated GPUs:** none was available. They keep the RAW-stage scene in RAM where it fits, except on macOS.
 - **Estimates rather than measurements:**
   - The gains of items 3 and 9 come from dispatched area.
   - Items 10 and 14 need prototypes.

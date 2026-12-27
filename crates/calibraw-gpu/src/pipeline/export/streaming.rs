@@ -261,19 +261,23 @@ where
     let available = calibraw_core::system_memory::available_memory_bytes();
     // Reading a tile's image back and uploading it again is cheaper than the passes behind it,
     // most of all for an edit with a full-image map, whose tiles are rendered up to four times.
-    // A GPU with its own memory keeps the images only for such an edit and only in RAM: running
-    // its RAW stage again can be faster than a disk.
+    // A computer holds the images in RAM where they fit. Otherwise, and on macOS, which does not
+    // report the available memory, it runs the RAW stage again: that can be faster than a disk.
+    // Only an edit with such a map on a GPU without its own memory uses the disk there.
     let limited = crate::pipeline::gpu_working_set_is_limited();
-    let keep_images =
-        tone_prepass && (limited || (first_params.has_export_map_prepass() && available.is_some()));
-    let image_staging =
-        (limited || crate::memory::uses_system_memory(device)).then_some(staging_output);
-    // The masks start while the pipeline is created, with the memory the RAW-stage scene does
-    // not need.
+    let keep_images = tone_prepass && (limited || available.is_some());
+    let image_staging = (limited
+        || (first_params.has_export_map_prepass() && crate::memory::uses_system_memory(device)))
+    .then_some(staging_output);
+    // The masks start while the pipeline is created, with the memory the RAW-stage scene will
+    // not take.
     let mask_plan = tile_mask_plan(&plan, masks, &first_params, region, export_mask_edge);
     let scene_bytes = keep_images
         .then(|| TileStore::bytes(&plan, LARGEST_SCENE_TEXEL_BYTES))
         .flatten()
+        .filter(|&bytes| {
+            image_staging.is_some() || TileStore::fits_memory(bytes, memory, available)
+        })
         .unwrap_or(0);
     let mask_budget = MaskBudget::new(memory, scene_bytes, available, &mask_plan);
     let mask_ahead = RefCell::new(MaskAhead::start(
