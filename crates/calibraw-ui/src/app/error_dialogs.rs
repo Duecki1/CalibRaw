@@ -163,6 +163,13 @@ impl ErrorDialogQueue {
         !self.dialogs.is_empty()
     }
 
+    /// Whether an error on screen or waiting contains `text`.
+    pub(crate) fn says(&self, text: &str) -> bool {
+        self.dialogs
+            .iter()
+            .any(|dialog| dialog.message.contains(text))
+    }
+
     /// How many errors were reported so far, for [`Self::latest_since`].
     pub(crate) fn reported(&self) -> u64 {
         self.reported
