@@ -1476,7 +1476,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             super::AutomaticLensCorrection::default(),
                             false,
                         );
-                        state.applied = true;
+                        state.note_applied(state.requested_correction());
                         app.develop_ui.reveal_lens_card = true;
                     }
                     Setup::LutFolder | Setup::LutMissing => {
@@ -2491,7 +2491,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         assert!(
                             lens.selected_lens().map(|lens| lens.label())
                                 == lens.catalog.auto_match.as_ref().map(|lens| lens.label())
-                                && lens.applied
+                                && lens.applied() == lens.requested_correction().as_ref()
                                 && !app.develop.lens_correction_dirty,
                             "{name}: a brand alone keeps the applied profile"
                         );

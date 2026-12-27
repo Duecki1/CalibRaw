@@ -12,7 +12,7 @@ mod lens;
 mod mask_export;
 mod preview;
 mod program_warmup;
-pub(in crate::app) use lens::lens_correction_label;
+pub(in crate::app) use lens::{applied_lens_status, lens_correction_label};
 pub(in crate::app) use preview::DetailRender;
 pub(crate) use preview::FittedPipeline;
 pub(crate) use preview::OriginalPictures;

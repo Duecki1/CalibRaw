@@ -1,4 +1,5 @@
 use super::hover_preview::HoverPreview;
+use super::processing_export::applied_lens_status;
 use super::{
     needs_canonical_mask_source, AppAction, AppTab, CalibRawApp, LensCorrectionState,
     LensfunCorrections,
@@ -56,6 +57,16 @@ impl LensEditState {
             && self.selected_maker == lens.selected_maker
             && self.selected_model == lens.selected_model
             && self.source == lens.source
+    }
+
+    /// Whether the photo of `lens` shows this edit, whatever its card asks for.
+    fn is_shown(&self, lens: &LensCorrectionState) -> bool {
+        let shown = lens.applied_edit();
+        self.enabled == shown.enabled
+            && self.corrections == shown.corrections()
+            && self.selected_maker == shown.maker
+            && self.selected_model == shown.model
+            && self.source == shown.source
     }
 
     fn apply_to(&self, lens: &mut LensCorrectionState) {
@@ -238,6 +249,17 @@ impl EditSnapshot {
         }
     }
 
+    /// Whether both states hold the same edit. States between which no mask
+    /// and no Retouch stroke changed share them (`capture_successor`).
+    fn same_edit(&self, other: &Self) -> bool {
+        self.exposure == other.exposure
+            && self.geometry == other.geometry
+            && Arc::ptr_eq(&self.masks, &other.masks)
+            && self.lens == other.lens
+            && self.looks() == other.looks()
+            && Arc::ptr_eq(&self.remove, &other.remove)
+    }
+
     fn remember_selection(&mut self, masks: &MaskStack) {
         self.mask_selection = self.mask_selection.updated_from(masks, &self.masks);
     }
@@ -261,6 +283,8 @@ pub(crate) struct EditHistory {
     committed_revision: u64,
     /// The id the next state of the history takes.
     next_id: u64,
+    /// The state the last undo, redo or jump left, until a new step follows.
+    left: Option<EditStepId>,
     /// The past or undone state the pointer rests on in the History panel,
     /// which the preview shows in place of the edit.
     hover: HoverPreview<EditStepId>,
@@ -286,6 +310,7 @@ impl EditHistory {
             restoring_snapshot: false,
             committed_revision: 0,
             next_id: 1,
+            left: None,
             hover: HoverPreview::default(),
         }
     }
@@ -305,6 +330,7 @@ impl EditHistory {
         let previous = std::mem::replace(&mut self.current, next);
         Self::push_bounded(&mut self.undo, previous);
         self.redo.clear();
+        self.left = None;
         self.committed_revision = self.committed_revision.wrapping_add(1);
     }
 
@@ -326,6 +352,7 @@ impl EditHistory {
     ) {
         self.undo.clear();
         self.redo.clear();
+        self.left = None;
         self.current = self.install(EditSnapshot::capture(
             exposure, geometry, masks, lens, looks,
         ));
@@ -538,6 +565,7 @@ impl EditHistory {
         let masks_changed = !Arc::ptr_eq(&target.masks, &self.current.masks);
         let remove_changed = !Arc::ptr_eq(&target.remove, &self.current.remove);
         let present = std::mem::replace(&mut self.current, target.clone());
+        self.left = Some(present.id);
         Self::push_bounded(&mut self.redo, present);
         self.committed_revision = self.committed_revision.wrapping_add(1);
         Some((target, masks_changed, remove_changed))
@@ -557,9 +585,57 @@ impl EditHistory {
         let masks_changed = !Arc::ptr_eq(&target.masks, &self.current.masks);
         let remove_changed = !Arc::ptr_eq(&target.remove, &self.current.remove);
         let present = std::mem::replace(&mut self.current, target.clone());
+        self.left = Some(present.id);
         Self::push_bounded(&mut self.undo, present);
         self.committed_revision = self.committed_revision.wrapping_add(1);
         Some((target, masks_changed, remove_changed))
+    }
+
+    /// The state the last undo, redo or jump left, if the photo still shows
+    /// it because the lens correction of the current one is not applied.
+    fn shown_before_restore(&self, lens: &LensCorrectionState) -> Option<EditStepId> {
+        let left = self.left?;
+        let shown = self
+            .undo
+            .iter()
+            .chain(&self.redo)
+            .find(|snapshot| snapshot.id == left)?;
+        (self.current.lens.matches(lens)
+            && !self.current.lens.is_shown(lens)
+            && shown.lens.is_shown(lens))
+        .then_some(left)
+    }
+
+    /// Gives the current state, a new one, the lens edit `lens` in place of
+    /// `replaced`, whose correction was not applied. If it then holds the same
+    /// edit as the state before it, its step is dropped, so that undo goes
+    /// past it. A `replaced` edit not committed yet needs neither: the next
+    /// commit records `lens`. So it does for a state that undo, redo or a jump
+    /// returned to, which is kept as it was; like any new step, that commit
+    /// forgets the undone states.
+    fn replace_unapplied_lens(
+        &mut self,
+        replaced: &LensEditState,
+        lens: &LensCorrectionState,
+        raw: Option<&LoadedRaw>,
+    ) {
+        if self.current.lens != *replaced || replaced.matches(lens) {
+            return;
+        }
+        if self.left.is_some() {
+            self.change_observed = true;
+            return;
+        }
+        self.current.lens = LensEditState::capture(lens);
+        match self.undo.pop_back() {
+            Some(previous) if previous.same_edit(&self.current) => self.current = previous,
+            Some(previous) => {
+                self.current.step = EditStep::between(&previous, &self.current, raw);
+                self.undo.push_back(previous);
+            }
+            None => {}
+        }
+        self.committed_revision = self.committed_revision.wrapping_add(1);
     }
 
     /// Every state the history keeps, oldest first.
@@ -600,6 +676,7 @@ impl EditHistory {
         } else {
             return None;
         };
+        self.left = Some(self.current.id);
         let start_masks = Arc::clone(&self.current.masks);
         let start_remove = Arc::clone(&self.current.remove);
         while self.current.id != target {
@@ -774,8 +851,15 @@ impl CalibRawApp {
     /// Returns the edit to the history's state `target`, as undoing or
     /// redoing up to it would.
     pub(crate) fn jump_to_edit_step(&mut self, target: EditStepId) {
+        if let Some((snapshot, masks_changed, remove_changed)) = self.jump_in_history(target) {
+            self.apply_edit_snapshot(snapshot, masks_changed, remove_changed);
+            self.clear_preset_row_selection();
+        }
+    }
+
+    fn jump_in_history(&mut self, target: EditStepId) -> Option<(EditSnapshot, bool, bool)> {
         self.finish_mask_geometry_interaction();
-        let snapshot = self.persistence.history.jump(
+        self.persistence.history.jump(
             target,
             &self.develop.exposure,
             self.develop.geometry,
@@ -783,11 +867,7 @@ impl CalibRawApp {
             &self.develop.lens_correction,
             EditLooks::of(&self.develop),
             self.develop.loaded_raw.as_deref(),
-        );
-        if let Some((snapshot, masks_changed, remove_changed)) = snapshot {
-            self.apply_edit_snapshot(snapshot, masks_changed, remove_changed);
-            self.clear_preset_row_selection();
-        }
+        )
     }
 
     pub(crate) fn handle_edit_history_shortcuts(&mut self, ctx: &egui::Context) {
@@ -821,7 +901,10 @@ impl CalibRawApp {
         masks_changed: bool,
         remove_changed: bool,
     ) {
-        let lens_changed = !snapshot.lens.matches(&self.develop.lens_correction);
+        // A lens correction being prepared is cancelled below, so the photo
+        // does not show the current lens edit yet either.
+        let lens_changed =
+            !snapshot.lens.matches(&self.develop.lens_correction) || self.lens_edit_being_applied();
         let look_lut_changed = snapshot.look_lut != self.develop.look_lut;
         let camera_match_changed = snapshot.camera_match != self.develop.camera_match;
         let geometry_changed = snapshot.geometry != self.develop.geometry;
@@ -896,19 +979,71 @@ impl CalibRawApp {
             self.persistence.lens_restore_masks = Some(std::mem::take(&mut self.masks.stack));
             self.mark_lens_correction_dirty();
         } else {
-            if masks_changed {
-                self.mark_all_mask_layers_dirty();
-            }
-            self.mark_pipeline_dirty();
-            if remove_changed {
-                self.queue_preview_processing(ProcessingStage::Raw);
-            }
-            if ai_denoise_changed && self.develop.exposure.ai_denoise_enabled {
-                self.preview.quality_dirty = true;
-                self.preview.detail = None;
-                self.preview.navigation = None;
-            }
+            self.render_restored_edit(
+                masks_changed,
+                remove_changed,
+                ai_denoise_changed && self.develop.exposure.ai_denoise_enabled,
+            );
         }
+        self.persistence.history.set_restoring_snapshot(false);
+    }
+
+    /// Renders the edit again on the installed source after its masks, its
+    /// Retouch strokes or AI denoise were changed with its adjustments.
+    fn render_restored_edit(
+        &mut self,
+        masks_changed: bool,
+        remove_changed: bool,
+        ai_denoise_added: bool,
+    ) {
+        if masks_changed {
+            self.mark_all_mask_layers_dirty();
+        }
+        self.mark_pipeline_dirty();
+        if remove_changed {
+            self.queue_preview_processing(ProcessingStage::Raw);
+        }
+        if ai_denoise_added {
+            self.preview.quality_dirty = true;
+            self.preview.detail = None;
+            self.preview.navigation = None;
+        }
+    }
+
+    /// Returns the lens edit, and its step in the history, to the one the
+    /// photo shows, after the correction for a newer one failed or was
+    /// cancelled. An undo, redo or jump that needed the correction is called
+    /// off as a whole, and every step stays.
+    pub(in crate::app) fn restore_applied_lens_correction(&mut self) {
+        let shown = self
+            .persistence
+            .history
+            .shown_before_restore(&self.develop.lens_correction)
+            .and_then(|shown| self.jump_in_history(shown));
+        if let Some((snapshot, masks_changed, remove_changed)) = shown {
+            // The installed source has this lens edit, so none is prepared.
+            let lens = &mut self.develop.lens_correction;
+            lens.restore_applied();
+            lens.catalog.status = applied_lens_status(lens.applied());
+            self.apply_edit_snapshot(snapshot, masks_changed, remove_changed);
+            return;
+        }
+        let replaced = LensEditState::capture(&self.develop.lens_correction);
+        let lens = &mut self.develop.lens_correction;
+        lens.restore_applied();
+        lens.catalog.status = applied_lens_status(lens.applied());
+        self.persistence.history.replace_unapplied_lens(
+            &replaced,
+            &self.develop.lens_correction,
+            self.develop.loaded_raw.as_deref(),
+        );
+        // Chromatic aberration removal follows the card's switch, and an undo
+        // or a paste left what else it changed to the source that is not
+        // installed.
+        let ai_denoise_added = self.preview_exposure().ai_denoise_enabled
+            && !self.develop.target_exposure.ai_denoise_enabled;
+        self.persistence.history.set_restoring_snapshot(true);
+        self.render_restored_edit(true, true, ai_denoise_added);
         self.persistence.history.set_restoring_snapshot(false);
     }
 

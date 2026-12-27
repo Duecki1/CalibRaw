@@ -17,14 +17,12 @@ impl CalibRawApp {
     /// already shows what the edit asks for: the original geometry, with no
     /// correction applied or on its way.
     pub(crate) fn lens_correction_edited(&mut self) {
-        let showing_request = !self.develop.lens_correction.applied
+        let lens = &self.develop.lens_correction;
+        let showing_request = lens.applied().is_none()
             && !self.lens_correction_busy()
-            && self
-                .develop
-                .lens_correction
-                .requested_correction()
-                .is_none();
+            && lens.requested_correction().is_none();
         if showing_request {
+            self.develop.lens_correction.note_applied(None);
             self.note_edit_changed();
         } else {
             self.mark_lens_correction_dirty();
@@ -152,8 +150,6 @@ impl CalibRawApp {
                     if worker_cancellation.load(Ordering::Acquire) {
                         return Err("foreground operation cancelled".to_owned());
                     }
-                    let applied_label =
-                        request.corrections.lens.as_ref().map(lens_correction_label);
                     let (full_raw, preview_raw) = if let Some(cached_raws) = request.cached_raws {
                         cached_raws
                     } else {
@@ -201,7 +197,6 @@ impl CalibRawApp {
                     Ok(PreparedLensCorrection {
                         full_raw,
                         preview_raw,
-                        applied_label,
                         corrections: request.corrections,
                         preview_quality: request.preview_quality,
                     })
@@ -228,10 +223,6 @@ impl CalibRawApp {
                     "Could not start lens correction: {error}",
                     &[("error", &error)],
                 );
-                if purpose == SourceTask::Lens {
-                    self.develop.lens_correction.enabled = self.develop.lens_correction.applied;
-                    self.develop.lens_correction.catalog.status = message.clone();
-                }
                 self.source_task_failed(purpose, message);
             }
         }
@@ -243,6 +234,18 @@ impl CalibRawApp {
         self.develop.lens_correction_dirty
             || self.hot_pixel_removal_stale()
             || self.foreground_operation_is(ForegroundOperationKind::LensCorrection)
+    }
+
+    /// Whether the source is being prepared for a changed lens edit, and the
+    /// task was not cancelled.
+    pub(in crate::app) fn lens_edit_being_applied(&self) -> bool {
+        self.foreground_operation.as_ref().is_some_and(|operation| {
+            !operation.is_cancelled()
+                && matches!(
+                    operation.context,
+                    ForegroundOperationContext::LensCorrection(SourceTask::Lens)
+                )
+        })
     }
 
     /// Whether the open photo's hot pixels can be repaired, which the Detail
@@ -273,11 +276,20 @@ impl CalibRawApp {
     }
 
     /// Reports a source the task for `purpose` could not prepare or install.
-    /// A hot pixel removal is not tried again until the edit asks for the
-    /// other (`hot_pixel_removal_stale`).
+    /// The lens edit returns to the one the photo shows, and a hot pixel
+    /// removal is not tried again until the edit asks for the other
+    /// (`hot_pixel_removal_stale`).
     fn source_task_failed(&mut self, purpose: SourceTask, message: String) {
         match purpose {
-            SourceTask::Lens => self.report_error(ErrorKind::LensCorrection, message),
+            SourceTask::Lens => {
+                self.restore_applied_lens_correction();
+                self.develop
+                    .lens_correction
+                    .catalog
+                    .status
+                    .clone_from(&message);
+                self.report_error(ErrorKind::LensCorrection, message);
+            }
             SourceTask::HotPixels { removed } => {
                 self.develop.hot_pixels_failed = Some(removed);
                 self.report_error(ErrorKind::Preview, message);
@@ -301,7 +313,7 @@ impl CalibRawApp {
         self.preview.keep_prepared_source(PreparedSource {
             corrections: SourceCorrections {
                 hot_pixels: self.develop.hot_pixels_removed,
-                lens: lens.applied.then(|| lens.requested_correction()).flatten(),
+                lens: lens.applied().cloned(),
             },
             quality,
             full_raw,
@@ -347,8 +359,7 @@ impl CalibRawApp {
             return;
         };
 
-        let stale = !operation.accepts_result(self.persistence.document_generation);
-        if stale {
+        if !operation.is_for_document(self.persistence.document_generation) {
             return;
         }
         // The task starts with its purpose as the context.
@@ -356,23 +367,26 @@ impl CalibRawApp {
             ForegroundOperationContext::LensCorrection(purpose) => purpose,
             _ => SourceTask::Lens,
         };
+        if operation.is_cancelled() {
+            // A newer lens edit cancels the task too, and is prepared next.
+            if purpose == SourceTask::Lens && !self.develop.lens_correction_dirty {
+                self.restore_applied_lens_correction();
+            }
+            return;
+        }
         let prepared = match result {
             Ok(prepared) => prepared,
             Err(error) => {
-                if !error.contains("cancelled") {
-                    match purpose {
-                        SourceTask::Lens => {
-                            self.develop.lens_correction.enabled =
-                                self.develop.lens_correction.applied;
-                            self.develop.lens_correction.catalog.status = error;
-                            self.report_error(
-                                ErrorKind::LensCorrection,
-                                tr("Lens correction failed; restored the previous preview.")
-                                    .to_owned(),
-                            );
-                        }
-                        SourceTask::HotPixels { .. } => self.source_task_failed(purpose, error),
+                match purpose {
+                    SourceTask::Lens => {
+                        self.restore_applied_lens_correction();
+                        self.develop.lens_correction.catalog.status = error;
+                        self.report_error(
+                            ErrorKind::LensCorrection,
+                            tr("Lens correction failed; restored the previous preview.").to_owned(),
+                        );
                     }
+                    SourceTask::HotPixels { .. } => self.source_task_failed(purpose, error),
                 }
                 return;
             }
@@ -396,7 +410,8 @@ impl CalibRawApp {
         // Constrained memory updates the current preview in place instead of
         // building a second pipeline next to it, unless there is none since
         // the preview was released, or the pipeline cannot take the corrected
-        // proxy: one that now records clipping its graph was built without.
+        // proxy: one that now records clipping its graph was built without, or
+        // lacks the AI-denoised samples its graph was built with.
         let in_place = self.caps().constrained_memory()
             && !self.preview.fitted_released()
             && self
@@ -441,11 +456,8 @@ impl CalibRawApp {
                 self.rehydrate_restored_mask_state();
                 self.note_lens_correction_changed_for_masks();
                 self.preview.reset_view();
-                self.develop.lens_correction.applied = prepared.applied_label.is_some();
-                self.develop.lens_correction.catalog.status = prepared.applied_label.map_or_else(
-                    || tr("Lens correction disabled; using the original geometry.").to_owned(),
-                    |label| tr_fmt("Applied {label}", &[("label", &label)]),
-                );
+                self.develop.lens_correction.catalog.status =
+                    applied_lens_status(prepared.corrections.lens.as_ref());
             }
             SourceTask::HotPixels { .. } => {
                 // The geometry stays, and with it the view; what was shown of
@@ -463,6 +475,9 @@ impl CalibRawApp {
         self.develop.loaded_raw = Some(prepared.full_raw);
         self.develop.preview_raw = Some(prepared.preview_raw);
         self.develop.hot_pixels_removed = prepared.corrections.hot_pixels;
+        self.develop
+            .lens_correction
+            .note_applied(prepared.corrections.lens);
         self.preview.detail_pending_stage = None;
         self.preview.navigation_pending_stage = None;
         self.preview.detail_urgent = false;
@@ -476,6 +491,19 @@ impl CalibRawApp {
         self.egui_ctx.request_repaint();
         Ok(())
     }
+}
+
+/// The status line of a photo that shows `correction`.
+pub(in crate::app) fn applied_lens_status(correction: Option<&LensCorrection>) -> String {
+    correction.map_or_else(
+        || tr("Lens correction disabled; using the original geometry.").to_owned(),
+        |correction| {
+            tr_fmt(
+                "Applied {label}",
+                &[("label", &lens_correction_label(correction))],
+            )
+        },
+    )
 }
 
 /// The name of a lens correction shown in the status line. A lens profile is

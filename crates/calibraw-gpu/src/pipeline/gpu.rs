@@ -1433,12 +1433,16 @@ impl RawGpuPipeline {
     /// ([`LoadedRaw::averaged_clipping`]) only where the graph holds a
     /// full-size clipping texture. A reduced camera-linear raster's graph
     /// holds one only when its first source recorded clipping, so a later
-    /// crop of a region that clipped may not fit it.
+    /// crop of a region that clipped may not fit it. A graph built with
+    /// AI-denoised samples takes only tiles that bring theirs, also while AI
+    /// denoise is off; a source whose lens correction moved its pixels has
+    /// none until the model ran on it.
     pub fn accepts_tile(&self, raw: &LoadedRaw) -> bool {
         [raw.width, raw.height] == [self.width, self.height]
             && raw.pixel_layout() == self.layout
             && raw.is_camera_linear_raster() == self.camera_linear_raster
             && self.holds_clipping_of(raw)
+            && self.finds_ai_source_in(raw)
     }
 
     /// Whether the clipping texture can take `raw`'s clipping record: it has
@@ -1446,6 +1450,30 @@ impl RawGpuPipeline {
     fn holds_clipping_of(&self, raw: &LoadedRaw) -> bool {
         let size = self.binned_clipping_texture.size();
         raw.averaged_clipping().is_none() || [size.width, size.height] == [raw.width, raw.height]
+    }
+
+    /// Whether `raw` has the AI-denoised samples [`Self::upload_raw_tile`]
+    /// fills the graph's AI sources with, if it has any. A raster's are never
+    /// filled.
+    fn finds_ai_source_in(&self, raw: &LoadedRaw) -> bool {
+        let ai_image = raw.ai_denoised_image();
+        let cfa_found = match self.layout {
+            PixelLayout::Raster => return true,
+            PixelLayout::Binned => raw
+                .binned_sensor
+                .as_ref()
+                .and_then(BinnedSensor::ai_rgb)
+                .is_some(),
+            PixelLayout::Mosaic => ai_image
+                .as_ref()
+                .and_then(AiDenoisedImage::bayer_cfa)
+                .is_some(),
+        };
+        let scene_found = ai_image
+            .as_ref()
+            .and_then(AiDenoisedImage::camera_rgb16f)
+            .is_some();
+        (cfa_found || !self.has_ai_cfa) && (scene_found || !self.has_ai_scene)
     }
 
     pub fn upload_raw_tile(&self, queue: &wgpu::Queue, raw: &LoadedRaw) -> Result<()> {
@@ -1482,6 +1510,10 @@ impl RawGpuPipeline {
         anyhow::ensure!(
             self.holds_clipping_of(raw),
             "reusable pipeline has no clipping texture for a tile that records clipping"
+        );
+        anyhow::ensure!(
+            self.finds_ai_source_in(raw),
+            "reusable AI-denoise pipeline received a tile without denoised samples"
         );
 
         if let Some(rgb) = rgb_source_pixels(raw) {

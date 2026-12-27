@@ -432,7 +432,11 @@ impl HslMixerColor {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LensCorrectionState {
     pub enabled: bool,
-    pub applied: bool,
+    /// The correction the installed source has, which stays while another is
+    /// prepared ([`Self::note_applied`]).
+    applied: Option<LensCorrection>,
+    /// The edit the photo shows with `applied` ([`Self::restore_applied`]).
+    applied_edit: LensEditState,
     pub corrections: LensfunCorrections,
     pub catalog: LensfunCatalog,
     pub selected_maker: String,
@@ -522,7 +526,8 @@ impl LensCorrectionState {
         let lens = Self::automatic_edit(&catalog, automatic, built_in_available);
         Self {
             enabled: lens.enabled,
-            applied: false,
+            applied: None,
+            applied_edit: LensEditState::default(),
             corrections: automatic.corrections,
             selected_maker: lens.maker,
             selected_model: lens.model,
@@ -531,6 +536,59 @@ impl LensCorrectionState {
             source: lens.source,
             built_in_available,
         }
+    }
+
+    /// Resets the edit to what [`Self::automatic`] gives the photo, which
+    /// shows its previous correction until it is corrected again.
+    pub(crate) fn reset(&mut self, automatic: AutomaticLensCorrection) {
+        *self = Self {
+            applied: self.applied.take(),
+            applied_edit: std::mem::take(&mut self.applied_edit),
+            ..Self::automatic(
+                std::mem::take(&mut self.catalog),
+                automatic,
+                self.built_in_available,
+            )
+        };
+    }
+
+    /// The lens edit, as sidecars store it.
+    pub(crate) fn edit(&self) -> LensEditState {
+        LensEditState {
+            enabled: self.enabled,
+            maker: self.selected_maker.clone(),
+            model: self.selected_model.clone(),
+            geometry: self.corrections.geometry,
+            vignetting: self.corrections.vignetting,
+            source: self.source,
+        }
+    }
+
+    /// The correction the installed source has, whatever the edit asks for.
+    pub(crate) fn applied(&self) -> Option<&LensCorrection> {
+        self.applied.as_ref()
+    }
+
+    /// Records that the photo shows the edit: its source has `correction`.
+    pub(crate) fn note_applied(&mut self, correction: Option<LensCorrection>) {
+        self.applied = correction;
+        self.applied_edit = self.edit();
+    }
+
+    /// The edit the photo shows, whatever the card asks for.
+    pub(crate) fn applied_edit(&self) -> &LensEditState {
+        &self.applied_edit
+    }
+
+    /// Returns the edit to the one the photo shows, after a newer one's
+    /// correction failed or was cancelled.
+    pub(crate) fn restore_applied(&mut self) {
+        self.enabled = self.applied_edit.enabled;
+        self.corrections = self.applied_edit.corrections();
+        self.selected_maker.clone_from(&self.applied_edit.maker);
+        self.selected_model.clone_from(&self.applied_edit.model);
+        self.source = self.applied_edit.source;
+        self.browsed = None;
     }
 
     /// The lens edit [`Self::automatic`] gives a photo with `catalog`.
@@ -841,7 +899,6 @@ pub(super) fn source_removes_hot_pixels(exposure: &ExposureParams, raw: &LoadedR
 pub(super) struct PreparedLensCorrection {
     pub(super) full_raw: Arc<LoadedRaw>,
     pub(super) preview_raw: Arc<LoadedRaw>,
-    pub(super) applied_label: Option<String>,
     pub(super) corrections: SourceCorrections,
     pub(super) preview_quality: PreviewQuality,
 }

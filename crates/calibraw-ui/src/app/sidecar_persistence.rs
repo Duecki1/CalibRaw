@@ -71,14 +71,7 @@ impl CalibRawApp {
             subject_refinement: (!masks.subject_refinement.is_empty())
                 .then(|| masks.subject_refinement.clone()),
             masks,
-            lens: SidecarLensEditState {
-                enabled: self.develop.lens_correction.enabled,
-                maker: self.develop.lens_correction.selected_maker.clone(),
-                model: self.develop.lens_correction.selected_model.clone(),
-                geometry: self.develop.lens_correction.corrections.geometry,
-                vignetting: self.develop.lens_correction.corrections.vignetting,
-                source: self.develop.lens_correction.source,
-            },
+            lens: self.develop.lens_correction.edit(),
             remove: self.committed_remove_state_for_persistence(),
             ai_masks_need_update: self.ai.update_needed,
         }

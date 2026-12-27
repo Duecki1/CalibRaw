@@ -226,7 +226,6 @@ impl Sidebar {
                 }
                 selection_changed |= state.corrections != previous_corrections;
                 if selection_changed {
-                    state.applied = false;
                     if let Some(selection) = state.selected_lens() {
                         state.catalog.status = if state.enabled {
                             tr_fmt("Applying {label}…", &[("label", &selection.label())])
@@ -272,13 +271,9 @@ impl Sidebar {
                 changes.exposure = true;
             }
             adjustment_cards::CardAction::Reset => {
-                let automatic = app.preferences.automatic_lens_correction;
-                let state = &mut app.develop.lens_correction;
-                *state = crate::app::LensCorrectionState::automatic(
-                    state.catalog.clone(),
-                    automatic,
-                    state.built_in_available,
-                );
+                app.develop
+                    .lens_correction
+                    .reset(app.preferences.automatic_lens_correction);
                 changes.lens = true;
                 app.develop
                     .exposure

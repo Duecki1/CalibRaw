@@ -76,12 +76,11 @@ impl CalibRawApp {
     pub(crate) fn open_manual_lens_dialog(&mut self) {
         let lens = &self.develop.lens_correction;
         let current = lens.manual().unwrap_or_default();
-        // In manual mode an applied correction is the current values, and its
-        // vignetting is already in the preview pixels.
-        let shown = if lens.applied {
-            current
-        } else {
-            ManualLensCorrection::default()
+        // The vignetting of an applied manual correction is already in the
+        // preview pixels.
+        let shown = match lens.applied() {
+            Some(LensCorrection::Manual(applied)) => *applied,
+            _ => ManualLensCorrection::default(),
         };
         self.develop_ui.manual_lens_dialog = Some(ManualLensDialog {
             draft: current,

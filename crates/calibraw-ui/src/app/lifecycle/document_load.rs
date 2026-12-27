@@ -1101,7 +1101,10 @@ fn apply_saved_source_corrections(
             .unwrap_or_else(|_| Arc::clone(&decoded.original))
     };
     let full_raw = match selection {
-        None => corrected_without_lens(),
+        None => {
+            lens_correction.note_applied(None);
+            corrected_without_lens()
+        }
         Some(selection) => {
             let apply_started = Instant::now();
             let corrections = SourceCorrections {
@@ -1117,11 +1120,11 @@ fn apply_saved_source_corrections(
                         "Lensfun full-resolution correction ready in {:.3}s",
                         apply_started.elapsed().as_secs_f64()
                     ));
-                    lens_correction.applied = true;
                     lens_correction.catalog.status = tr_fmt(
                         "Automatically applied {selection} from RAW metadata",
                         &[("selection", &lens_correction_label(&selection))],
                     );
+                    lens_correction.note_applied(Some(selection));
                     corrected
                 }
                 Err(error) => {
@@ -1130,7 +1133,7 @@ fn apply_saved_source_corrections(
                         apply_started.elapsed().as_secs_f64()
                     ));
                     lens_correction.enabled = false;
-                    lens_correction.applied = false;
+                    lens_correction.note_applied(None);
                     lens_correction.catalog.status = tr_fmt(
                         "Matched {selection}, but correction failed: {error}",
                         &[

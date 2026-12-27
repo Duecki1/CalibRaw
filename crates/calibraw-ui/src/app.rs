@@ -17,7 +17,6 @@ use crate::pipeline::{
 use crate::platform::{GpuAi, Platform, PlatformCaps};
 use crate::sidecar::{
     AdjustmentCopySettings, AdjustmentPasteMode, EditSelection, EditState as SidecarEditState,
-    LensEditState as SidecarLensEditState,
 };
 use crate::ui::develop::Develop;
 use crate::ui::library::{AdjustmentClipboard, Library, LibraryState};
