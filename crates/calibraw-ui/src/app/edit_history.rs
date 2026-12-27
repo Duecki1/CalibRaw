@@ -285,6 +285,9 @@ pub(crate) struct EditHistory {
     next_id: u64,
     /// The state the last undo, redo or jump left, until a new step follows.
     left: Option<EditStepId>,
+    /// The first of the newest states whose lens edit the photo did not show
+    /// when they were committed: its correction was still to be prepared.
+    lens_unapplied_from: Option<EditStepId>,
     /// The past or undone state the pointer rests on in the History panel,
     /// which the preview shows in place of the edit.
     hover: HoverPreview<EditStepId>,
@@ -311,6 +314,7 @@ impl EditHistory {
             committed_revision: 0,
             next_id: 1,
             left: None,
+            lens_unapplied_from: None,
             hover: HoverPreview::default(),
         }
     }
@@ -322,11 +326,21 @@ impl EditHistory {
         snapshot
     }
 
-    /// Makes `next`, a successor of the current state, current, with what it
-    /// changed, and forgets the undone states.
-    fn advance(&mut self, next: EditSnapshot, raw: Option<&LoadedRaw>) {
+    /// Makes `next`, a successor of the current state with the edit of `lens`,
+    /// current, with what it changed, and forgets the undone states.
+    fn advance(&mut self, next: EditSnapshot, lens: &LensCorrectionState, raw: Option<&LoadedRaw>) {
         let mut next = self.install(next);
         next.step = EditStep::between(&self.current, &next, raw);
+        if next.lens.is_shown(lens) {
+            self.lens_unapplied_from = None;
+        } else if self.lens_unapplied_from.is_none()
+            || self.left.is_some()
+            || self.current.lens.is_shown(lens)
+        {
+            // The photo shows the lens edit of the state before, or an undo,
+            // redo or jump returned to it.
+            self.lens_unapplied_from = Some(next.id);
+        }
         let previous = std::mem::replace(&mut self.current, next);
         Self::push_bounded(&mut self.undo, previous);
         self.redo.clear();
@@ -353,6 +367,7 @@ impl EditHistory {
         self.undo.clear();
         self.redo.clear();
         self.left = None;
+        self.lens_unapplied_from = None;
         self.current = self.install(EditSnapshot::capture(
             exposure, geometry, masks, lens, looks,
         ));
@@ -508,7 +523,7 @@ impl EditHistory {
             looks,
             mask_contents_match,
         );
-        self.advance(next, raw);
+        self.advance(next, lens, raw);
         self.interaction_pending = false;
         self.mask_interaction_pending = false;
     }
@@ -532,7 +547,7 @@ impl EditHistory {
             .current
             .capture_successor(exposure, geometry, masks, lens, looks, true);
         next.remove = Arc::clone(remove);
-        self.advance(next, raw);
+        self.advance(next, lens, raw);
     }
 
     pub(super) fn can_undo(&self) -> bool {
@@ -607,12 +622,14 @@ impl EditHistory {
     }
 
     /// Gives the current state, a new one, the lens edit `lens` in place of
-    /// `replaced`, whose correction was not applied. If it then holds the same
-    /// edit as the state before it, its step is dropped, so that undo goes
-    /// past it. A `replaced` edit not committed yet needs neither: the next
-    /// commit records `lens`. So it does for a state that undo, redo or a jump
-    /// returned to, which is kept as it was; like any new step, that commit
-    /// forgets the undone states.
+    /// `replaced`, whose correction was not applied, and with it the states
+    /// before it whose lens edit was not shown either: a stroke or a mask that
+    /// was finished while the correction was prepared is a step of its own. A
+    /// state that then holds the same edit as the one before it is dropped,
+    /// so that undo goes past it. A `replaced` edit not committed yet needs
+    /// neither: the next commit records `lens`. So it does for a state that
+    /// undo, redo or a jump returned to, which is kept as it was; like any new
+    /// step, that commit forgets the undone states.
     fn replace_unapplied_lens(
         &mut self,
         replaced: &LensEditState,
@@ -626,14 +643,29 @@ impl EditHistory {
             self.change_observed = true;
             return;
         }
-        self.current.lens = LensEditState::capture(lens);
-        match self.undo.pop_back() {
-            Some(previous) if previous.same_edit(&self.current) => self.current = previous,
-            Some(previous) => {
-                self.current.step = EditStep::between(&previous, &self.current, raw);
-                self.undo.push_back(previous);
+        let shown = LensEditState::capture(lens);
+        let first = self.lens_unapplied_from.take().unwrap_or(self.current.id);
+        // Ids grow from the oldest state to the newest (`install`).
+        let kept = self.undo.partition_point(|state| state.id.0 < first.0);
+        let mut unapplied = self.undo.split_off(kept);
+        let base = self.undo.pop_back().or_else(|| {
+            let mut oldest = unapplied.pop_front()?;
+            oldest.lens.clone_from(&shown);
+            Some(oldest)
+        });
+        if let Some(base) = base {
+            unapplied.push_back(std::mem::replace(&mut self.current, base));
+            for mut state in unapplied {
+                state.lens.clone_from(&shown);
+                if state.same_edit(&self.current) {
+                    continue;
+                }
+                state.step = EditStep::between(&self.current, &state, raw);
+                let previous = std::mem::replace(&mut self.current, state);
+                Self::push_bounded(&mut self.undo, previous);
             }
-            None => {}
+        } else {
+            self.current.lens = shown;
         }
         self.committed_revision = self.committed_revision.wrapping_add(1);
     }
@@ -712,10 +744,17 @@ impl CalibRawApp {
     }
 
     pub(crate) fn note_remove_edit_changed(&mut self) {
+        // An undo that needs another lens correction sets its masks aside
+        // until the correction starts.
+        let masks = self
+            .persistence
+            .lens_restore_masks
+            .as_ref()
+            .unwrap_or(&self.masks.stack);
         self.persistence.history.commit_remove_state(
             &self.develop.exposure,
             self.develop.geometry,
-            &self.masks.stack,
+            masks,
             &self.develop.lens_correction,
             EditLooks::of(&self.develop),
             self.develop.loaded_raw.as_deref(),
@@ -1010,8 +1049,8 @@ impl CalibRawApp {
         }
     }
 
-    /// Returns the lens edit, and its step in the history, to the one the
-    /// photo shows, after the correction for a newer one failed or was
+    /// Returns the lens edit, and the steps of the history that have it, to the
+    /// one the photo shows, after the correction for a newer one failed or was
     /// cancelled. An undo, redo or jump that needed the correction is called
     /// off as a whole, and every step stays.
     pub(in crate::app) fn restore_applied_lens_correction(&mut self) {
