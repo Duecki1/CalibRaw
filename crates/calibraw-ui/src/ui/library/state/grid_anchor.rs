@@ -18,6 +18,10 @@ pub(in crate::ui::library) struct GridAnchor {
     /// `Context::cumulative_pass_nr` of the last pass that drew the grid;
     /// discarded passes count, so a pass that drew the other tab is a gap.
     shown_pass: Option<u64>,
+    /// Whether the grid was scrolled away from its top then.
+    scrolled: bool,
+    /// See [`Self::hold`].
+    holding: bool,
     restoring: bool,
 }
 
@@ -28,6 +32,24 @@ impl GridAnchor {
         if self.shown_pass.is_some_and(|shown| pass_nr > shown + 1) {
             self.restoring = true;
         }
+    }
+
+    /// Keeps the grid on the photos it shows while new ones join it, until
+    /// the grid is used. A grid at its top stays there, where the newest
+    /// photos appear.
+    pub(in crate::ui::library) fn hold(&mut self) {
+        self.holding = self.scrolled && self.asset.is_some();
+        self.hold_again();
+    }
+
+    /// Puts the grid back after photos moved while it is held.
+    pub(in crate::ui::library) fn hold_again(&mut self) {
+        self.restoring |= self.holding;
+    }
+
+    /// Ends [`Self::hold`]; a restore that runs goes on.
+    pub(in crate::ui::library) fn release(&mut self) {
+        self.holding = false;
     }
 
     /// The content width to lay the grid out at for the restore, while one
@@ -79,6 +101,7 @@ impl GridAnchor {
             return correction;
         }
         let top = shown.viewport.min.y;
+        self.scrolled = top > 0.0;
         self.asset = shown
             .placements
             .iter()
@@ -92,6 +115,7 @@ impl GridAnchor {
     /// Leaves the grid where egui has it: the user scrolled, pressed or used
     /// a grid key, or a reveal scrolls to the active photo.
     pub(in crate::ui::library) fn end_restore(&mut self) {
+        self.holding = false;
         self.restoring = false;
     }
 

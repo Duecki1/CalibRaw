@@ -409,6 +409,20 @@ pub(crate) struct LibraryAssetMetadata {
     lens: Option<String>,
 }
 
+impl LibraryAssetMetadata {
+    /// Takes over what was `read` from the same, unchanged file.
+    fn keep_capture(&mut self, read: &Self) {
+        self.dimensions_hint = read.dimensions_hint;
+        self.iso_speed = read.iso_speed;
+        self.shutter_seconds = read.shutter_seconds;
+        self.focal_length = read.focal_length;
+        self.aperture = read.aperture;
+        self.taken_seconds = read.taken_seconds;
+        self.camera.clone_from(&read.camera);
+        self.lens.clone_from(&read.lens);
+    }
+}
+
 /// One set of a photo's edits, as the library lists it: the photo with its own
 /// or a virtual copy.
 #[derive(Clone, Debug)]
@@ -748,6 +762,11 @@ enum ScanEvent {
         assets: Vec<LibraryAsset>,
         warning_count: usize,
         truncated: bool,
+    },
+    /// What the scan listed, before its catalog.
+    Listing {
+        generation: u64,
+        listing: FolderListing,
     },
     FolderTree {
         generation: u64,
@@ -1122,6 +1141,10 @@ pub(crate) struct LibraryState {
     raw_companions: RawCompanions,
     selection: state::LibrarySelection,
     grid_anchor: state::GridAnchor,
+    folder_check: state::FolderCheck,
+    /// Photos whose review or edit badge changed while the running scan reads
+    /// the sidecars.
+    shown_since_scan: HashSet<LibraryAssetId>,
     reviews: state::ReviewWriter,
     image_clipboard: Option<ImageClipboard>,
     pub(crate) adjustment_clipboard: Option<AdjustmentClipboard>,

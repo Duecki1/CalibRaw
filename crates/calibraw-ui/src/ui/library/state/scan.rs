@@ -56,6 +56,9 @@ impl LibraryState {
             };
         }
         self.scanning = true;
+        self.shown_since_scan.clear();
+        self.folder_check.clear_due();
+        self.grid_anchor.release();
         self.catalog_ready = !self.entries.is_empty();
         self.usage_clock = 0;
 
@@ -106,6 +109,7 @@ impl LibraryState {
                     };
                     let Some(FolderScan {
                         assets,
+                        listing,
                         warning_count,
                         truncated,
                         deferred_metadata,
@@ -113,6 +117,10 @@ impl LibraryState {
                     else {
                         return;
                     };
+                    let _ = event_sender.send(ScanEvent::Listing {
+                        generation,
+                        listing,
+                    });
                     let deferred_metadata = Arc::new(deferred_metadata);
                     let worker_metadata = Arc::clone(&deferred_metadata);
                     run_thumbnail_workers(
@@ -351,6 +359,7 @@ impl LibraryState {
 
     pub(crate) fn poll(&mut self, context: &egui::Context) {
         self.poll_folder_tree_walk(context);
+        self.poll_folder_check(context);
         self.poll_developed_renders(context);
         let pasted = self
             .asset_transfer_receiver
@@ -415,6 +424,7 @@ impl LibraryState {
         let mut review_sort_changed = false;
         let mut date_sort_changed = false;
         let mut edit_sort_changed = false;
+        let mut layout_changed = false;
         for _ in 0..MAX_EVENTS_PER_FRAME {
             let received = self.event_receiver.as_ref().map(mpsc::Receiver::try_recv);
             let event = match received {
@@ -432,6 +442,12 @@ impl LibraryState {
             };
 
             match event {
+                ScanEvent::Listing {
+                    generation,
+                    listing,
+                } if generation == self.generation.load(Ordering::Acquire) => {
+                    self.folder_check.set_scanned(Some(listing));
+                }
                 ScanEvent::FolderTree { generation, tree }
                     if generation == self.generation.load(Ordering::Acquire) =>
                 {
@@ -465,10 +481,19 @@ impl LibraryState {
                                     // A media-library scan reads no sidecars, so the review and
                                     // edit badge on screen stay: the review may hold a rating not
                                     // saved yet, and a thumbnail already on screen is not loaded
-                                    // again to supply either.
-                                    if asset.android_uri().is_some() {
+                                    // again to supply either. A folder scan may have read the
+                                    // sidecar before a change made since the scan started.
+                                    if asset.android_uri().is_some()
+                                        || self.shown_since_scan.contains(&asset.id)
+                                        || self.review_save_pending(&asset.id)
+                                    {
                                         asset.metadata.review = entry.asset.metadata.review;
                                         asset.metadata.edited = entry.asset.metadata.edited;
+                                    }
+                                    // The folder's cache is saved now and then, so it may lack
+                                    // what was already read from this file.
+                                    if asset.metadata.dimensions_hint.is_none() {
+                                        asset.metadata.keep_capture(&entry.asset.metadata);
                                     }
                                     entry.asset = asset;
                                     entry.thumbnail_error = None;
@@ -482,6 +507,7 @@ impl LibraryState {
                         .collect();
                     self.sort_entries();
                     self.forget_missing_selection();
+                    self.keep_place_after_check(generation, true);
                     self.scanning = false;
                     self.catalog_ready = true;
                     self.thumbnail_progress
@@ -577,6 +603,7 @@ impl LibraryState {
                                 ));
                             }
                             entry.thumbnail_size = Some(decoded_size);
+                            layout_changed |= entry.layout_size != Some(decoded_size);
                             entry.layout_size = Some(decoded_size);
                         }
                         Err(error) => {
@@ -600,6 +627,7 @@ impl LibraryState {
                     if generation == self.generation.load(Ordering::Acquire) =>
                 {
                     self.scanning = false;
+                    self.folder_check.set_scanned(None);
                     self.catalog_ready = true;
                     self.event_receiver = None;
                     self.request_sender = None;
@@ -618,6 +646,9 @@ impl LibraryState {
                 }
                 _ => {}
             }
+        }
+        if date_sort_changed || layout_changed {
+            self.keep_place_after_check(self.generation.load(Ordering::Acquire), false);
         }
         if review_sort_changed || date_sort_changed || edit_sort_changed {
             self.sort_entries();

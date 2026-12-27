@@ -331,6 +331,16 @@ impl Develop {
             strip,
             tr("Filmstrip"),
         );
+        app.develop_ui.filmstrip_scrolled |= ui.input(|input| {
+            let pointer = &input.pointer;
+            let within = |pos: Option<egui::Pos2>| pos.is_some_and(|pos| strip.contains(pos));
+            (within(pointer.latest_pos()) && input.smooth_scroll_delta != egui::Vec2::ZERO)
+                || (within(pointer.press_origin()) && pointer.is_decidedly_dragging())
+        });
+        // The open photo stays in the middle when a rescan moves it.
+        if app.library.take_filmstrip_moved() && !app.develop_ui.filmstrip_scrolled {
+            app.develop_ui.filmstrip_centered = None;
+        }
         // The filmstrip is the lower end of the canvas surface, whose frame
         // paints the backdrop around the thumbnails.
         egui::Frame::new()
@@ -497,6 +507,7 @@ fn show_filmstrip_contents(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::F
 
     if let Some(id) = centered_id {
         app.develop_ui.filmstrip_centered = Some(id);
+        app.develop_ui.filmstrip_scrolled = false;
     }
 
     app.library.evict_old_textures(&protected_indices);

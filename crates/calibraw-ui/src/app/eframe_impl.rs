@@ -446,6 +446,8 @@ impl eframe::App for CalibRawApp {
             caps.has_folders() && ui.ctx().input(|input| !input.raw.hovered_files.is_empty());
         if caps.has_folders() {
             self.import_dropped_files(ui.ctx());
+            let library_job = self.adjusting_photos();
+            self.library.note_window_focus(ui.ctx(), library_job);
         }
 
         self.poll_desktop_picker(frame);

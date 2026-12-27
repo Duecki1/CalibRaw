@@ -2,6 +2,7 @@ use super::super::*;
 use crate::i18n::tr_fmt;
 use calibraw_core::display_metadata_cache::{FileStamp, FolderDisplayMetadataCache};
 use std::collections::BinaryHeap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::UNIX_EPOCH;
 
 pub(in crate::ui::library) struct RankedLibraryAsset {
@@ -57,12 +58,15 @@ impl Ord for RankedLibraryAsset {
 struct VirtualCopies(HashMap<PathBuf, HashMap<Vec<u8>, Vec<VirtualCopy>>>);
 
 impl VirtualCopies {
-    /// Notes the file `name` of `folder` if it is a virtual copy's sidecar.
-    fn note(&mut self, folder: &Path, name: &std::ffi::OsStr) {
-        if let Some((photo, copy)) = VirtualCopy::split_sidecar_name(name) {
-            let copies = self.0.entry(folder.to_path_buf()).or_default();
-            copies.entry(photo.to_vec()).or_default().push(copy);
-        }
+    /// Notes the file `name` of `folder` if it is a virtual copy's sidecar,
+    /// and returns whether it is.
+    fn note(&mut self, folder: &Path, name: &std::ffi::OsStr) -> bool {
+        let Some((photo, copy)) = VirtualCopy::split_sidecar_name(name) else {
+            return false;
+        };
+        let copies = self.0.entry(folder.to_path_buf()).or_default();
+        copies.entry(photo.to_vec()).or_default().push(copy);
+        true
     }
 
     fn of(&self, folder: &Path, photo_name: &std::ffi::OsStr) -> &[VirtualCopy] {
@@ -75,6 +79,7 @@ impl VirtualCopies {
 
 pub(in crate::ui::library) struct FolderScan {
     pub(in crate::ui::library) assets: Vec<LibraryAsset>,
+    pub(in crate::ui::library) listing: FolderListing,
     pub(in crate::ui::library) warning_count: usize,
     pub(in crate::ui::library) truncated: bool,
     pub(in crate::ui::library) deferred_metadata: DeferredFolderMetadata,
@@ -142,23 +147,46 @@ pub(in crate::ui::library) fn scan_folder_tree(
     visit(root.to_path_buf(), &is_cancelled)
 }
 
-/// The photos of `folder` and, with `include_subfolders`, of every folder
-/// below it, newest first up to the library limit. Symbolic links to folders
-/// are not followed, so a walk cannot loop.
-pub(in crate::ui::library) fn scan_folder(
-    folder: &Path,
-    include_subfolders: bool,
-    is_cancelled: impl Fn() -> bool,
-) -> Result<Option<FolderScan>, String> {
-    scan_folder_with_limit(folder, include_subfolders, MAX_LIBRARY_FILES, is_cancelled)
+/// Which photos, virtual copies and folders a folder held and the size and date
+/// of each photo, as one number that does not depend on the order they were
+/// listed in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::ui::library) struct FolderListing(u64);
+
+impl FolderListing {
+    fn add(&mut self, path: &Path, file: Option<&std::fs::Metadata>) {
+        let mut hasher = DefaultHasher::new();
+        path.hash(&mut hasher);
+        file.map(|file| (file.len(), file.modified().ok()))
+            .hash(&mut hasher);
+        self.0 = self.0.wrapping_add(hasher.finish());
+    }
 }
 
-pub(in crate::ui::library) fn scan_folder_with_limit(
+struct FolderWalk {
+    listing: FolderListing,
+    virtual_copies: VirtualCopies,
+    warning_count: usize,
+}
+
+/// Lists what [`scan_folder`] would read, without reading any photo.
+pub(in crate::ui::library) fn list_folder(
     folder: &Path,
     include_subfolders: bool,
-    maximum_files: usize,
     is_cancelled: impl Fn() -> bool,
-) -> Result<Option<FolderScan>, String> {
+) -> Result<Option<FolderListing>, String> {
+    let walk = walk_photos(folder, include_subfolders, &is_cancelled, |_, _| {})?;
+    Ok(walk.map(|walk| walk.listing))
+}
+
+/// Hands `photo` every photo of `folder` and, with `include_subfolders`, of
+/// every folder below it. `None` once `is_cancelled` says so.
+fn walk_photos(
+    folder: &Path,
+    include_subfolders: bool,
+    is_cancelled: &impl Fn() -> bool,
+    mut photo: impl FnMut(PathBuf, Option<std::fs::Metadata>),
+) -> Result<Option<FolderWalk>, String> {
     if is_cancelled() {
         return Ok(None);
     }
@@ -175,9 +203,8 @@ pub(in crate::ui::library) fn scan_folder_with_limit(
         ));
     }
 
-    let mut ranked_assets = BinaryHeap::with_capacity(maximum_files);
+    let mut listing = FolderListing::default();
     let mut warning_count = 0usize;
-    let mut truncated = false;
     let mut virtual_copies = VirtualCopies::default();
     let mut unread_folders = vec![folder.to_path_buf()];
     while let Some(current) = unread_folders.pop() {
@@ -217,19 +244,64 @@ pub(in crate::ui::library) fn scan_folder_with_limit(
                     continue;
                 }
             };
-            if include_subfolders && file_type.is_dir() {
-                unread_folders.push(entry.path());
+            let path = entry.path();
+            if file_type.is_dir() {
+                listing.add(&path, None);
+                if include_subfolders {
+                    unread_folders.push(path);
+                }
                 continue;
             }
             if !file_type.is_file() {
                 continue;
             }
-            let path = entry.path();
             if !is_supported_image_path(&path) {
-                virtual_copies.note(&current, &entry.file_name());
+                // A virtual copy shows as a photo while its sidecar is there.
+                if virtual_copies.note(&current, &entry.file_name()) {
+                    listing.add(&path, None);
+                }
                 continue;
             }
             let file_metadata = entry.metadata().ok();
+            listing.add(&path, file_metadata.as_ref());
+            photo(path, file_metadata);
+        }
+    }
+    Ok(Some(FolderWalk {
+        listing,
+        virtual_copies,
+        warning_count,
+    }))
+}
+
+/// The photos of `folder` and, with `include_subfolders`, of every folder
+/// below it, newest first up to the library limit. Symbolic links to folders
+/// are not followed, so a walk cannot loop.
+pub(in crate::ui::library) fn scan_folder(
+    folder: &Path,
+    include_subfolders: bool,
+    is_cancelled: impl Fn() -> bool,
+) -> Result<Option<FolderScan>, String> {
+    scan_folder_with_limit(folder, include_subfolders, MAX_LIBRARY_FILES, is_cancelled)
+}
+
+pub(in crate::ui::library) fn scan_folder_with_limit(
+    folder: &Path,
+    include_subfolders: bool,
+    maximum_files: usize,
+    is_cancelled: impl Fn() -> bool,
+) -> Result<Option<FolderScan>, String> {
+    let mut ranked_assets = BinaryHeap::with_capacity(maximum_files);
+    let mut truncated = false;
+    let Some(FolderWalk {
+        listing,
+        virtual_copies,
+        warning_count,
+    }) = walk_photos(
+        folder,
+        include_subfolders,
+        &is_cancelled,
+        |path, file_metadata| {
             let modified_seconds = file_metadata
                 .as_ref()
                 .and_then(|metadata| metadata.modified().ok())
@@ -255,8 +327,11 @@ pub(in crate::ui::library) fn scan_folder_with_limit(
                     ranked_assets.push(candidate);
                 }
             }
-        }
-    }
+        },
+    )?
+    else {
+        return Ok(None);
+    };
     let mut ranked_assets = ranked_assets.into_vec();
     ranked_assets.sort();
 
@@ -315,6 +390,7 @@ pub(in crate::ui::library) fn scan_folder_with_limit(
 
     Ok(Some(FolderScan {
         assets,
+        listing,
         warning_count,
         truncated,
         deferred_metadata,

@@ -1039,8 +1039,20 @@ fn show_thumbnail_grid(
     // area shows: a ScrollArea that scrolls clears the wheel delta it used
     // (egui 0.36.2 containers/scroll_area.rs, "Clear scroll delta so no
     // parent scroll will use it").
-    let grid_used = ui.rect_contains_pointer(grid_rect)
-        && ui.input(|input| input.smooth_scroll_delta.y != 0.0 || input.pointer.any_pressed());
+    // A drag may also have begun before a rescan's photos arrive. A cancelled
+    // touch is over although no release follows it: only the pointer is gone
+    // (egui-winit 0.36.2 `on_touch`).
+    let held_at = ui.input(|input| {
+        input
+            .pointer
+            .press_origin()
+            .filter(|_| input.pointer.any_down() && input.pointer.latest_pos().is_some())
+    });
+    let grid_used = (ui.rect_contains_pointer(grid_rect)
+        && ui.input(|input| input.smooth_scroll_delta.y != 0.0 || input.pointer.any_pressed()))
+        || held_at.is_some_and(|origin| {
+            grid_rect.contains(origin) && ui.ctx().layer_id_at(origin) == Some(ui.layer_id())
+        });
     let mut grid_key_used = false;
     let mut scroll_area = egui::ScrollArea::vertical();
     if let Some(offset) = restore_offset {

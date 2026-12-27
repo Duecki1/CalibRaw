@@ -1003,8 +1003,10 @@ pub(crate) struct DevelopUiState {
     pub(crate) loading_thumbnail: DevelopLoadingThumbnailState,
     pub(crate) filmstrip_open: bool,
     /// The photo the filmstrip last scrolled to, so it centres each newly
-    /// opened photo once.
+    /// opened photo once, and again when a rescan of the folder moves it.
     pub(crate) filmstrip_centered: Option<crate::ui::library::LibraryAssetId>,
+    /// The filmstrip was scrolled since then; a rescan leaves it alone.
+    pub(crate) filmstrip_scrolled: bool,
     /// Whether the Develop tool surface is shown. Selecting the active sidebar
     /// tab again toggles it; selecting another tab opens it.
     pub(crate) sidebar_open: bool,

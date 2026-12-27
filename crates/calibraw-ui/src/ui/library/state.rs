@@ -1,11 +1,13 @@
 use super::*;
 use crate::i18n::tr;
 
+mod folder_check;
 mod grid_anchor;
 mod reviews;
 mod scan;
 mod selection;
 
+pub(super) use folder_check::FolderCheck;
 pub(super) use grid_anchor::{GridAnchor, GridPass};
 pub(crate) use reviews::ReviewSave;
 pub(super) use reviews::ReviewWriter;
@@ -191,6 +193,8 @@ impl LibraryState {
             raw_companions: RawCompanions::default(),
             selection: LibrarySelection::default(),
             grid_anchor: GridAnchor::default(),
+            folder_check: FolderCheck::default(),
+            shown_since_scan: HashSet::new(),
             reviews: ReviewWriter::default(),
             image_clipboard: None,
             adjustment_clipboard: None,
@@ -536,6 +540,9 @@ impl LibraryState {
         let metadata = &mut self.entries[index].asset.metadata;
         let changed = metadata.review != review;
         metadata.review = review;
+        if self.scanning {
+            self.shown_since_scan.insert(asset_id.clone());
+        }
         changed && self.sorts_by_review()
     }
 
@@ -548,6 +555,9 @@ impl LibraryState {
         let metadata = &mut self.entries[index].asset.metadata;
         let changed = metadata.edited != edited;
         metadata.edited = edited;
+        if self.scanning {
+            self.shown_since_scan.insert(asset_id.clone());
+        }
         changed && self.sorts_by_edit_state()
     }
 
