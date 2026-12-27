@@ -13,6 +13,9 @@ use moduwu_design::ScrollFade;
 const BAR_PADDING: f32 = 2.0;
 /// Space between context tabs, and before the first and around Add.
 const CONTEXT_TAB_GAP: f32 = 4.0;
+/// Where [`Sidebar::note_effect_added`] leaves word for
+/// [`Sidebar::take_effect_added`].
+const EFFECT_ADDED: &str = "develop-portrait-effect-added";
 
 impl Sidebar {
     /// Height of Portrait's bottom bars for the current tool: the tools,
@@ -175,6 +178,9 @@ impl Sidebar {
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
             added = Self::show_context_add_tab(&mut add_ui, app);
+            if added.is_some() {
+                Self::note_effect_added(ui.ctx());
+            }
             if app.ui.sidebar_tab == SidebarTab::Adjustments {
                 anchors::mark(ui, Anchor::AddEffect, add);
             }
@@ -189,6 +195,19 @@ impl Sidebar {
         }
         let mut tabs_ui = ui.new_child(egui::UiBuilder::new().max_rect(tabs));
         Self::show_context_tab_row(&mut tabs_ui, app, added);
+    }
+
+    /// Notes that an effect was added or took another's place: in Portrait
+    /// its controls start at the top, not where those of the same effect
+    /// were left before, on this or another photo or mask.
+    pub(in crate::ui::sidebar) fn note_effect_added(ctx: &egui::Context) {
+        ctx.data_mut(|data| data.insert_temp(egui::Id::new(EFFECT_ADDED), true));
+    }
+
+    /// Whether [`Self::note_effect_added`] was called since the last call.
+    pub(super) fn take_effect_added(ctx: &egui::Context) -> bool {
+        ctx.data_mut(|data| data.remove_temp::<bool>(egui::Id::new(EFFECT_ADDED)))
+            .is_some()
     }
 
     /// The scrolling row of context tabs across `ui`, revealing the tab of

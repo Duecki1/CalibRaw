@@ -375,11 +375,26 @@ impl Sidebar {
             // at the top rather than faded into a colour that would cover it.
             let see_through =
                 layout == ScreenLayout::Vertical && crate::ui::develop_viewport::transparency(app);
-            let area = egui::ScrollArea::vertical()
-                .id_salt("develop-sidebar-content")
+            // Each tool keeps its own scroll position, and so does each
+            // section of Edit and Masks in Portrait, which shows one at a time.
+            let develop = &app.develop_ui;
+            let content = match app.ui.sidebar_tab {
+                tab @ SidebarTab::Adjustments if layout == ScreenLayout::Vertical => {
+                    egui::Id::new((tab, develop.adjustment_section, develop.effect_component))
+                }
+                tab @ SidebarTab::Masks if layout == ScreenLayout::Vertical => {
+                    egui::Id::new((tab, develop.mask_section, develop.mask_effect_component))
+                }
+                tab => egui::Id::new(tab),
+            };
+            let mut area = egui::ScrollArea::vertical()
+                .id_salt(("develop-sidebar-content", content))
                 .animated(!single_open_cards::settling(ui.ctx()))
                 .scroll_source(sidebar_scroll_source)
                 .auto_shrink([false, false]);
+            if Self::take_effect_added(ui.ctx()) && layout == ScreenLayout::Vertical {
+                area = area.vertical_scroll_offset(0.0);
+            }
             let contents = |ui: &mut Ui| {
                 if layout == ScreenLayout::Vertical {
                     crate::ui::sheet_reveal::begin(ui, below);

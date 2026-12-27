@@ -291,8 +291,13 @@ fn effect_card_reveal_id(effect: MaskEffect) -> egui::Id {
 
 /// Scrolls to the card of the just added `effect`. It also counts as opening
 /// the card, so the others close if the preference asks for it
-/// ([`super::single_open_cards`]).
+/// ([`super::single_open_cards`]). Portrait shows the card alone in a scroll
+/// area of its own, which starts at the top instead.
 pub(super) fn reveal_effect_card(ctx: &egui::Context, effect: MaskEffect) {
+    if Sidebar::cards_use_footer(ctx) {
+        Sidebar::note_effect_added(ctx);
+        return;
+    }
     ctx.data_mut(|data| data.insert_temp(effect_card_reveal_id(effect), true));
     moduwu_design::request_scroll_into_view(ctx, effect_card_scroll_target(effect), None);
 }

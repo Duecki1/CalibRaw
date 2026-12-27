@@ -21,7 +21,7 @@ impl DevelopLoadingThumbnailState {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum SidebarTab {
     #[default]
     Adjustments,
@@ -330,7 +330,7 @@ impl AreaPicker {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum AdjustmentSection {
     #[default]
     Light,
@@ -367,7 +367,7 @@ impl AdjustmentSection {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum MaskSection {
     #[default]
     Properties,
