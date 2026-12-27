@@ -720,7 +720,8 @@ canvases, mask cards, and colour controls in their existing components.
   with Subtract over Intersect at its right, follows the open mask's components and
   scrolls with them; nothing is pinned. The sheet has
   no fixed stops: a drag
-  leaves it at any height, kept for every tool (`SheetSize::Custom`), and a
+  leaves it at any height, kept for every tool (`SheetSize::Custom`; phones
+  and tablets forget it when the app ends), and a
   release near the tab's automatic height, where the handle brightens, or a
   long press on the handle returns it to sizing itself (`SheetSize::Auto`,
   the default). Each tab and

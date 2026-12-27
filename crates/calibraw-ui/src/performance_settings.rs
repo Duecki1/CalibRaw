@@ -146,8 +146,9 @@ pub(crate) struct PerformanceSettings {
     /// Change views and controls at once instead of animating them. Missing
     /// in files written before it existed, which therefore keep animating.
     pub reduce_animation: bool,
-    /// How tall the Portrait tool sheet opens. Missing in files written
-    /// before it existed, which therefore size it automatically as they did.
+    /// How tall the Portrait tool sheet opens; always automatic on phones and
+    /// tablets. Missing in files written before it existed, which therefore
+    /// size it automatically as they did.
     #[serde(deserialize_with = "lenient")]
     pub develop_sheet_size: crate::ui::develop_viewport::SheetSize,
     /// How Compare shows the edit. Missing in files written before it

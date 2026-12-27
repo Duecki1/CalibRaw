@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n::tr;
+use crate::ui::develop_viewport::SheetSize;
 
 impl CalibRawApp {
     /// A desktop app with default settings and no GPU, for tests.
@@ -444,7 +445,12 @@ impl CalibRawApp {
                 ui_density: performance.ui_density,
                 preview_backdrop: performance.preview_backdrop,
                 ui_scale: performance.ui_scale,
-                develop_sheet_size: performance.develop_sheet_size,
+                // Also drops the height an earlier version saved on Android.
+                develop_sheet_size: if caps.is_mobile() {
+                    SheetSize::Auto
+                } else {
+                    performance.develop_sheet_size
+                },
                 compare_layout: performance.compare_layout,
                 compare_orientation: performance.compare_orientation,
                 crop_overlay: performance.crop_overlay,
