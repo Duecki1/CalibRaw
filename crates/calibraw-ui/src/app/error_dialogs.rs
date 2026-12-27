@@ -205,6 +205,31 @@ impl CalibRawApp {
         self.egui_ctx.request_repaint();
     }
 
+    /// Shows `message` over every tab for a few seconds and keeps it as the
+    /// notice: what an action did where nothing else shows it, or why it did
+    /// nothing.
+    pub(crate) fn announce(&mut self, message: String) {
+        self.ui.notice = Some(message.clone());
+        self.ui.announcements.push(message);
+        self.egui_ctx.request_repaint();
+    }
+
+    /// Takes back the message announced last, for a dialog that says the same.
+    pub(in crate::app) fn withdraw_announcement(&mut self) {
+        if let Some(notice) = &self.ui.notice {
+            self.ui.announcements.remove(notice);
+        }
+    }
+
+    pub(in crate::app) fn show_announcements(&mut self, ctx: &egui::Context) {
+        for message in self.library.take_reported() {
+            self.ui.announcements.push(message);
+        }
+        if !self.task_may_show_toast() {
+            self.ui.announcements.show(ctx);
+        }
+    }
+
     pub(in crate::app) fn show_error_dialog(&mut self, ctx: &egui::Context) {
         let Some(dialog) = self.ui.error_dialogs.dialogs.front().cloned() else {
             return;

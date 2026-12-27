@@ -229,8 +229,7 @@ impl CalibRawApp {
     /// Whether a people job may start now; reports why not otherwise.
     fn people_job_may_start(&mut self) -> bool {
         if self.foreground_operation_active() {
-            self.ui.notice =
-                Some(tr("Finish or cancel the current editing operation first.").to_owned());
+            self.announce(tr("Finish or cancel the current editing operation first.").to_owned());
             return false;
         }
         true

@@ -405,7 +405,8 @@ pub(crate) fn apply_library_action(
     if library_job && app.caps().has_media_library() {
         // The worker needs to know which selected photo belongs to the editor.
         if app.android.picker_pending || app.develop.running_load.is_some() {
-            app.library.status = tr("Wait for the current photo to finish opening.").to_owned();
+            app.library
+                .report(tr("Wait for the current photo to finish opening."));
             return;
         }
     } else if !matches!(action, LibraryAction::Review(..)) {
@@ -451,12 +452,10 @@ pub(crate) fn apply_library_action(
         }
         LibraryAction::PasteIntoAssetFolder(asset) => match duplicate_destination(&asset) {
             Ok(destination) => start_image_clipboard_paste(app, destination, ui.ctx()),
-            Err(error) => {
-                app.library.status = tr_fmt(
-                    "Could not determine paste folder: {error}",
-                    &[("error", &error)],
-                )
-            }
+            Err(error) => app.library.report(tr_fmt(
+                "Could not determine paste folder: {error}",
+                &[("error", &error)],
+            )),
         },
         LibraryAction::Duplicate(assets) => {
             app.library.clear_selection();
@@ -587,17 +586,9 @@ fn report_deleted_library_assets(
             }
         }
     }
-    if !refused.is_empty() {
-        app.library.permanent_delete_confirmation = Some(LibraryPermanentDeleteConfirmation {
-            refused,
-            total,
-            recycled: deleted,
-            failures: other_failures,
-        });
-    }
     app.library.clear_selection();
     app.library.refresh(ctx);
-    app.library.status = match (failures.is_empty(), app.caps().has_folders(), deleted == 1) {
+    let status = match (failures.is_empty(), app.caps().has_folders(), deleted == 1) {
         (true, true, true) => tr_fmt(
             "Moved {deleted} selected original to the {trash}",
             &[
@@ -629,6 +620,18 @@ fn report_deleted_library_assets(
             ],
         ),
     };
+    if refused.is_empty() {
+        app.library.report(status);
+    } else {
+        app.library.set_status(status.clone());
+        app.library.permanent_delete_confirmation = Some(LibraryPermanentDeleteConfirmation {
+            refused,
+            total,
+            recycled: deleted,
+            failures: other_failures,
+            outcome: status,
+        });
+    }
 }
 
 /// Deletes the photos the trash refused without it, after the person
@@ -643,6 +646,7 @@ fn delete_refused_library_assets_permanently(
         total,
         recycled,
         mut failures,
+        outcome: _,
     } = confirmation;
     let mut deleted = 0usize;
     for (asset, _) in &refused {
@@ -652,7 +656,7 @@ fn delete_refused_library_assets_permanently(
         }
     }
     app.library.refresh(ui.ctx());
-    app.library.status = match (failures.is_empty(), recycled, deleted == 1) {
+    let status = match (failures.is_empty(), recycled, deleted == 1) {
         (true, 0, true) => tr_fmt(
             "Deleted {deleted} original permanently",
             &[("deleted", &deleted)],
@@ -678,6 +682,7 @@ fn delete_refused_library_assets_permanently(
             ],
         ),
     };
+    app.library.report(status);
 }
 
 fn set_library_clipboard(
@@ -689,7 +694,7 @@ fn set_library_clipboard(
     app.library.image_clipboard = Some(ImageClipboard { mode, assets });
     app.library.folder_clipboard = None;
     app.library.clear_selection();
-    app.library.status = match (mode == ImageClipboardMode::Copy, count == 1) {
+    let status = match (mode == ImageClipboardMode::Copy, count == 1) {
         (true, true) => tr_fmt(
             "Copied {count} photo. Choose Paste in a Library folder.",
             &[("count", &count)],
@@ -707,6 +712,7 @@ fn set_library_clipboard(
             &[("count", &count)],
         ),
     };
+    app.library.report(status);
 }
 
 /// A photo action with a button on the selection bar while the bar has
@@ -1066,6 +1072,9 @@ pub(crate) fn show_library_action_overlays(
         if let Some(confirmation) = app.library.permanent_delete_confirmation.take() {
             if confirmed {
                 delete_refused_library_assets_permanently(ui, app, confirmation);
+            } else if confirmation.recycled > 0 || !confirmation.failures.is_empty() {
+                // The dialog itself named the photos the trash refused.
+                app.library.report(confirmation.outcome);
             }
         }
     }
@@ -1088,7 +1097,7 @@ pub(crate) fn show_library_action_overlays(
                     "Copied adjustments from {display_name}",
                     &[("display_name", &dialog.asset.display_name)],
                 );
-                report_adjustment_status(app, ui.ctx(), status);
+                app.library.report(status);
             }
         }
         Some(moduwu_design::DialogAction::Cancel) => app.library.adjustment_copy_dialog = None,

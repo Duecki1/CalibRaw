@@ -78,7 +78,7 @@ pub(crate) use actions::{
     apply_library_action, show_current_photo_adjustment_actions, show_library_action_overlays,
     LibraryAction,
 };
-pub(crate) use adjustments::{apply_imported_edit, show_develop_adjustment_feedback};
+pub(crate) use adjustments::apply_imported_edit;
 pub(crate) use badges::{paint_glyph_badge, BadgeSlots, Corner, BADGE_EDGE, MIN_BADGE_TILE_WIDTH};
 pub(crate) use catalog::thumbnail_cover_uv;
 pub(crate) use companions::{
@@ -827,6 +827,8 @@ struct LibraryPermanentDeleteConfirmation {
     recycled: usize,
     /// Photos that failed for other reasons, already reported in the status.
     failures: Vec<String>,
+    /// What the delete did, told if the refused photos are kept.
+    outcome: String,
 }
 
 #[derive(Clone)]
@@ -1070,7 +1072,8 @@ pub(crate) struct LibraryState {
     scanning: bool,
     catalog_ready: bool,
     status: String,
-    develop_adjustment_feedback: Option<(String, f64)>,
+    /// What [`LibraryState::report`] was given, until the app shows it.
+    reported: Vec<String>,
     usage_clock: u64,
     /// The manual worker limit; see `automatic_thumbnail_workers`.
     thumbnail_workers: usize,

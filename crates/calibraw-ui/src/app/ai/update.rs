@@ -99,7 +99,7 @@ impl CalibRawApp {
 
     pub(crate) fn request_ai_update(&mut self, frame: &eframe::Frame) {
         if self.ai_update_busy() {
-            self.ui.notice = Some(tr("Wait for the current AI operation to finish.").to_owned());
+            self.announce(tr("Wait for the current AI operation to finish.").to_owned());
             return;
         }
         let dependencies = self.masks.stack.content_dependencies();

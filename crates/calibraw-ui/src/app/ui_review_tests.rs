@@ -26,7 +26,7 @@
 
 use super::*;
 use crate::appearance::{UiDensity, UiScale};
-use crate::i18n::{tr, LanguageChoice};
+use crate::i18n::{tr, tr_fmt, LanguageChoice};
 use crate::luts::{LookLut, LutEntry, LutId};
 use crate::performance_settings::{
     MaskListCorner, MaskListPlacement, MaskOverlayTint, PerformanceSettings,
@@ -302,6 +302,8 @@ enum Setup {
     EditHistory,
     /// The left panel on its Info tab.
     SidePanelInfo,
+    /// What a finished export says, below a message too long to show whole.
+    Announcements,
     /// An export halfway through its tiles, in the blocking progress dialog
     /// or, in a landscape desktop window, the opened toolbar indicator.
     ExportProgress,
@@ -367,7 +369,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 98] = [
+const CASES: [Case; 99] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -727,6 +729,10 @@ const CASES: [Case; 98] = [
         setup: Setup::SidePanelInfo,
         ..case("side-panel-info", AppTab::Develop, SidebarTab::Adjustments)
     },
+    Case {
+        setup: Setup::Announcements,
+        ..case("announcements", AppTab::Develop, SidebarTab::Adjustments)
+    },
     // The tutorial and popup cases come after the other panel cases: a
     // tutorial scrolls what it points at into view, and a case after it
     // would be captured so. The dialog cases below stay last, as their
@@ -899,6 +905,7 @@ impl Case {
                 | Setup::MaskMenu
                 | Setup::MaskStroke
                 | Setup::LightRays
+                | Setup::Announcements
                 | Setup::Compare(_)
                 | Setup::CropOverlay(..)
                 | Setup::CropTurn => true,
@@ -1468,6 +1475,22 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     }
                     Setup::SidePanelInfo => {
                         app.develop_ui.side_panel_tab = crate::app::SidePanelTab::Info;
+                    }
+                    Setup::Announcements => {
+                        let failures = LIBRARY_PHOTOS
+                            .map(|(name, ..)| format!("{name}: Permission denied (os error 13)"));
+                        app.announce(tr_fmt(
+                            "Removed {deleted} of {total} selected originals. {details}",
+                            &[
+                                ("deleted", &0),
+                                ("total", &failures.len()),
+                                ("details", &failures.join(" · ")),
+                            ],
+                        ));
+                        app.announce(tr_fmt(
+                            "Exported {path}",
+                            &[("path", &"/home/user/Pictures/Exports/DSC08055-edited.jpg")],
+                        ));
                     }
                     Setup::GlowShape => {
                         let mut glow = EffectComponent::new(MaskEffect::StyledGlow);
@@ -2420,6 +2443,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 }
                 moduwu_design::dismiss_menu_sheet(&context);
                 eframe::egui::Popup::close_all(&context);
+                app.ui.announcements = Default::default();
                 app.hide_original_preview();
                 if case.setup == Setup::MasksDocked {
                     crate::app::preview_visibility::PreviewVisibility::toggle_mask_overlay(

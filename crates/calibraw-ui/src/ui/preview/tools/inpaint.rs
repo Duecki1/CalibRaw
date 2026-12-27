@@ -88,8 +88,9 @@ impl Preview {
             return;
         }
 
-        // The press that placed the source ends before a stroke can begin, even
-        // once pick mode or the modifier no longer routes it to placement.
+        // The press that placed the source, or lacked one, ends before a stroke
+        // can begin, even once pick mode or the modifier no longer routes it to
+        // placement.
         if app.inpaint.source_placement_press {
             return;
         }
@@ -99,10 +100,11 @@ impl Preview {
                 && app.inpaint.source_mode == RetouchSourceMode::Manual
                 && app.inpaint.source_point.is_none()
             {
-                app.ui.notice = Some(
+                app.announce(
                     tr("Set a clone/heal source first with Ctrl-click (Command-click on macOS) or right-click.")
                         .to_owned(),
                 );
+                app.inpaint.source_placement_press = true;
                 app.inpaint.last_brush_uv = None;
                 return;
             }

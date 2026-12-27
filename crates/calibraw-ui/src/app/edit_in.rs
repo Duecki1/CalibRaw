@@ -136,7 +136,7 @@ impl CalibRawApp {
         };
         match self.platform.open_in_editor(program, file) {
             Ok(()) => {
-                self.ui.notice = Some(match editor {
+                self.announce(match editor {
                     Some(editor) => tr_fmt(
                         "Opened {file} in {editor}",
                         &[("file", &file_name), ("editor", editor)],

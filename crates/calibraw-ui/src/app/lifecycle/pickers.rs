@@ -83,7 +83,7 @@ impl CalibRawApp {
 
     fn open_platform_document_picker(&mut self) {
         if self.android_foreground_task_active() {
-            self.ui.notice = Some(
+            self.announce(
                 tr("Wait for the current foreground operation to finish before opening another photo.")
                     .to_owned(),
             );
@@ -116,7 +116,7 @@ impl CalibRawApp {
     /// Asks for a folder to link through the platform's folder picker.
     pub(crate) fn open_link_folder_picker(&mut self) {
         if self.android_foreground_task_active() {
-            self.ui.notice = Some(
+            self.announce(
                 tr("Wait for the current foreground operation to finish before linking a folder.")
                     .to_owned(),
             );
@@ -333,7 +333,7 @@ impl CalibRawApp {
                             }
                         }
                     }
-                    self.ui.notice = Some(if profiles == 1 {
+                    self.announce(if profiles == 1 {
                         tr_fmt("Camera profile folder '{label}' imported with {profiles} DCP profile. Reopen the RAW to apply the new profile selection.", &[("label", &label), ("profiles", &profiles)])
                     } else {
                         tr_fmt("Camera profile folder '{label}' imported with {profiles} DCP profiles. Reopen the RAW to apply the new profile selection.", &[("label", &label), ("profiles", &profiles)])

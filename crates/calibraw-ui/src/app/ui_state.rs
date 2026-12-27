@@ -176,6 +176,7 @@ pub(crate) struct UiState {
     pub(crate) status: String,
     pub(crate) adaptive_preview_backdrop: egui::Color32,
     pub(crate) notice: Option<String>,
+    pub(in crate::app) announcements: crate::ui::announcements::Announcements,
     pub(crate) error_dialogs: ErrorDialogQueue,
     pub(crate) unsupported_file_dialog: Option<UnsupportedFileDialog>,
     /// The message of the open missing-lens-profile prompt.

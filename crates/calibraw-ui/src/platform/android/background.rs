@@ -189,6 +189,9 @@ impl Session {
         input.events.clear();
         input.hovered_files.clear();
         input.dropped_files.clear();
+        // Nobody sees this frame, and the pause can come before the window
+        // loses the focus. Messages wait for the focus (`ui/announcements.rs`).
+        input.focused = false;
         input.time = Some(time_zero.elapsed().as_secs_f64());
         // The constructor eframe has for running an app without a window; the
         // app reads the render state alone from it.

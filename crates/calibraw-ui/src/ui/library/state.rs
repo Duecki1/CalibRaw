@@ -179,7 +179,7 @@ impl LibraryState {
             scanning: false,
             catalog_ready: false,
             status,
-            develop_adjustment_feedback: None,
+            reported: Vec::new(),
             usage_clock: 0,
             thumbnail_workers,
             automatic_thumbnail_workers,
@@ -220,6 +220,17 @@ impl LibraryState {
 
     pub(crate) fn set_status(&mut self, status: impl Into<String>) {
         self.status = status.into();
+    }
+
+    /// Sets the status to what an action did, or why it did nothing, and has
+    /// it shown over every tab.
+    pub(super) fn report(&mut self, status: impl Into<String>) {
+        self.status = status.into();
+        self.reported.push(self.status.clone());
+    }
+
+    pub(crate) fn take_reported(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.reported)
     }
 
     pub(crate) fn has_copied_adjustments(&self) -> bool {

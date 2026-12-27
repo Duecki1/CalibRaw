@@ -233,7 +233,7 @@ impl CalibRawApp {
         } else {
             self.remember_export_folder(first_slide);
             let folder = first_slide.parent().unwrap_or(first_slide);
-            self.ui.notice = Some(tr_fmt(
+            self.announce(tr_fmt(
                 "Exported {count} slides to {location}",
                 &[("count", &slides.len()), ("location", &folder.display())],
             ));
@@ -349,7 +349,7 @@ impl CalibRawApp {
             PublishedFiles::Masks if publish.total == 1 => "Exported the mask to {location}",
             PublishedFiles::Masks => "Exported {count} masks to {location}",
         };
-        self.ui.notice = Some(tr_fmt(
+        self.announce(tr_fmt(
             exported,
             &[("count", &publish.total), ("location", &location)],
         ));

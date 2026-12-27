@@ -262,7 +262,7 @@ impl CalibRawApp {
         downloads: AiDownloads,
     ) -> bool {
         let Some(raw) = self.develop.loaded_raw.as_ref().cloned() else {
-            self.ui.notice = Some(tr("Open a photo before using Remove.").to_owned());
+            self.announce(tr("Open a photo before using Remove.").to_owned());
             return false;
         };
         let Some(render_state) = frame.wgpu_render_state() else {
@@ -317,7 +317,7 @@ impl CalibRawApp {
             .any(crate::pipeline::MaskComponent::awaits_object_selection)
         {
             if self.object_waits_for_mask() {
-                self.ui.notice = Some(tr("Wait for the object selection to finish.").to_owned());
+                self.announce(tr("Wait for the object selection to finish.").to_owned());
                 return;
             }
             self.drop_unanswered_remove_prompts();
@@ -443,7 +443,7 @@ impl CalibRawApp {
             return;
         }
         let Some(raw) = self.develop.loaded_raw.as_ref().cloned() else {
-            self.ui.notice = Some(tr("Open a photo before using retouch brushes.").to_owned());
+            self.announce(tr("Open a photo before using retouch brushes.").to_owned());
             return;
         };
         let Some(render_state) = frame.wgpu_render_state() else {

@@ -117,7 +117,7 @@ impl CalibRawApp {
                     (false, false) => tr_fmt("{kind} saved: {name}", &arguments),
                 };
                 self.library.set_status(message.clone());
-                self.ui.notice = Some(message);
+                self.announce(message);
                 if saved.open {
                     match saved.locator {
                         LibraryLocator::Desktop(path) => self.open_path(path, frame),

@@ -486,6 +486,7 @@ impl CalibRawApp {
                 status: tr("Open a RAW, TIFF, JPEG or PNG photo to get started.").to_owned(),
                 adaptive_preview_backdrop: crate::ui::theme::CANVAS_BACKDROP,
                 notice: None,
+                announcements: Default::default(),
                 error_dialogs: ErrorDialogQueue::default(),
                 unsupported_file_dialog: None,
                 missing_lens_profile_prompt: None,

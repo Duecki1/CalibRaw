@@ -548,7 +548,7 @@ impl CalibRawApp {
 
     fn report_missing_look_lut(&mut self) {
         if let Some(look) = &self.develop.look_lut {
-            self.ui.notice = Some(missing_look_lut_notice(look));
+            self.announce(missing_look_lut_notice(look));
         }
     }
 

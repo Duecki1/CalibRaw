@@ -536,7 +536,7 @@ impl CalibRawApp {
                 .show_saved_edit_state(&(&event.target).into(), saved.edited);
             match &saved.kept {
                 Some(backup) if event.job.replace_unreadable => {
-                    self.ui.notice = Some(tr_fmt(
+                    self.announce(tr_fmt(
                         "Sidecar backed up to {backup}. Edits saved in a new sidecar.",
                         &[("backup", backup)],
                     ));

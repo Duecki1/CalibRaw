@@ -518,11 +518,11 @@ impl CalibRawApp {
     /// Applies a preset to the open photo as one undoable edit.
     pub(crate) fn apply_preset_to_current(&mut self, path: &Path, frame: &eframe::Frame) {
         let Some(preset) = self.presets.get(path).cloned() else {
-            self.ui.notice = Some(tr("That preset no longer exists.").to_owned());
+            self.announce(tr("That preset no longer exists.").to_owned());
             return;
         };
         if self.develop.running_load.is_some() {
-            self.ui.notice = Some(tr("Wait for the current photo to finish opening.").to_owned());
+            self.announce(tr("Wait for the current photo to finish opening.").to_owned());
             return;
         }
         self.end_preset_hover_preview_for(path);
@@ -538,10 +538,15 @@ impl CalibRawApp {
             self.presets.panel_preset =
                 Some((path.to_owned(), self.persistence.document_generation));
         }
-        self.ui.notice = Some(match result {
-            Ok(_) => tr_fmt("Applied preset “{name}”.", &[("name", &preset.name())]),
-            Err(error) => error,
-        });
+        match result {
+            Ok(_) => {
+                self.ui.notice = Some(tr_fmt(
+                    "Applied preset “{name}”.",
+                    &[("name", &preset.name())],
+                ));
+            }
+            Err(error) => self.announce(error),
+        }
     }
 
     pub(crate) fn export_preset(&mut self, path: &Path) {
@@ -579,7 +584,7 @@ impl CalibRawApp {
         };
         match crate::presets::export_preset_file(path, &destination, &preset) {
             Ok(()) => {
-                self.ui.notice = Some(tr_fmt(
+                self.announce(tr_fmt(
                     "Exported preset “{name}” to {destination}.",
                     &[
                         ("name", &preset.name()),

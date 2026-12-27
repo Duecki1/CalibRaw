@@ -72,7 +72,7 @@ impl CalibRawApp {
             .is_some_and(RunningLoad::background)
         {
             // A batch export or a library AI-mask refresh waits for its load.
-            self.ui.notice = Some(tr("Wait for the current photo to finish opening.").to_owned());
+            self.announce(tr("Wait for the current photo to finish opening.").to_owned());
             return;
         }
         if self.request_android_library_document(requested) {
@@ -262,8 +262,12 @@ impl CalibRawApp {
                 if let Some(copy) = source.disposable_copy() {
                     remove_temporary_raw(copy);
                 }
-                self.ui.notice =
-                    Some(tr("Wait for the current photo to finish opening.").to_owned());
+                let reason = tr("Wait for the current photo to finish opening.").to_owned();
+                if background {
+                    self.ui.notice = Some(reason);
+                } else {
+                    self.announce(reason);
+                }
                 return;
             }
             self.abandon_document_load();

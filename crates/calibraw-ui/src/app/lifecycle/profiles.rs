@@ -77,7 +77,7 @@ impl CalibRawApp {
         self.preferences.last_camera_profile = None;
         self.clear_decoded_raws();
         self.persist_performance_settings();
-        self.ui.notice = Some(
+        self.announce(
             tr("Camera profile folder updated. Reopen the RAW to apply the new profile selection.")
                 .to_owned(),
         );
@@ -85,7 +85,7 @@ impl CalibRawApp {
 
     fn import_camera_profile_folder(&mut self) {
         if self.android.picker_pending {
-            self.ui.notice = Some(tr("Finish the current Android file picker first.").to_owned());
+            self.announce(tr("Finish the current Android file picker first.").to_owned());
             return;
         }
         match self.platform.open_camera_profile_folder() {
@@ -123,7 +123,7 @@ impl CalibRawApp {
                     }
                 }
             }
-            self.ui.notice = Some(
+            self.announce(
                 tr("Camera profile folder cleared. Reopen the RAW to apply the new profile selection.")
                     .to_owned(),
             );
@@ -141,7 +141,7 @@ impl CalibRawApp {
                 self.preferences.last_camera_profile = None;
                 self.clear_decoded_raws();
                 self.persist_performance_settings();
-                self.ui.notice = Some(tr_fmt(
+                self.announce(tr_fmt(
                     "Using DCP profiles from {folder}. Reopen the RAW to apply them.",
                     &[("folder", &folder.display())],
                 ));
@@ -152,7 +152,7 @@ impl CalibRawApp {
                 self.preferences.last_camera_profile = None;
                 self.clear_decoded_raws();
                 self.persist_performance_settings();
-                self.ui.notice = Some(
+                self.announce(
                     tr("No DCP profile folder was found in the standard locations.").to_owned(),
                 );
             }
@@ -166,7 +166,7 @@ impl CalibRawApp {
         self.preferences.camera_profile_mode = mode;
         self.clear_decoded_raws();
         self.persist_performance_settings();
-        self.ui.notice = Some(
+        self.announce(
             tr("RAW color profile mode changed. Reopen the RAW to apply the new profile selection.")
                 .to_owned(),
         );
@@ -178,7 +178,7 @@ impl CalibRawApp {
         frame: &eframe::Frame,
     ) {
         if self.android_foreground_task_active() {
-            self.ui.notice = Some(
+            self.announce(
                 tr("Wait for the current foreground operation to finish before changing camera profile.")
                     .to_owned(),
             );
@@ -186,7 +186,7 @@ impl CalibRawApp {
             return;
         }
         if self.develop.running_load.is_some() {
-            self.ui.notice = Some(
+            self.announce(
                 tr("Wait for the current RAW load to finish before changing camera profile.")
                     .to_owned(),
             );
@@ -196,7 +196,7 @@ impl CalibRawApp {
             return;
         }
         let Some(sidecar_target) = self.persistence.sidecar_target.clone() else {
-            self.ui.notice = Some(tr("Open a RAW before choosing a camera profile.").to_owned());
+            self.announce(tr("Open a RAW before choosing a camera profile.").to_owned());
             return;
         };
         if let CameraProfileChoice::Dcp(_) = &selection {

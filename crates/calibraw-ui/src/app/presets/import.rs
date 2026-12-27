@@ -225,7 +225,7 @@ impl CalibRawApp {
         };
         let warning_text = outcome.warnings.join(" ");
         if outcome.failures.is_empty() {
-            self.ui.notice = Some(if warning_text.is_empty() {
+            self.announce(if warning_text.is_empty() {
                 summary
             } else {
                 format!("{summary} {warning_text}")

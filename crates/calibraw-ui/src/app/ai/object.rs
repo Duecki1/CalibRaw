@@ -218,8 +218,7 @@ impl CalibRawApp {
             .iter()
             .any(|stroke| stroke.positive && !stroke.points.is_empty())
         {
-            self.ui.notice =
-                Some(tr("Paint inside an object before generating its mask.").to_owned());
+            self.announce(tr("Paint inside an object before generating its mask.").to_owned());
             return;
         }
         if self.masks.source_cache.is_none() {
@@ -241,8 +240,9 @@ impl CalibRawApp {
                 self.ai.object_pending_target = Some(target);
                 self.cancel_foreground_operation();
             } else {
-                self.ui.notice =
-                    Some(tr("Finish or cancel the current editing operation first.").to_owned());
+                self.announce(
+                    tr("Finish or cancel the current editing operation first.").to_owned(),
+                );
                 self.drop_unanswered_object_prompt(target);
             }
             return;

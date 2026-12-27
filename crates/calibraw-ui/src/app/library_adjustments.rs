@@ -690,7 +690,7 @@ impl CalibRawApp {
             return;
         }
         if !self.can_start_library_ai_mask_refresh() {
-            self.ui.notice = Some(
+            self.announce(
                 tr("Finish the current editing operation or sidecar save before refreshing AI masks.")
                     .to_owned(),
             );
@@ -1061,7 +1061,7 @@ impl CalibRawApp {
         };
         self.library.set_status(summary.clone());
         if state.failures.is_empty() {
-            self.ui.notice = Some(summary);
+            self.announce(summary);
         } else {
             self.report_error(ErrorKind::AiMaskRefresh, summary);
         }

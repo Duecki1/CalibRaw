@@ -519,6 +519,7 @@ impl CalibRawApp {
             mime_type,
         } = share;
         if uris.iter().any(String::is_empty) {
+            self.withdraw_announcement();
             self.report_error(
                 ErrorKind::Share,
                 tr_fmt(
@@ -533,6 +534,7 @@ impl CalibRawApp {
             uris => self.platform.share_exports(uris, mime_type),
         };
         if let Err(error) = shared {
+            self.withdraw_announcement();
             self.report_error(
                 ErrorKind::Share,
                 tr_fmt(
@@ -976,7 +978,7 @@ impl CalibRawApp {
                                         Some(target) => self.open_in_editor(&target, &path),
                                         None => {
                                             self.remember_export_folder(&path);
-                                            self.ui.notice = Some(tr_fmt(
+                                            self.announce(tr_fmt(
                                                 "Exported {path}",
                                                 &[("path", &path.display())],
                                             ));
@@ -995,7 +997,7 @@ impl CalibRawApp {
                                                 if is_batch {
                                                     android_batch_result = Some(Ok(()));
                                                 } else {
-                                                    self.ui.notice = Some(tr_fmt(
+                                                    self.announce(tr_fmt(
                                                         "Exported to {location}",
                                                         &[("location", &published.location)],
                                                     ));

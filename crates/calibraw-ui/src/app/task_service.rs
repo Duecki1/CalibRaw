@@ -163,8 +163,18 @@ impl CalibRawApp {
                     return;
                 }
                 self.finish_task(task, waiting);
+                // Shows the messages held back for the task.
+                ctx.request_repaint();
             }
         }
+    }
+
+    /// Whether the platform may show what a task did itself once it ends.
+    pub(in crate::app) fn task_may_show_toast(&self) -> bool {
+        self.task_service
+            .running
+            .as_ref()
+            .is_some_and(|task| task.saves_files)
     }
 
     /// What `task`, whose dialog just closed, says it did.
@@ -261,6 +271,9 @@ impl CalibRawApp {
                 };
             }
             let toast = task.message.clone().filter(|_| task.saves_files);
+            if let Some(toast) = &toast {
+                self.ui.announcements.remove(toast);
+            }
             let text = match task.done {
                 TaskDone::OpenPhoto(_) => self.develop.current_label.clone(),
                 TaskDone::Notice(_) | TaskDone::LibraryStatus(_) => task.message,

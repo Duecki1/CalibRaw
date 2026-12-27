@@ -413,8 +413,7 @@ impl CalibRawApp {
         match result {
             Ok(()) => {
                 self.ui.thumbnail_cache_size = Some(Ok(0));
-                self.ui.notice =
-                    Some(tr("Thumbnail cache cleared. Rebuilding previews…").to_owned());
+                self.announce(tr("Thumbnail cache cleared. Rebuilding previews…").to_owned());
                 self.library.refresh(&self.egui_ctx);
             }
             Err(error) => {

@@ -691,9 +691,15 @@ canvases, mask cards, and colour controls in their existing components.
   `CalibRawApp::report_error(ErrorKind, message)` (`app/error_dialogs.rs`). It
   queues the shared error dialog, keeps the message in the status line and logs
   it, so no failure is visible only in the logs. Add an `ErrorKind` when no
-  existing title fits. `ui.notice` alone is for successes, cancellations and
-  precondition hints such as "Open a photo first". Only errors that offer
-  recovery actions, such as the sidecar save failure, keep their own dialog.
+  existing title fits. Only errors that offer recovery actions, such as the
+  sidecar save failure, keep their own dialog.
+- Tell what an action did where nothing else shows it, such as an export, and
+  why it did nothing, such as "Open a photo first", with
+  `CalibRawApp::announce`, or `LibraryState::report` in the Library. Both show
+  the message over every tab for a few seconds (`ui/announcements.rs`).
+  `ui.notice` and `library.status` alone reach only an Android task's
+  notification: they are for progress, cancellations and results in plain
+  view.
 - Route user tab navigation through `activate_tab`, and sidebar/tool changes
   through `AppAction`. Background document loading and batch operations contain
   documented exceptions: interactive tab activation can cancel their AI work.
