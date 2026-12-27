@@ -51,9 +51,15 @@ pub(super) const PHOTOMETRIC_CFA: u64 = 32803;
 pub(super) const PHOTOMETRIC_LINEAR_RAW: u64 = 34892;
 const MAX_TIFF_ICC_BYTES: u64 = 16 * 1024 * 1024;
 
-/// Software tag of the Develop TIFF writer, including exports with metadata disabled.
-/// Merge writers produce scene-linear masters and do not write this tag.
-pub const DEVELOP_TIFF_SOFTWARE: &str = "CalibRaw 2.0";
+/// The software an export names itself as: the Software tag of a TIFF, including exports
+/// with metadata disabled, and of the EXIF and PNG metadata. Merge writers produce
+/// scene-linear masters and do not write this tag.
+pub const EXPORT_SOFTWARE: &str = concat!("CalibRaw ", env!("CARGO_PKG_VERSION"));
+
+/// What the Software tag of a Develop TIFF starts with, whichever version wrote it:
+/// [`EXPORT_SOFTWARE`], "CalibRaw 2.0" up to version 1.6.1, and "AuRaw 2.0" before
+/// CalibRaw was renamed.
+const DEVELOP_TIFF_WRITERS: [&[u8]; 2] = [b"CalibRaw ", b"AuRaw "];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Directories {
@@ -606,14 +612,18 @@ fn raster_color_metadata(path: &Path) -> Result<(Option<Vec<u8>>, bool)> {
         if tag == TAG_ICC_PROFILE {
             icc = Some(read_icc_profile(file, field)?);
         } else if tag == TAG_SOFTWARE && field.field_type == 2 {
-            // The writer used its former name before CalibRaw was renamed.
-            for name in [DEVELOP_TIFF_SOFTWARE, "AuRaw 2.0"] {
-                if field.count == (name.len() + 1) as u64 {
-                    let mut bytes = [0; DEVELOP_TIFF_SOFTWARE.len() + 1];
-                    let value = &mut bytes[..name.len() + 1];
-                    file.seek(SeekFrom::Start(field.data_offset(field.count)))?;
-                    file.read_exact(value)?;
-                    develop_writer = value.strip_suffix(&[0]) == Some(name.as_bytes());
+            for writer in DEVELOP_TIFF_WRITERS {
+                let start = field.data_offset(field.count);
+                // Other software's tag may be shorter, or point outside its file.
+                if field.count > writer.len() as u64
+                    && start
+                        .checked_add(field.count)
+                        .is_some_and(|end| end <= field.file_len)
+                {
+                    let mut name = vec![0; writer.len()];
+                    file.seek(SeekFrom::Start(start))?;
+                    file.read_exact(&mut name)?;
+                    develop_writer |= name == writer;
                 }
             }
         }

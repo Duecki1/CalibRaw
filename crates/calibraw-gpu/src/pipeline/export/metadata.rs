@@ -1,5 +1,5 @@
 use super::*;
-use calibraw_core::pipeline::{ExifIfd, PreservedExifField};
+use calibraw_core::pipeline::{ExifIfd, PreservedExifField, EXPORT_SOFTWARE};
 
 pub(super) fn add_png_text_metadata<W: Write>(
     encoder: &mut png::Encoder<'_, W>,
@@ -8,7 +8,7 @@ pub(super) fn add_png_text_metadata<W: Write>(
     output_height: u32,
 ) -> Result<()> {
     encoder
-        .add_itxt_chunk("Software".to_owned(), "CalibRaw 2.0".to_owned())
+        .add_itxt_chunk("Software".to_owned(), EXPORT_SOFTWARE.to_owned())
         .context("write PNG software metadata")?;
     if let Some(source) = metadata
         .source_file_name
@@ -307,7 +307,7 @@ fn ifd0_entries(
         },
         ExifEntry {
             tag: 0x0131,
-            value: ExifValue::Ascii(nul_terminated_exif_text("CalibRaw 2.0")),
+            value: ExifValue::Ascii(nul_terminated_exif_text(EXPORT_SOFTWARE)),
         },
     ];
     if !metadata.description.trim().is_empty() {
