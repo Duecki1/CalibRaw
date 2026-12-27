@@ -550,6 +550,9 @@ impl CalibRawApp {
         if !self.android_library_exports_can_start(&targets) {
             return;
         }
+        // The batch opens its photos in place of the one in Develop, so it
+        // waits while Develop is shown, whose filmstrip can start it too.
+        self.activate_tab(AppTab::Library);
         let photos = targets
             .iter()
             .cloned()
@@ -696,16 +699,10 @@ impl CalibRawApp {
 
         if !success {
             let name = version_name(&current.display_name, current.copy);
-            if let Some(batch) = self.export.batch.as_mut() {
-                if !batch.cancel_requested {
-                    batch
-                        .failures
-                        .push(tr_fmt("{name}: photo load failed", &[("name", &name)]));
-                    batch.completed += 1;
-                }
-                batch.current = None;
-            }
-            self.update_library_batch_export_progress();
+            self.complete_android_library_batch_export_item(Err(tr_fmt(
+                "{name}: photo load failed",
+                &[("name", &name)],
+            )));
             return;
         }
 
@@ -849,6 +846,9 @@ impl CalibRawApp {
         }
     }
 
+    /// Opens the next photo of a media-library batch that is between two, as
+    /// soon as nothing else opens one. A batch cancelled there ends here, as
+    /// no photo is left to end it.
     pub(in crate::app) fn resume_android_library_batch_export_if_possible(
         &mut self,
         frame: &eframe::Frame,
@@ -857,23 +857,26 @@ impl CalibRawApp {
             task.kind == ExportTaskKind::LibraryBatch
                 && matches!(task.receiver.as_ref(), Some(ExportTaskReceiver::Tiled(_)))
         });
-        if self.ui.active_tab == AppTab::Develop
+        if export_worker_active || self.export.publishing.is_some() {
+            return;
+        }
+        let Some(batch) = self.export.batch.as_ref().filter(|batch| {
+            matches!(batch.edits_check, BatchEditsCheck::Passed { .. }) && batch.current.is_none()
+        }) else {
+            return;
+        };
+        if batch.cancel_requested {
+            self.finish_library_batch_export();
+            return;
+        }
+        if batch.pending.is_empty()
+            || self.ui.active_tab == AppTab::Develop
             || self.android.picker_pending
             || self.develop.running_load.is_some()
-            || export_worker_active
-            || self.export.publishing.is_some()
         {
             return;
         }
-        let should_resume = self.export.batch.as_ref().is_some_and(|batch| {
-            matches!(batch.edits_check, BatchEditsCheck::Passed { .. })
-                && !batch.cancel_requested
-                && batch.current.is_none()
-                && !batch.pending.is_empty()
-        });
-        if should_resume {
-            self.start_next_library_export(frame);
-        }
+        self.start_next_library_export(frame);
     }
 
     pub(in crate::app) fn finish_library_batch_export(&mut self) {

@@ -407,20 +407,26 @@ impl CalibRawApp {
     }
 
     /// Opens photos other apps sent ("Open with", Share) once no open that
-    /// CalibRaw requested is in flight. The picker-result handling below
-    /// attributes a result to whichever workflow is pending, so an external
-    /// photo must never arrive while one is.
+    /// CalibRaw requested is in flight and no batch export runs. The
+    /// picker-result handling below attributes a result to whichever workflow
+    /// is pending, so an external photo must never arrive while one is; and a
+    /// batch waits while Develop, where such a photo opens, is shown.
     fn poll_android_external_open(&mut self, frame: &eframe::Frame) {
         if !self.platform.has_external_open_result() {
             return;
         }
         let requested_open_in_flight = self.android.picker_pending
-            || self.export.android_batch_load_pending
+            || self.export.batch.is_some()
             || self.android.pending_android_profile_reload.is_some()
             || self.android.pending_android_library_reload.is_some()
             || self.ai.library_mask_refresh.is_some();
         if requested_open_in_flight {
-            // Those workflows finish without user input; check again shortly.
+            if self.export.batch.is_some() {
+                // Shared photos were copied; their import popup must not cover
+                // the batch's progress and question until they are listed.
+                self.android.photo_import = None;
+            }
+            // Nothing announces their end; check again shortly.
             self.egui_ctx
                 .request_repaint_after(std::time::Duration::from_millis(250));
             return;
