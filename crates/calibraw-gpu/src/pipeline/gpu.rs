@@ -22,7 +22,7 @@ use calibraw_core::color_math::{linear_srgb_to_oklab, srgb_decode};
 use calibraw_core::luts::{CubeLut, LutId, ResolvedLook};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::gpu_errors::GpuErrorScopes;
@@ -722,14 +722,10 @@ impl RawGpuProgramTemplate {
 /// ([`RawGpuPipeline::new_reusing`]).
 #[derive(Default)]
 pub struct GpuProgramPrewarm {
-    result: Mutex<Option<std::result::Result<Arc<RawGpuProgramTemplate>, String>>>,
-    ready: Condvar,
-    /// The persistent cache of a prewarm without startup programs.
     pipeline_cache: Option<Arc<PersistentGpuPipelineCache>>,
     /// The UI opens the disk cache on the first photo worker.
     cache_directory: Option<std::path::PathBuf>,
     disk_cache: OnceLock<Option<Arc<PersistentGpuPipelineCache>>>,
-    /// Templates the startup one does not fit.
     kept: Mutex<Vec<Arc<RawGpuProgramTemplate>>>,
     /// Held while a pipeline is built without a template, so two jobs that
     /// start together compile its programs once.
@@ -737,20 +733,12 @@ pub struct GpuProgramPrewarm {
 }
 
 impl GpuProgramPrewarm {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// A prewarm without startup programs, whose pipelines compile with `cache`.
-    pub fn without_startup_programs(cache: Option<Arc<PersistentGpuPipelineCache>>) -> Self {
-        let prewarm = Self {
+    /// Shares programs that compile with `cache`.
+    pub fn with_cache(cache: Option<Arc<PersistentGpuPipelineCache>>) -> Self {
+        Self {
             pipeline_cache: cache,
             ..Self::default()
-        };
-        if let Ok(mut slot) = prewarm.result.lock() {
-            *slot = Some(Err("no programs were compiled at startup".to_owned()));
         }
-        prewarm
     }
 
     /// Share programs compiled for actual photos. Opening the library alone
@@ -758,7 +746,7 @@ impl GpuProgramPrewarm {
     pub fn on_demand(cache_directory: Option<std::path::PathBuf>) -> Self {
         Self {
             cache_directory,
-            ..Self::without_startup_programs(None)
+            ..Self::default()
         }
     }
 
@@ -784,23 +772,15 @@ impl GpuProgramPrewarm {
                 })
                 .clone();
         }
-        self.pipeline_cache()
+        self.pipeline_cache.clone()
     }
 
-    /// The programs a pipeline of `quality` for `raw` can be built from, once
-    /// the startup programs are published.
+    /// The programs a pipeline of `quality` for `raw` can be built from.
     fn template_for(
         &self,
         raw: &LoadedRaw,
         quality: ProcessingQuality,
     ) -> Option<Arc<RawGpuProgramTemplate>> {
-        if let Some(template) = self
-            .wait()
-            .ok()
-            .filter(|template| template.fits(raw, quality))
-        {
-            return Some(template);
-        }
         self.kept
             .lock()
             .ok()?
@@ -809,54 +789,18 @@ impl GpuProgramPrewarm {
             .cloned()
     }
 
-    /// The persistent cache pipelines built without a template compile with.
-    fn pipeline_cache(&self) -> Option<Arc<PersistentGpuPipelineCache>> {
-        self.pipeline_cache.clone().or_else(|| {
-            self.wait()
-                .ok()
-                .and_then(|template| template.pipeline_cache.clone())
-        })
-    }
-
     /// Saves the programs compiled so far to the persistent pipeline cache, if
     /// one compiled since its last save.
     pub fn persist_pipeline_cache(&self) -> Result<()> {
         if let Some(cache) = self
             .disk_cache
             .get()
-            .cloned()
-            .flatten()
-            .or_else(|| self.pipeline_cache())
+            .and_then(Option::as_ref)
+            .or(self.pipeline_cache.as_ref())
         {
             cache.persist_if_changed()?;
         }
         Ok(())
-    }
-
-    pub fn publish(&self, result: std::result::Result<RawGpuProgramTemplate, String>) {
-        let Ok(mut slot) = self.result.lock() else {
-            return;
-        };
-        if slot.is_none() {
-            *slot = Some(result.map(Arc::new));
-            self.ready.notify_all();
-        }
-    }
-
-    pub fn wait(&self) -> std::result::Result<Arc<RawGpuProgramTemplate>, String> {
-        let mut slot = self
-            .result
-            .lock()
-            .map_err(|_| "GPU prewarm state was poisoned".to_owned())?;
-        while slot.is_none() {
-            slot = self
-                .ready
-                .wait(slot)
-                .map_err(|_| "GPU prewarm state was poisoned".to_owned())?;
-        }
-        slot.as_ref()
-            .expect("the loop above waits until a prewarm result is present")
-            .clone()
     }
 }
 
@@ -1624,15 +1568,8 @@ impl RawGpuPipeline {
         }
     }
 
-    /// Whether the tables of `color`, a camera profile of this graph's photo,
-    /// fit its profile buffer, so parameters with it render correctly.
-    pub fn holds_profile_tables(&self, color: &ProfileColor) -> bool {
-        color.camera_profile.gpu_data().words.len() <= self.profile_capacity_words
-    }
-
     /// Uploads the tables of `color` unless the profile buffer holds them.
-    /// Tables that do not fit are not uploaded; callers check
-    /// [`Self::holds_profile_tables`] before rendering another profile.
+    /// Tables that do not fit are not uploaded.
     fn upload_profile_tables(&self, queue: &wgpu::Queue, color: &Arc<ProfileColor>) {
         let Ok(mut uploaded) = self.uploaded_profile.lock() else {
             return;
@@ -1960,19 +1897,9 @@ impl RawGpuPipeline {
         encoder.submit(None);
     }
 
-    pub fn accumulate_export_tone_tile_with_remove(
-        &self,
-        queue: &wgpu::Queue,
-        device: &wgpu::Device,
-        params: &GpuParams,
-        remove: RemoveSceneContext<'_>,
-    ) -> Result<()> {
-        self.accumulate_export_tone_tile_for_region_with_remove(queue, device, params, remove, None)
-    }
-
-    /// [`Self::accumulate_export_tone_tile_with_remove`] whose RAW stage covers
-    /// only `needed_scene` (tile-local pixels, holding the tile's core) and what
-    /// the full-image maps read around the core.
+    /// Adds an export tile's core to the tone statistics and the shared
+    /// full-image maps. The RAW stage covers only `needed_scene` (tile-local
+    /// pixels, holding the tile's core) and what those maps read around the core.
     pub(super) fn accumulate_export_tone_tile_for_region_with_remove(
         &self,
         queue: &wgpu::Queue,

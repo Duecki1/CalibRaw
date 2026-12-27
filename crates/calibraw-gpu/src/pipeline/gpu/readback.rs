@@ -939,34 +939,6 @@ impl RawGpuPipeline {
         )
     }
 
-    pub fn read_display_linear_region_blocking(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        x: u32,
-        y: u32,
-        width: u32,
-        height: u32,
-    ) -> Result<Vec<f32>> {
-        if self.scene_format != wgpu::TextureFormat::Rgba32Float {
-            return Err(anyhow!(
-                "display-linear export readback requires ProcessingQuality::High (RGBA32Float)"
-            ));
-        }
-        read_rgba32_texture_region_rgb_blocking(
-            device,
-            queue,
-            &self.display_linear_texture,
-            TextureReadbackRegion {
-                origin: [x, y],
-                extent: [width, height],
-                texture_extent: [self.width, self.height],
-                label: "calibraw display-linear export readback",
-            },
-            GpuWait::Limited,
-        )
-    }
-
     pub fn read_scene_texture_blocking(
         &self,
         device: &wgpu::Device,

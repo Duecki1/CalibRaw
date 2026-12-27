@@ -188,35 +188,6 @@ fn presence_step(reference_pixels: f32, maximum: i32) -> i32 {
     );
 }
 
-fn bilateral_log_luminance(
-    pos: vec2<i32>,
-    radius: i32,
-    step: i32,
-    range_strength: f32,
-) -> f32 {
-    let center = Common::log_luminance(adjustment_base_at(pos));
-    let sigma = max(f32(radius) * 0.72, 0.85);
-    var sum = 0.0;
-    var sum_w = 0.0;
-
-    for (var dy = -3; dy <= 3; dy = dy + 1) {
-        for (var dx = -3; dx <= 3; dx = dx + 1) {
-            if abs(dx) > radius || abs(dy) > radius { continue; }
-            let sample_ev = Common::log_luminance(
-                adjustment_base_at(pos + vec2<i32>(dx * step, dy * step)),
-            );
-            let distance_squared = f32(dx * dx + dy * dy);
-            let spatial = exp(-0.5 * distance_squared / (sigma * sigma));
-            let delta = sample_ev - center;
-            let range = exp(-range_strength * delta * delta);
-            let weight = spatial * range;
-            sum = sum + sample_ev * weight;
-            sum_w = sum_w + weight;
-        }
-    }
-    return sum / max(sum_w, 1e-6);
-}
-
 fn local_curve_block(mask_index: u32, curve: u32, block: u32) -> vec4<f32> {
     if curve == 1u { return Common::mask_curves_red(mask_index, block); }
     if curve == 2u { return Common::mask_curves_green(mask_index, block); }

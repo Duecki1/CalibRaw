@@ -224,7 +224,7 @@ pub(super) enum ViewTransformMode {
     /// A developed raster at the reference tone curve keeps its rendered values.
     Passthrough,
     /// Scene radiance (RAWs, camera-linear and scene-referred rasters) takes
-    /// the sigmoid view transform. `scene_working_at` in scene_source.wgsl
+    /// the sigmoid view transform. `working_from_camera` in scene_source.wgsl
     /// also compresses these sources, and those of the profile tone modes,
     /// into Rec.2020.
     SceneSigmoid,

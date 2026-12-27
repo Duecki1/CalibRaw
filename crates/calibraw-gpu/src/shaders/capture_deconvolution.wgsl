@@ -64,8 +64,7 @@ const CAPTURE_YMIN: f32 = 0.001;
 const CAPTURE_LUMINANCE: vec3<f32> = vec3<f32>(0.212671, 0.715160, 0.072169);
 // Sigmas below this blur with the 5x5 kernel, others with the 9x9 one.
 const CAPTURE_SMALL_SIGMA: f32 = 0.66;
-// The mask's Gaussian blur and the taps a side it takes (3 sigma).
-const CAPTURE_MASK_SIGMA: f32 = 2.0;
+// The taps a side of the mask's Gaussian blur, 3 of its sigma of 2.
 const CAPTURE_MASK_TAPS: i32 = 6;
 // The smallest positive normal f32, darktable's NORM_MIN.
 const CAPTURE_NORM_MIN: f32 = 1.17549435e-38;
@@ -123,7 +122,7 @@ fn capture_read_at(pos: vec2<i32>) -> vec4<f32> {
 var<workgroup> capture_prep_y: array<f32, 144>;
 var<workgroup> capture_prep_bad: array<u32, 144>;
 
-// Precomputed 1D Gaussian weights for CAPTURE_MASK_SIGMA = 2.0, offsets 0..=6:
+// Precomputed 1D Gaussian weights of the mask's blur, sigma 2, offsets 0..=6:
 // exp(-0.5 * d^2 / 4.0).
 const CAPTURE_MASK_W0: f32 = 1.0;
 const CAPTURE_MASK_W1: f32 = 0.8824969;

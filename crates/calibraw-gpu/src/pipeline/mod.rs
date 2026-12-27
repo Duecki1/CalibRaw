@@ -15,12 +15,11 @@ pub use panorama_merge::{merge_panorama, PanoramaMaster, PanoramaOptions};
 pub use raw_merge::{MergeOptions, MergedImage, SourceDenoiser};
 
 pub use export::{
-    compile_export_programs, compile_programs_for_edits, export_mask_pngs,
-    render_developed_linear_crop, render_export_still, render_remove_scene_crop,
-    render_remove_scene_crop_resized, spawn_tiled_export, Carousel, CarouselLayout,
-    DevelopedCropJob, EditPrograms, ExportBitDepth, ExportEvent, ExportFiles, ExportFormat,
-    ExportFrame, ExportMetadata, ExportPlan, ExportResizeMode, ExportSettings, ExportStep,
-    ExportStepProgress, ExportTarget, ExportTileLayout, ExportWatermark, FrameColor,
+    compile_export_programs, compile_programs_for_edits, export_mask_pngs, render_export_still,
+    render_remove_scene_crop, render_remove_scene_crop_resized, spawn_tiled_export, Carousel,
+    CarouselLayout, DevelopedCropJob, EditPrograms, ExportBitDepth, ExportEvent, ExportFiles,
+    ExportFormat, ExportFrame, ExportMetadata, ExportPlan, ExportResizeMode, ExportSettings,
+    ExportStep, ExportStepProgress, ExportTarget, ExportTileLayout, ExportWatermark, FrameColor,
     FramePlacement, FrameShape, FrameSides, MaskPngJob, OutputLayout, OutputRatio, ProgramEdits,
     ResizedRemoveSceneCrop, StillExportJob, TiledExportJob, WatermarkAnchor, WatermarkContent,
     WatermarkOpacity, WatermarkPlacement, WatermarkShape, MAX_EXPORT_EDGE, MAX_EXPORT_PIXELS,

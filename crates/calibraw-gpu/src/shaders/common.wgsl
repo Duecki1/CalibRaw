@@ -472,7 +472,6 @@ fn mask_point_colors(index: u32, color: u32) -> PointColor {
 @group(0) @binding(19) var black_tex: texture_2d<f32>;
 
 const LUMA: vec3<f32> = vec3<f32>(0.2627002, 0.6779981, 0.0593017);
-const SRGB_LUMA: vec3<f32> = vec3<f32>(0.2126729, 0.7151522, 0.0721750);
 
 const REC2020_TO_SRGB: mat3x3<f32> = mat3x3<f32>(
     vec3<f32>( 1.6604910, -0.1245505, -0.0181508),

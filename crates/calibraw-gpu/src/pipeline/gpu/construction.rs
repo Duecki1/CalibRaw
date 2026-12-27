@@ -49,10 +49,10 @@ impl RawGpuPipeline {
         })
     }
 
-    /// [`Self::new`] with the programs `prewarm` holds for `raw`, which waits
-    /// for the app's startup programs. Without ones that fit, the pipeline
-    /// compiles its own with the prewarm's persistent cache, and the prewarm
-    /// keeps them for the next pipeline of this sensor layout and quality.
+    /// [`Self::new`] with the programs `prewarm` holds for `raw`. Without ones
+    /// that fit, the pipeline compiles its own with the prewarm's persistent
+    /// cache, and the prewarm keeps them for the next pipeline of this sensor
+    /// layout and quality.
     ///
     /// Programs that fit are not compiled again when the build fails with
     /// them: what fails then is admission, allocation or the device, which
