@@ -826,7 +826,6 @@ const CASES: [Case; 99] = [
         setup: Setup::MasksEmpty,
         guide: Guide::Popup {
             opener: None,
-            // In the first rows, which Portrait's sheet shows too.
             control: "Object",
         },
         ..case("popup-mask-kind", AppTab::Develop, SidebarTab::Masks)
@@ -1360,6 +1359,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 // So do the LUT cases with their card.
                 let before_lut = matches!(case.setup, Setup::LutFolder | Setup::LutMissing)
                     .then(|| context.memory(Clone::clone));
+                // The popup of a mask kind may scroll Portrait's sheet.
+                let before_mask_popup = (case.setup == Setup::MasksEmpty
+                    && matches!(case.guide, Guide::Popup { .. }))
+                .then(|| context.memory(Clone::clone));
                 match case.setup {
                     Setup::Adjustment(AdjustmentSection::ColorMixer) => {
                         app.develop_ui.reveal_color_mixer_card = true;
@@ -2246,6 +2249,25 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             vec![egui::Event::PointerGone]
                         }
                         (Setup::MaskPicker, 3) if docked => vec![egui::Event::PointerGone],
+                        // Portrait's sheet shows Object only once it is
+                        // scrolled: to where Subject is.
+                        (Setup::MasksEmpty, 3)
+                            if matches!(case.guide, Guide::Popup { .. }) && !beside_photo =>
+                        {
+                            let [subject, object] = ["Subject", "Object"].map(|label| {
+                                labelled_widget(accessible.as_ref(), tr(label), screen, false)
+                                    .unwrap_or_else(|| panic!("{name}: the mask kind {label}"))
+                            });
+                            vec![
+                                egui::Event::PointerMoved(subject),
+                                egui::Event::MouseWheel {
+                                    unit: egui::MouseWheelUnit::Point,
+                                    delta: egui::vec2(0.0, subject.y - object.y),
+                                    phase: egui::TouchPhase::Move,
+                                    modifiers: egui::Modifiers::NONE,
+                                },
+                            ]
+                        }
                         _ => guide_events(case.guide, settle_frame, accessible.as_ref(), screen)
                             .unwrap_or_else(|label| panic!("{name}: a control labelled {label}")),
                     };
@@ -2471,9 +2493,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     app.open_lut_folder();
                     context.memory_mut(|current| *current = memory);
                 }
+                if let Some(memory) = before_mask_popup {
+                    context.memory_mut(|current| *current = memory);
+                }
                 app.develop_ui.side_panel_tab = crate::app::SidePanelTab::History;
                 app.export.task = None;
                 app.export.batch = None;
+                // Messages wait up to a second for what the task says itself.
+                app.task_service = TaskServiceState::default();
                 if case.setup == Setup::DamagedSidecar {
                     app.persistence.sidecar_target = None;
                     app.persistence.sidecar_failed_revision = None;
