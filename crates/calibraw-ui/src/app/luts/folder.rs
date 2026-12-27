@@ -314,7 +314,7 @@ impl CalibRawApp {
                 self.sync_preview_look();
             }
             Ok(None) => {
-                self.ui.notice = Some(tr_fmt(
+                self.announce(tr_fmt(
                     "The LUT “{name}” is not in the LUT folder.",
                     &[("name", &look.name)],
                 ));

@@ -373,20 +373,23 @@ impl CalibRawApp {
     }
 
     /// The part of the window clear of system bars and the keyboard.
-    fn guide_safe_area(&self, ctx: &egui::Context) -> egui::Rect {
+    pub(in crate::app) fn unobscured_area(&self, ctx: &egui::Context) -> egui::Rect {
         let [left, top, right, _] = self
             .platform
             .system_bar_insets_points(ctx.pixels_per_point());
+        // The bars count from the window's edges: egui's content rect already
+        // leaves them out on iOS, but not on Android.
+        let window = ctx.viewport_rect();
         let unobscured = moduwu_design::unobscured_content_rect(ctx);
         egui::Rect::from_min_max(
-            unobscured.min + egui::vec2(left, top),
-            unobscured.max - egui::vec2(right, 0.0),
+            unobscured.min.max(window.min + egui::vec2(left, top)),
+            unobscured.max.min(window.max - egui::vec2(right, 0.0)),
         )
     }
 
     /// Draws the tutorial, paused while something is `in_front` of it.
     fn show_tour(&mut self, ctx: &egui::Context, in_front: bool) {
-        let safe = self.guide_safe_area(ctx);
+        let safe = self.unobscured_area(ctx);
         let click_turns = self.caps().is_desktop();
         let Some(active) = self.ui.guide.shown_mut() else {
             return;
@@ -448,7 +451,7 @@ impl CalibRawApp {
 
     /// Draws the slides, paused while something is `in_front` of them.
     fn show_slides(&mut self, ctx: &egui::Context, in_front: bool) {
-        let safe = self.guide_safe_area(ctx);
+        let safe = self.unobscured_area(ctx);
         let click_turns = self.caps().is_desktop();
         let Stage::Slides(active) = &mut self.ui.guide.stage else {
             return;

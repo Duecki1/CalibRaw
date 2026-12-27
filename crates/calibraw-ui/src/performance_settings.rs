@@ -146,8 +146,9 @@ pub(crate) struct PerformanceSettings {
     /// Change views and controls at once instead of animating them. Missing
     /// in files written before it existed, which therefore keep animating.
     pub reduce_animation: bool,
-    /// How tall the Portrait tool sheet opens. Missing in files written
-    /// before it existed, which therefore size it automatically as they did.
+    /// How tall the Portrait tool sheet opens; always automatic on phones and
+    /// tablets. Missing in files written before it existed, which therefore
+    /// size it automatically as they did.
     #[serde(deserialize_with = "lenient")]
     pub develop_sheet_size: crate::ui::develop_viewport::SheetSize,
     /// How Compare shows the edit. Missing in files written before it
@@ -169,6 +170,9 @@ pub(crate) struct PerformanceSettings {
     /// Opening a sidebar card closes the other open ones, except Mask Properties.
     /// Missing in files written before it existed, which therefore turn it on.
     pub close_other_cards: bool,
+    /// Opening a group in the Presets panel closes the open one. Missing in
+    /// files written before it existed, which therefore turn it on.
+    pub close_other_preset_groups: bool,
     /// The Develop cards of the sidebar layout, in the order shown.
     pub develop_card_order: crate::app::DevelopCardOrder,
     /// Keyboard shortcuts changed from their defaults, by action.
@@ -852,6 +856,7 @@ impl PerformanceSettings {
             crop_overlay: crate::app::CropOverlay::default(),
             crop_overlay_flip: crate::app::CropOverlayFlip::default(),
             close_other_cards: true,
+            close_other_preset_groups: true,
             develop_card_order: crate::app::DevelopCardOrder::default(),
             keyboard_shortcuts: crate::app::Shortcuts::default(),
             export_name_template: crate::export_naming::DEFAULT_EXPORT_NAME_TEMPLATE.to_owned(),

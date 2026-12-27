@@ -39,7 +39,7 @@ impl LibraryState {
         context: &egui::Context,
     ) {
         if self.file_action_in_progress() {
-            self.status = tr("Another library file action is still running.").to_owned();
+            self.report(tr("Another library file action is still running."));
             return;
         }
 
@@ -66,10 +66,10 @@ impl LibraryState {
             });
         if let Err(error) = spawn {
             self.folder_operation_receiver = None;
-            self.status = tr_fmt(
+            self.report(tr_fmt(
                 "Could not start folder operation: {error}",
                 &[("error", &error)],
-            );
+            ));
         }
     }
 
@@ -92,13 +92,13 @@ impl LibraryState {
                 if let Some(parent) = destination.parent() {
                     self.expanded_folders.insert(parent.to_path_buf());
                 }
-                self.status = tr_fmt(
+                self.report(tr_fmt(
                     "Copied {source} to {destination}",
                     &[
                         ("source", &source.display()),
                         ("destination", &destination.display()),
                     ],
-                );
+                ));
             }
             LibraryFolderOperationResult::Moved {
                 source,
@@ -133,13 +133,19 @@ impl LibraryState {
                         clipboard.path = destination.join(suffix);
                     }
                 }
-                self.status = tr_fmt(
+                let status = tr_fmt(
                     "Moved {source} to {destination}",
                     &[
                         ("source", &source.display()),
                         ("destination", &destination.display()),
                     ],
                 );
+                // The folder list shows a rename.
+                if source.parent() == destination.parent() {
+                    self.set_status(status);
+                } else {
+                    self.report(status);
+                }
             }
             LibraryFolderOperationResult::Deleted(path) => {
                 if let Some(folder) = self.folder.as_ref() {
@@ -167,7 +173,10 @@ impl LibraryState {
                 {
                     self.folder_clipboard = None;
                 }
-                self.status = tr_fmt("Deleted folder {path}", &[("path", &path.display())]);
+                self.report(tr_fmt(
+                    "Deleted folder {path}",
+                    &[("path", &path.display())],
+                ));
             }
         }
         self.refresh(context);
@@ -180,15 +189,15 @@ impl LibraryState {
         context: &egui::Context,
     ) {
         if self.file_action_in_progress() {
-            self.status = tr("Another library file action is still running.").to_owned();
+            self.report(tr("Another library file action is still running."));
             return;
         }
         let Some(folder) = self.folder.clone() else {
-            self.status = tr("Open a library folder before dropping RAW files.").to_owned();
+            self.report(tr("Open a library folder before dropping RAW files."));
             return;
         };
         let Some(root_folder) = self.root_folder.clone() else {
-            self.status = tr("Open a top-level library folder before dropping items.").to_owned();
+            self.report(tr("Open a top-level library folder before dropping items."));
             return;
         };
         if source_paths.is_empty() {
@@ -218,7 +227,7 @@ impl LibraryState {
         context: &egui::Context,
     ) {
         if self.file_action_in_progress() {
-            self.status = tr("Another library file action is still running.").to_owned();
+            self.report(tr("Another library file action is still running."));
             return;
         }
         let Some(root_folder) = self.root_folder.clone() else {
@@ -328,7 +337,10 @@ impl LibraryState {
             });
         if let Err(error) = spawn {
             self.raw_import_receiver = None;
-            self.status = tr_fmt("Could not start RAW import: {error}", &[("error", &error)]);
+            self.report(tr_fmt(
+                "Could not start RAW import: {error}",
+                &[("error", &error)],
+            ));
         }
     }
 

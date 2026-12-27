@@ -2,14 +2,17 @@
 //! controls.
 //!
 //! Each tab and section sets its own automatic height: the controls a section
-//! draws as usual, and where a block of them must show whole, such as
-//! Grading's wheel, it marks the block's end with [`reveal_to`]. An added
-//! effect's card shows its first [`CARD_SLIDERS`] sliders and every other
-//! control above them ([`count_sliders`]). A section that marks nothing, such
-//! as a mask's properties, keeps the sheet's default height. The sheet measures
-//! its controls between [`begin`] and [`finish`] and sizes the automatic
-//! height from the frame before ([`measured`]), so a switched tab takes its
-//! height a frame late and the sheet animates there. A sheet the user sized
+//! draws as usual, and where more of them should show, it marks their end with
+//! [`reveal_to`]. An added effect's card shows its first [`CARD_SLIDERS`]
+//! sliders and every other control above them ([`count_sliders`]). Both stop
+//! at a share of the screen, so that a landscape photo stays clear of the
+//! sheet, and the rest scrolls; only a block that is no use in part, such as
+//! Grading's wheel, shows whole on any screen ([`reveal_whole`]). A section
+//! that marks nothing, such as a mask's properties, keeps the sheet's default
+//! height. The sheet measures its controls between [`begin`] and [`finish`]
+//! and sizes the automatic height from the frame before ([`measured`]), so a
+//! switched tab takes its height a frame late and the sheet animates there. A
+//! sheet the user sized
 //! ([`crate::ui::develop_viewport::SheetSize::Custom`]) keeps its height.
 
 use eframe::egui;
@@ -33,17 +36,32 @@ struct Measuring {
     below: f32,
     /// How far below `origin` the automatic height reaches, if a block was
     /// marked.
-    end: Option<f32>,
+    end: Option<Revealed>,
     /// The sliders a counted card still shows before the automatic height
     /// ends; `None` while no card is counted.
     sliders_left: Option<u8>,
 }
 
-/// What the last finished frame measured: the height of the sheet's controls
-/// the automatic height shows, what it keeps below them included, or `None`
-/// for the default.
+/// The height of the sheet's controls the automatic height shows, what it
+/// keeps below them included.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Revealed {
+    /// Down to the lowest mark, as far as the sheet may rise for it.
+    pub(crate) controls: f32,
+    /// Down to the lowest [`reveal_whole`] mark, however high that is.
+    pub(crate) whole: f32,
+}
+
+/// What the last finished frame measured, or `None` for the default height.
 #[derive(Clone, Copy, Debug)]
-struct Measured(Option<f32>);
+struct Measured(Option<Revealed>);
+
+impl Measuring {
+    /// The height that shows the controls down to `bottom` on screen.
+    fn end_at(&self, bottom: f32) -> f32 {
+        bottom - self.origin + REVEAL_GAP + self.below
+    }
+}
 
 fn measuring_id() -> egui::Id {
     egui::Id::new("portrait-sheet-reveal")
@@ -68,13 +86,30 @@ pub(crate) fn begin(ui: &egui::Ui, below: f32) {
         .data_mut(|data| data.insert_temp(measuring_id(), measuring));
 }
 
+/// Whether `ui` draws the Portrait sheet's controls.
+pub(crate) fn in_sheet(ui: &egui::Ui) -> bool {
+    ui.data(|data| data.get_temp::<Measuring>(measuring_id()))
+        .is_some_and(|measuring| measuring.layer == ui.layer_id())
+}
+
 /// Asks the automatic height to show the sheet's controls down to `bottom`
-/// on screen, and the gap below. The lowest mark of a frame counts. Outside the
-/// Portrait sheet, such as in the docked panel, it does nothing.
+/// on screen, and the gap below, as far as the sheet rises by itself. The
+/// lowest mark of a frame counts. Outside the Portrait sheet, such as in the
+/// docked panel, it does nothing.
 pub(crate) fn reveal_to(ui: &egui::Ui, bottom: f32) {
     update(ui, |measuring| {
-        let end = bottom - measuring.origin + REVEAL_GAP + measuring.below;
-        measuring.end = Some(measuring.end.map_or(end, |marked| marked.max(end)));
+        let end = measuring.end_at(bottom);
+        let marked = measuring.end.get_or_insert_default();
+        marked.controls = marked.controls.max(end);
+    });
+}
+
+/// [`reveal_to`] for a block that must show whole, on small screens too.
+pub(crate) fn reveal_whole(ui: &egui::Ui, bottom: f32) {
+    update(ui, |measuring| {
+        let end = measuring.end_at(bottom);
+        let marked = measuring.end.get_or_insert_default();
+        marked.whole = marked.whole.max(end);
     });
 }
 
@@ -104,7 +139,7 @@ pub(crate) fn slider_shown(ui: &egui::Ui, bottom: f32) {
 }
 
 /// Ends the counted card, which ends at `bottom` on screen: a card with
-/// fewer sliders than [`CARD_SLIDERS`] shows whole.
+/// fewer sliders than [`CARD_SLIDERS`] is marked down to its end.
 pub(crate) fn end_count(ui: &egui::Ui, bottom: f32) {
     let short = ui.ctx().data_mut(|data| {
         let mut measuring = data
@@ -145,7 +180,9 @@ pub(crate) fn finish(ctx: &egui::Context) {
         // Scrolling moves the controls and their marks alike, but rounding
         // can still differ by a fraction of a point.
         last.is_none_or(|Measured(last)| match (last, end) {
-            (Some(last), Some(end)) => (last - end).abs() > 0.5,
+            (Some(last), Some(end)) => {
+                (last.controls - end.controls).abs() > 0.5 || (last.whole - end.whole).abs() > 0.5
+            }
             (last, end) => last.is_some() != end.is_some(),
         })
     });
@@ -157,7 +194,7 @@ pub(crate) fn finish(ctx: &egui::Context) {
 
 /// The height of the controls the automatic height shows, as the last frame
 /// measured them; `None` where the open tab keeps the default.
-pub(crate) fn measured(ctx: &egui::Context) -> Option<f32> {
+pub(crate) fn measured(ctx: &egui::Context) -> Option<Revealed> {
     ctx.data(|data| data.get_temp::<Measured>(measured_id()))
         .and_then(|Measured(end)| end)
 }

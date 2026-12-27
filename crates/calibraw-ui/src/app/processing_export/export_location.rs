@@ -124,7 +124,7 @@ impl CalibRawApp {
             | ExportFolderRequest::Carousel { .. }
             | ExportFolderRequest::Replay { .. }
             | ExportFolderRequest::Masks { .. } => {
-                self.ui.notice = Some(
+                self.announce(
                     tr("The photo changed while the folder was being picked, so nothing was exported.")
                         .to_owned(),
                 );
@@ -199,6 +199,7 @@ impl CalibRawApp {
     /// it was meant to go.
     pub(super) fn report_saved_elsewhere(&mut self, location: &str) {
         if let Some(reason) = self.export.saved_elsewhere.take() {
+            self.withdraw_announcement();
             self.report_error(
                 ErrorKind::ExportElsewhere,
                 tr_fmt(

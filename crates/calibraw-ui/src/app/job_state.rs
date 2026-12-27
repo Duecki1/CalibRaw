@@ -109,6 +109,9 @@ pub(super) enum ForegroundOperationContext {
     Object {
         target: ObjectJobTarget,
         inference_started: bool,
+        /// Whether an AI update makes the mask again, which keeps its prompt also when
+        /// the job ends without one.
+        for_update: bool,
     },
     /// The people components the job makes masks for, in the order of its
     /// targets.
@@ -248,6 +251,8 @@ pub(crate) struct AiState {
     /// migration: remove in v1.9.0, with `registry::previous` in calibraw-ai.
     pub(crate) previous_models: calibraw_ai::AiFeatureSet,
     pub(crate) object_pending_target: Option<ObjectTarget>,
+    /// Objects painted while the selection of another one ran, which come after it.
+    pub(crate) objects_waiting: Vec<ObjectTarget>,
     pub(crate) object_cache: Option<(ObjectTarget, ObjectInferenceCache)>,
     pub(crate) people: PeopleState,
     pub(crate) denoise_resume_pending: bool,

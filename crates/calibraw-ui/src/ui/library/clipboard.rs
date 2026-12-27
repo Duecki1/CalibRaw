@@ -200,7 +200,8 @@ pub(super) fn start_duplicate_assets(
     context: &egui::Context,
 ) {
     if app.library.local_mutation_in_progress() {
-        app.library.status = tr("Another Library asset transfer is still running.").to_owned();
+        app.library
+            .report(tr("Another Library asset transfer is still running."));
         return;
     }
     if assets.is_empty() {
@@ -229,10 +230,10 @@ pub(super) fn start_duplicate_assets(
         });
     if let Err(error) = spawn {
         app.library.asset_transfer_receiver = None;
-        app.library.status = tr_fmt(
+        app.library.report(tr_fmt(
             "Could not start duplicate operation: {error}",
             &[("error", &error)],
-        );
+        ));
     }
 }
 
@@ -242,11 +243,12 @@ pub(super) fn start_image_clipboard_paste(
     context: &egui::Context,
 ) {
     if app.library.local_mutation_in_progress() {
-        app.library.status = tr("Another Library asset transfer is still running.").to_owned();
+        app.library
+            .report(tr("Another Library asset transfer is still running."));
         return;
     }
     let Some(clipboard) = app.library.image_clipboard.clone() else {
-        app.library.status = tr("Copy or cut Library images first.").to_owned();
+        app.library.report(tr("Copy or cut Library images first."));
         return;
     };
     let (sender, receiver) = mpsc::channel();
@@ -266,9 +268,9 @@ pub(super) fn start_image_clipboard_paste(
         });
     if let Err(error) = spawn {
         app.library.asset_transfer_receiver = None;
-        app.library.status = tr_fmt(
+        app.library.report(tr_fmt(
             "Could not start Library paste: {error}",
             &[("error", &error)],
-        );
+        ));
     }
 }

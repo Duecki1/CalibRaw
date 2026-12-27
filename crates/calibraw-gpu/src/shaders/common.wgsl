@@ -472,7 +472,6 @@ fn mask_point_colors(index: u32, color: u32) -> PointColor {
 @group(0) @binding(19) var black_tex: texture_2d<f32>;
 
 const LUMA: vec3<f32> = vec3<f32>(0.2627002, 0.6779981, 0.0593017);
-const SRGB_LUMA: vec3<f32> = vec3<f32>(0.2126729, 0.7151522, 0.0721750);
 
 const REC2020_TO_SRGB: mat3x3<f32> = mat3x3<f32>(
     vec3<f32>( 1.6604910, -0.1245505, -0.0181508),
@@ -662,6 +661,16 @@ fn binomial5_weight(offset: i32) -> f32 {
     if a == 0 { return 6.0; }
     if a == 1 { return 4.0; }
     return 1.0;
+}
+
+// The largest finite value of the half-float work textures.
+const HALF_FLOAT_MAX: f32 = 65504.0;
+
+/// Light a work texture can hold. Exposure, tone, sharpening and effects can lift bright
+/// light past the largest half float, as which previews store it, and infinity would
+/// spread through every pass that averages around it.
+fn finite_light(rgb: vec3<f32>) -> vec3<f32> {
+    return clamp(rgb, vec3<f32>(-HALF_FLOAT_MAX), vec3<f32>(HALF_FLOAT_MAX));
 }
 
 fn safe_luma(rgb: vec3<f32>) -> f32 {

@@ -1447,37 +1447,3 @@ fn tile_mask_plan(
             .collect(),
     }
 }
-
-/// Rasterizes `region` of the masks a render of `params` reads
-/// ([`GpuParams::reads_mask_layer`]) and uploads them to the mask atlas.
-/// Each layer is rasterized into `bits`, which the caller keeps for its next
-/// tile: a new buffer of this size costs a phone its page faults, more than
-/// a radial shape takes to draw.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn upload_mask_atlas(
-    pipeline: &RawGpuPipeline,
-    queue: &wgpu::Queue,
-    masks: &MaskStack,
-    params: &GpuParams,
-    image_width: u32,
-    image_height: u32,
-    region: [u32; 4],
-    lens_geometry: Option<&LensGeometryMap>,
-    bits: &mut Vec<u16>,
-) -> Result<()> {
-    let edge = pipeline.mask_atlas_edge();
-    let extent = mask_region_texture_extent(region, edge);
-    let layers = masks.masks.len().min(MAX_LOCAL_MASKS);
-    if !(0..layers).any(|layer| params.reads_mask_layer(layer)) {
-        return Ok(());
-    }
-    // Cropped once for every layer.
-    let cropped = masks.region(region, [image_width, image_height]);
-    for layer in (0..layers).filter(|layer| params.reads_mask_layer(*layer)) {
-        cropped.rasterize_layer_f16_into(layer, extent, lens_geometry, bits);
-        pipeline
-            .update_mask_layer_region(queue, layer, extent[0], extent[1], bits)
-            .with_context(|| format!("upload local-mask layer {}", layer + 1))?;
-    }
-    Ok(())
-}

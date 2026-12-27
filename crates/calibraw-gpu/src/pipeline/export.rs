@@ -11,8 +11,8 @@ use super::{
 };
 use super::{
     export_mask_atlas_edge_limit, resample_geometry, ExportTileShape, FinishOverlay,
-    FinishProtection, FinishedSamples, GeometryFootprint, GeometrySource, LinearRows, OutputFinish,
-    OutputFinishSpec, ResampledBands, PREVIEWED_PROFILE_BYTES,
+    FinishProtection, FinishedSamples, GeometryFootprint, GeometrySource, LinearRows,
+    NonFiniteOutput, OutputFinish, OutputFinishSpec, ResampledBands, PREVIEWED_PROFILE_BYTES,
 };
 use anyhow::{Context, Result};
 use calibraw_core::file_ops::{move_file_to_free_name, replace_file, sync_parent_directory};
@@ -118,41 +118,6 @@ pub struct TiledExportJob {
     pub metadata: ExportMetadata,
     pub cancellation: Arc<AtomicBool>,
     pub program_prewarm: Option<Arc<GpuProgramPrewarm>>,
-}
-
-fn tone_grid_aligned_crop_tile(crop: NativeRect, halo: u32) -> Result<crate::pipeline::ExportTile> {
-    let alignment = i64::from(TONE_GUIDE_CELL_SIZE.max(1));
-    let align_down = |value: i64| value.div_euclid(alignment) * alignment;
-    let align_up = |value: i64| -(-value).div_euclid(alignment) * alignment;
-
-    let core_x = i64::from(crop.x);
-    let core_y = i64::from(crop.y);
-    let core_right = core_x
-        .checked_add(i64::from(crop.width))
-        .context("crop right edge overflow")?;
-    let core_bottom = core_y
-        .checked_add(i64::from(crop.height))
-        .context("crop bottom edge overflow")?;
-    let halo = i64::from(halo);
-    let origin_x = align_down(core_x - halo);
-    let origin_y = align_down(core_y - halo);
-    let padded_right = align_up(core_right + halo);
-    let padded_bottom = align_up(core_bottom + halo);
-
-    Ok(crate::pipeline::ExportTile {
-        core_x: crop.x,
-        core_y: crop.y,
-        core_width: crop.width,
-        core_height: crop.height,
-        local_core_x: u32::try_from(core_x - origin_x).context("crop x offset overflow")?,
-        local_core_y: u32::try_from(core_y - origin_y).context("crop y offset overflow")?,
-        padded_width: u32::try_from(padded_right - origin_x)
-            .context("aligned crop width overflow")?,
-        padded_height: u32::try_from(padded_bottom - origin_y)
-            .context("aligned crop height overflow")?,
-        global_origin_x: i32::try_from(origin_x).context("aligned crop x origin overflow")?,
-        global_origin_y: i32::try_from(origin_y).context("aligned crop y origin overflow")?,
-    })
 }
 
 #[derive(Clone, Copy)]

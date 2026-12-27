@@ -1099,19 +1099,20 @@ pub(super) fn upload_rgb_texture(
         "RGB source has {} values, expected {expected}",
         rgb.len()
     );
+    // A float TIFF can hold light past the largest half float, which becomes infinity in
+    // the half-float textures and spreads through every pass that averages around it. An
+    // export, whose scene has 32 bits, stops at the same light as the preview.
+    let limit = half::f16::MAX.to_f32();
+    let pixel = |index: usize| -> [f32; 3] {
+        std::array::from_fn(|channel| rgb[index * 3 + channel].clamp(-limit, limit))
+    };
     upload_rgba_texture_chunks(
         queue,
         texture,
         format,
         raw,
-        |index| {
-            [
-                half::f16::from_f32(rgb[index * 3]).to_bits(),
-                half::f16::from_f32(rgb[index * 3 + 1]).to_bits(),
-                half::f16::from_f32(rgb[index * 3 + 2]).to_bits(),
-            ]
-        },
-        |index| [rgb[index * 3], rgb[index * 3 + 1], rgb[index * 3 + 2]],
+        |index| pixel(index).map(|value| half::f16::from_f32(value).to_bits()),
+        pixel,
     )
 }
 

@@ -265,7 +265,7 @@ impl CalibRawApp {
             tr_fmt("Imported {count} LUTs.", &[("count", &count)])
         };
         if failures.is_empty() {
-            self.ui.notice = Some(summary);
+            self.announce(summary);
         } else {
             self.report_error(
                 ErrorKind::Luts,

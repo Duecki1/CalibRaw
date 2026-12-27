@@ -73,9 +73,9 @@ pub(crate) fn export_settings_controls(
     let file_top = ui.cursor().top();
     export_format_card(ui, format, settings);
     anchors::mark_block(ui, Anchor::ExportFile, file_top);
-    // The file's format and quality show whole at the Portrait sheet's half
-    // stop.
-    crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
+    // The file's format and quality show whole at the Portrait sheet's
+    // automatic height.
+    crate::ui::sheet_reveal::reveal_whole(ui, ui.min_rect().bottom());
     export_size_card(ui, settings, file_size);
     export_color_space_card(ui, *format, settings);
     let extras_top = ui.cursor().top();

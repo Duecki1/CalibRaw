@@ -449,13 +449,6 @@ fn binned_split(p: vec2<i32>, sensor: vec3<f32>, level: f32) -> BinnedSplit {
     return BinnedSplit(share, clipped, unclipped);
 }
 
-// White-balanced camera RGB of a binned source, the units of
-// RawSampling::raw_camera_at. The Rust side gives wb.g the mean multiplier of
-// the greens a binned green averages.
-fn binned_camera_at(pos: vec2<i32>) -> vec3<f32> {
-    return binned_sensor_at(pos) * Common::camera_uniforms.wb.rgb;
-}
-
 // LCh reconstruction of a binned pixel: lch_reconstructed_cfa_at over the
 // pixel's 2x2 blocks, of which a block holding a clipped photosite is
 // rebuilt. The largest clipped share is taken as the share of such blocks.

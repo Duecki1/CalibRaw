@@ -33,8 +33,8 @@ struct PickedPreset {
 struct ImportOutcome {
     /// The preset folder afterwards.
     contents: PresetFolderContents,
-    /// The group of the first imported preset.
-    group: Option<String>,
+    /// The groups of the imported presets, the first one's first.
+    groups: Vec<String>,
     imported: usize,
     failures: Vec<String>,
     warnings: Vec<String>,
@@ -201,12 +201,13 @@ impl CalibRawApp {
         }
         // A phone's panel shows one group: the one that holds the import.
         if let Some(group) = outcome
-            .group
-            .as_deref()
+            .groups
+            .first()
             .and_then(|group| crate::presets::find_group(self.presets.groups(), group))
         {
             self.presets.panel_group = Some((group.to_owned(), 0));
         }
+        self.presets.reveal_groups.append(&mut outcome.groups);
         self.report_preset_import(&outcome);
     }
 
@@ -225,7 +226,7 @@ impl CalibRawApp {
         };
         let warning_text = outcome.warnings.join(" ");
         if outcome.failures.is_empty() {
-            self.ui.notice = Some(if warning_text.is_empty() {
+            self.announce(if warning_text.is_empty() {
                 summary
             } else {
                 format!("{summary} {warning_text}")
@@ -249,7 +250,7 @@ fn import_presets(folder: &Path, files: &[PickedPreset]) -> Result<ImportOutcome
     // Every file is compared with the presets saved before it, so the list
     // grows with the import instead of being read again for each file.
     let mut presets = read_preset_folder(folder)?.presets;
-    let mut group = None;
+    let mut groups = Vec::new();
     let mut imported = 0;
     let mut failures = Vec::new();
     let mut warnings = Vec::new();
@@ -263,7 +264,10 @@ fn import_presets(folder: &Path, files: &[PickedPreset]) -> Result<ImportOutcome
         match import_preset(folder, &presets, file) {
             Ok((stored, file_warnings)) => {
                 imported += 1;
-                group.get_or_insert_with(|| stored.preset.group().to_owned());
+                let group = stored.preset.group();
+                if crate::presets::find_group(&groups, group).is_none() {
+                    groups.push(group.to_owned());
+                }
                 presets.push(stored);
                 for warning in file_warnings {
                     log::warn!("{label}: {warning}");
@@ -275,7 +279,7 @@ fn import_presets(folder: &Path, files: &[PickedPreset]) -> Result<ImportOutcome
     }
     Ok(ImportOutcome {
         contents: read_preset_folder(folder)?,
-        group,
+        groups,
         imported,
         failures,
         warnings,

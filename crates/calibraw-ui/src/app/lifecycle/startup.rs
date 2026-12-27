@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n::tr;
+use crate::ui::develop_viewport::SheetSize;
 
 impl CalibRawApp {
     /// A desktop app with default settings and no GPU, for tests.
@@ -293,6 +294,7 @@ impl CalibRawApp {
                 consent_answer: None,
                 previous_models: calibraw_ai::AiFeatureSet::EMPTY,
                 object_pending_target: None,
+                objects_waiting: Vec::new(),
                 object_cache: None,
                 people: PeopleState::default(),
                 denoise_resume_pending: false,
@@ -406,6 +408,7 @@ impl CalibRawApp {
                 mask_list_corner: performance.mask_list_corner,
                 mask_overlay_tint: performance.mask_overlay_tint,
                 close_other_cards: performance.close_other_cards,
+                close_other_preset_groups: performance.close_other_preset_groups,
                 always_show_thumbnail_details: performance.always_show_thumbnail_details,
                 develop_card_order: performance.develop_card_order.clone(),
                 shortcuts: performance.keyboard_shortcuts.clone(),
@@ -443,7 +446,13 @@ impl CalibRawApp {
                 ui_density: performance.ui_density,
                 preview_backdrop: performance.preview_backdrop,
                 ui_scale: performance.ui_scale,
-                develop_sheet_size: performance.develop_sheet_size,
+                // Also drops the height an earlier version saved on Android.
+                // migration: remove in v2.0.0. Listed in `calibraw_core`'s `migrations`.
+                develop_sheet_size: if caps.is_mobile() {
+                    SheetSize::Auto
+                } else {
+                    performance.develop_sheet_size
+                },
                 compare_layout: performance.compare_layout,
                 compare_orientation: performance.compare_orientation,
                 crop_overlay: performance.crop_overlay,
@@ -485,6 +494,7 @@ impl CalibRawApp {
                 status: tr("Open a RAW, TIFF, JPEG or PNG photo to get started.").to_owned(),
                 adaptive_preview_backdrop: crate::ui::theme::CANVAS_BACKDROP,
                 notice: None,
+                announcements: Default::default(),
                 error_dialogs: ErrorDialogQueue::default(),
                 unsupported_file_dialog: None,
                 missing_lens_profile_prompt: None,

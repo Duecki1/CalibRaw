@@ -762,7 +762,6 @@ impl eframe::App for CalibRawApp {
         // The panel menu and filmstrip share the Library's photo dialogs.
         if self.ui.active_tab == AppTab::Develop {
             crate::ui::library::show_library_action_overlays(ui, self, frame);
-            crate::ui::library::show_develop_adjustment_feedback(ui, self);
         }
 
         watch.end_part("the views");
@@ -772,6 +771,7 @@ impl eframe::App for CalibRawApp {
             show_raw_drop_overlay(ui, self.library.folder());
         }
         crate::ui::library::show_review_feedback(ui.ctx(), &mut self.ui.review_feedback);
+        self.show_announcements(ui.ctx());
         let shown_progress = self.show_dialogs(ui.ctx(), frame);
         if self.ui.active_tab == laid_out_tab {
             self.ui.tab_transition.end_frame(ui.ctx());

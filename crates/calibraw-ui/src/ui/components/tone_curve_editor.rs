@@ -555,7 +555,7 @@ pub(crate) fn tone_curve_channel_editor(
         changed |= tone_curve_editor(ui, curve, color, touch, Surface::Panel);
         // A curve in the panel shows whole at the Portrait sheet's automatic
         // height.
-        crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
+        crate::ui::sheet_reveal::reveal_whole(ui, ui.min_rect().bottom());
     }
 
     changed

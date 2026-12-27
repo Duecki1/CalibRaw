@@ -88,14 +88,13 @@ impl CalibRawApp {
 
     pub(in crate::app) fn enable_ai_denoise(&mut self, origin: AiJobOrigin) {
         if self.foreground_operation_active() {
-            self.ui.notice =
-                Some(tr("Finish or cancel the current editing operation first.").to_owned());
+            self.announce(tr("Finish or cancel the current editing operation first.").to_owned());
             return;
         }
         if self.develop.loaded_raw.is_none() {
             self.develop.exposure.ai_denoise_enabled = false;
             self.develop.target_exposure.ai_denoise_enabled = false;
-            self.ui.notice = Some(tr("Open a photo before enabling AI denoise.").to_owned());
+            self.announce(tr("Open a photo before enabling AI denoise.").to_owned());
             self.egui_ctx.request_repaint();
             return;
         }
@@ -114,7 +113,7 @@ impl CalibRawApp {
             };
             self.develop.exposure.ai_denoise_enabled = false;
             self.develop.target_exposure.ai_denoise_enabled = false;
-            self.ui.notice = Some(notice.to_owned());
+            self.announce(notice.to_owned());
             self.egui_ctx.request_repaint();
             return;
         }
@@ -168,7 +167,7 @@ impl CalibRawApp {
             return;
         }
         let Some(raw) = self.develop.loaded_raw.as_ref().map(Arc::clone) else {
-            self.ui.notice = Some(tr("Open a photo before enabling AI denoise.").to_owned());
+            self.announce(tr("Open a photo before enabling AI denoise.").to_owned());
             return;
         };
         let saved_result_exists = restore.is_some();

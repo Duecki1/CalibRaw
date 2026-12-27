@@ -691,9 +691,15 @@ canvases, mask cards, and colour controls in their existing components.
   `CalibRawApp::report_error(ErrorKind, message)` (`app/error_dialogs.rs`). It
   queues the shared error dialog, keeps the message in the status line and logs
   it, so no failure is visible only in the logs. Add an `ErrorKind` when no
-  existing title fits. `ui.notice` alone is for successes, cancellations and
-  precondition hints such as "Open a photo first". Only errors that offer
-  recovery actions, such as the sidecar save failure, keep their own dialog.
+  existing title fits. Only errors that offer recovery actions, such as the
+  sidecar save failure, keep their own dialog.
+- Tell what an action did where nothing else shows it, such as an export, and
+  why it did nothing, such as "Open a photo first", with
+  `CalibRawApp::announce`, or `LibraryState::report` in the Library. Both show
+  the message over every tab for a few seconds (`ui/announcements.rs`).
+  `ui.notice` and `library.status` alone reach only an Android task's
+  notification: they are for progress, cancellations and results in plain
+  view.
 - Route user tab navigation through `activate_tab`, and sidebar/tool changes
   through `AppAction`. Background document loading and batch operations contain
   documented exceptions: interactive tab activation can cancel their AI work.
@@ -714,19 +720,23 @@ canvases, mask cards, and colour controls in their existing components.
   with Subtract over Intersect at its right, follows the open mask's components and
   scrolls with them; nothing is pinned. The sheet has
   no fixed stops: a drag
-  leaves it at any height, kept for every tool (`SheetSize::Custom`), and a
+  leaves it at any height, kept for every tool (`SheetSize::Custom`; phones
+  and tablets forget it when the app ends), and a
   release near the tab's automatic height, where the handle brightens, or a
   long press on the handle returns it to sizing itself (`SheetSize::Auto`,
   the default). Each tab and
   section has its own automatic height: at least Edit's (the section header
   and three slider rows, which every tool reaches, adding the height of the
   context tabs it lacks), and higher
-  where a block must show whole, which the section marks with
-  `sheet_reveal::reveal_to` (Grading's wheel, a curve in the panel, Color's
-  white balance, the mixer, Crop's Straighten, the Retouch brush, Export's
-  file). An added effect's or a mask component's card shows its first three
+  where more should show, which the section marks with
+  `sheet_reveal::reveal_to` (Color's white balance, the mixer, the Retouch
+  brush). An added effect's or a mask component's card shows its first three
   sliders and the other controls above them (`sheet_reveal::count_sliders`;
-  the slider widgets report themselves). The sheet springs between them,
+  the slider widgets report themselves). Both stop at 38 % of the screen
+  (`REVEAL_MAX_SHARE`), which leaves a landscape photo clear, and the rest
+  scrolls. Only what is no use in part rises further, marked with
+  `sheet_reveal::reveal_whole`: Grading's wheel, a curve in the panel, Crop's
+  Straighten and Export's file. The sheet springs between them,
   measured from the bottom of the screen, as the bars below it change height
   with the tool (`SheetMotion`). The photo never moves with the tool: it stays
   placed above the sheet Edit has at that size, and a taller sheet covers its
@@ -958,9 +968,12 @@ sharpened, watermarked and encoded there (`pipeline/gpu/output_finish.rs`,
 packed RGBA. GPU `exp`, `log2` and `pow` differ from the CPU's by a few ULP, so a
 sample can differ from the CPU path by one 8-bit level, or a few 16-bit levels.
 A finishing pipeline that cannot be created falls back to the CPU and records
-why. Other output spaces, float masters and exports without geometry finish on
-the CPU: ordered batches of 32 rows across CPU cores, each pixel retaining the
-serial calculation order. Rows are finished on their own thread while the GPU
+why, and one that finds a pixel that is NaN or infinite leaves the rows from its
+band on to the CPU. The diagnostics then say how many values of the rows it read
+were not finite: none in all rows means the pass is at fault, and later exports
+skip it until the app restarts. Other output spaces, float masters and exports without
+geometry finish on the CPU: ordered batches of 32 rows across CPU cores, each
+pixel retaining the serial calculation order. Rows are finished on their own thread while the GPU
 renders the next band of tiles, or resamples the next band of output; without
 geometry this holds a second band of tiles when the memory allowance has room
 for it. A single JPEG

@@ -63,7 +63,7 @@
 // (full-image pixels, y down) turned by −DIRECTION (clockwise-positive, as
 // the streaks), y negated and divided by REACH · the shorter edge. d(u), the signed
 // distance to the shape in shape radii (`styled_glow_shape_distance`), gives
-// the weight K = smoothstep(h, −h − fade, d): h half a gather tap, so the rim
+// the weight K = 1 − smoothstep(−h − fade, h, d): h half a gather tap, so the rim
 // is anti-aliased, fade the SOFTNESS lane, over which the shape brightens
 // from its rim inward. Every shape is mirror-symmetric about its up axis.
 // Each primary's kernel is the shape scaled by Dispersion's factor.
@@ -1097,9 +1097,11 @@ fn styled_glow_shape_distance(u: vec2<f32>, shape: f32, points: f32) -> f32 {
 }
 
 // A shape's weight at signed distance `d`: 1 deeper inside than `fade`, 0
-// outside, its rim anti-aliased over ±`half`.
+// outside, its rim anti-aliased over ±`half` (above 0). Not a smoothstep with
+// its edges swapped, which SPIR-V leaves undefined (GLSL.std.450 SmoothStep:
+// "poison if edge0 ≥ edge1").
 fn styled_glow_shape_weight(d: f32, half: f32, fade: f32) -> f32 {
-    return smoothstep(half, -half - fade, d);
+    return 1.0 - smoothstep(-half - fade, half, d);
 }
 
 // Each channel's weight at `u` (shape space), its primary's shape scaled by

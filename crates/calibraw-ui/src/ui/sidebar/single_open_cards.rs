@@ -1,5 +1,7 @@
 //! The "Close other cards when opening a card" preference, shared by the two
-//! kinds of foldable sidebar card: adjustment cards and effect cards.
+//! kinds of foldable sidebar card: adjustment cards and effect cards. The
+//! groups of the Presets panel are cards here too, with a preference of their
+//! own that the panel applies before it draws them.
 //!
 //! Cards are drawn top to bottom, so the cards above one that opens have already
 //! been drawn. The opening is kept for one more pass, in which they close too.
@@ -52,7 +54,7 @@ fn write(ctx: &egui::Context, state: State) {
 
 /// Applies the preference for this pass. Cards read it from the context, as
 /// they are drawn by many views that know nothing of the preferences.
-pub(super) fn set_enabled(ctx: &egui::Context, enabled: bool) {
+pub(in crate::ui) fn set_enabled(ctx: &egui::Context, enabled: bool) {
     write(
         ctx,
         State {
@@ -121,7 +123,7 @@ pub(super) fn settling(ctx: &egui::Context) -> bool {
 /// the viewport while the cards above it fold. Call it after drawing the card,
 /// inside the sidebar's scroll area, before any other scroll request for the
 /// card so that request wins. `rect` is the whole card.
-pub(super) fn keep_in_view(ui: &egui::Ui, card: egui::Id, rect: egui::Rect) {
+pub(in crate::ui) fn keep_in_view(ui: &egui::Ui, card: egui::Id, rect: egui::Rect) {
     let ctx = ui.ctx();
     let mut state = read(ctx);
     let Some(mut opening) = state.opening.filter(|opening| opening.card == card) else {

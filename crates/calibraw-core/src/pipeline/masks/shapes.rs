@@ -254,24 +254,3 @@ pub(super) fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
     let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
-
-pub fn ellipse_outline_points(
-    center: [f32; 2],
-    radius: [f32; 2],
-    rotation: f32,
-    segments: usize,
-) -> Vec<[f32; 2]> {
-    let cos_r = rotation.cos();
-    let sin_r = rotation.sin();
-    (0..=segments.max(12))
-        .map(|index| {
-            let angle = TAU * index as f32 / segments.max(12) as f32;
-            let x = radius[0] * angle.cos();
-            let y = radius[1] * angle.sin();
-            [
-                center[0] + cos_r * x - sin_r * y,
-                center[1] + sin_r * x + cos_r * y,
-            ]
-        })
-        .collect()
-}

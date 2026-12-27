@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::ui::develop_viewport::SheetSize;
 
 impl CalibRawApp {
     pub(crate) fn set_ui_design(&mut self, design: crate::appearance::UiDesign) {
@@ -68,13 +69,16 @@ impl CalibRawApp {
         self.persist_performance_settings();
     }
 
-    /// Remembers how tall the Portrait tool sheet opens.
-    pub(crate) fn set_develop_sheet_size(&mut self, size: crate::ui::develop_viewport::SheetSize) {
+    /// Remembers how tall the Portrait tool sheet opens, on phones and tablets
+    /// until the app ends.
+    pub(crate) fn set_develop_sheet_size(&mut self, size: SheetSize) {
         if self.preferences.develop_sheet_size == size {
             return;
         }
         self.preferences.develop_sheet_size = size;
-        self.persist_performance_settings();
+        if !self.caps().is_mobile() {
+            self.persist_performance_settings();
+        }
     }
 
     /// Whether this device can show the docked Develop arrangement in some
@@ -413,8 +417,7 @@ impl CalibRawApp {
         match result {
             Ok(()) => {
                 self.ui.thumbnail_cache_size = Some(Ok(0));
-                self.ui.notice =
-                    Some(tr("Thumbnail cache cleared. Rebuilding previews…").to_owned());
+                self.announce(tr("Thumbnail cache cleared. Rebuilding previews…").to_owned());
                 self.library.refresh(&self.egui_ctx);
             }
             Err(error) => {
@@ -781,6 +784,7 @@ impl CalibRawApp {
             portrait_transparency: self.preferences.portrait_transparency,
             reduce_animation: self.preferences.reduce_animation,
             close_other_cards: self.preferences.close_other_cards,
+            close_other_preset_groups: self.preferences.close_other_preset_groups,
             develop_card_order: self.preferences.develop_card_order.clone(),
             keyboard_shortcuts: self.preferences.shortcuts.clone(),
             export_name_template: self.preferences.export_name_template.clone(),
@@ -809,7 +813,11 @@ impl CalibRawApp {
             ui_density: self.preferences.ui_density,
             preview_backdrop: self.preferences.preview_backdrop,
             ui_scale: self.preferences.ui_scale,
-            develop_sheet_size: self.preferences.develop_sheet_size,
+            develop_sheet_size: if self.caps().is_mobile() {
+                SheetSize::Auto
+            } else {
+                self.preferences.develop_sheet_size
+            },
             compare_layout: self.preferences.compare_layout,
             compare_orientation: self.preferences.compare_orientation,
             crop_overlay: self.preferences.crop_overlay,
