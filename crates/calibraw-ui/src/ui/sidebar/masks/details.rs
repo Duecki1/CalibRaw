@@ -236,7 +236,8 @@ impl Sidebar {
         }
 
         // A sensor without colour filters has no colours to mix: its masks
-        // leave out the Color Mixer and keep Hue and Saturation disabled.
+        // leave out the Color Mixer and keep Hue, Vibrance and Saturation
+        // disabled.
         let monochrome_sensor = app
             .develop
             .loaded_raw

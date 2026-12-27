@@ -10,7 +10,7 @@ const MAX_RENDER_MASK_SLOTS: u32 = 428u;
 //   adjust_0_field: vec4<f32>,
 //   adjust_1_field: vec4<f32>,
 //   adjust_2_field: vec4<f32>,
-//   // Effect slots' lanes 12 to 15.
+//   // Effect slots' lanes 12 to 15; an adjustment's Vibrance, then zeros.
 //   adjust_3_field: vec4<f32>,
 //   effect_options: vec4<f32>,
 //   curves: array<vec4<f32>, 9>,

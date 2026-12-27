@@ -64,7 +64,7 @@
 //! - Tone controls that render with the luminance response
 //!   (`ToneResponse::Luminance`, `pipeline/basicadj.rs`), set by
 //!   `tone_responses`, and the shader branches that render it, chosen by
-//!   `legacy_luminance_tone` and an adjustment slot's `adjust_3`
+//!   `legacy_luminance_tone` and an adjustment slot's `metadata[3]`
 //!   (`calibraw-gpu`: `tonemap.wgsl`, `scene_adjustments.wgsl`,
 //!   `view_transform.wgsl`, `pipeline/gpu/stage_params.rs`,
 //!   `pipeline/gpu/mask_params.rs`).

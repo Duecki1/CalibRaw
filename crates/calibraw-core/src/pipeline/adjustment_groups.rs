@@ -353,6 +353,7 @@ impl LocalAdjustments {
                 self.temperature = defaults.temperature;
                 self.tint = defaults.tint;
                 self.hue = defaults.hue;
+                self.vibrance = defaults.vibrance;
                 self.saturation = defaults.saturation;
             }
             AdjustmentGroup::ColorGrading => {

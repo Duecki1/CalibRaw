@@ -689,6 +689,7 @@ fn validate_local_adjustments(
             adjustments.temperature,
             adjustments.tint,
             adjustments.hue,
+            adjustments.vibrance,
             adjustments.saturation,
             adjustments.texture,
             adjustments.clarity,

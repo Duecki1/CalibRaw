@@ -109,6 +109,7 @@ pub mod adjustment {
         1,
         Some("Rotates colors inside the mask around the perceptual color wheel."),
     );
+    float_param!(VIBRANCE, "Vibrance", -100.0, 100.0, 0.0, 1.0, 0, None);
     float_param!(SATURATION, "Saturation", -100.0, 100.0, 0.0, 1.0, 0, None);
     float_param!(TEXTURE, "Texture", -100.0, 100.0, 0.0, 1.0, 0, None);
     float_param!(CLARITY, "Clarity", -100.0, 100.0, 0.0, 1.0, 0, None);

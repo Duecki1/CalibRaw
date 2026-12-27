@@ -421,7 +421,7 @@ pub(super) struct MaskData {
     pub(super) adjust_0: [f32; 4],
     pub(super) adjust_1: [f32; 4],
     pub(super) adjust_2: [f32; 4],
-    /// Effect slots' lanes 12 to 15; unused by adjustment slots.
+    /// Effect slots' lanes 12 to 15; an adjustment's Vibrance, then zeros.
     pub(super) adjust_3: [f32; 4],
     // Per-slot switches of effect slots (`effect_lanes::options` in calibraw-core).
     pub(super) effect_options: [f32; 4],
@@ -1237,10 +1237,11 @@ impl GpuParams {
                 || local.adjust_1[3].abs() > 1e-6;
             let curves = local.metadata[2] != 0;
             let [saturation, texture, clarity, _dehaze] = local.adjust_2;
-            let presence_or_saturation = [saturation, texture, clarity]
+            let [vibrance, ..] = local.adjust_3;
+            let presence_or_chroma = [saturation, vibrance, texture, clarity]
                 .iter()
                 .any(|value| value.abs() > 1e-6);
-            tone || white_balance || curves || presence_or_saturation
+            tone || white_balance || curves || presence_or_chroma
         });
         global_effects || local_effects
     }
@@ -1270,9 +1271,12 @@ impl GpuParams {
                     return true;
                 }
                 let [saturation, texture, clarity, _dehaze] = mask.adjust_2;
+                let [vibrance, ..] = mask.adjust_3;
                 // `apply_local_scene_effect_nodes` skips a slot at or below 1e-7.
                 mask.applies(MaskEffect::Adjustment)
-                    && saturation.abs().max(texture.abs()).max(clarity.abs()) > 1e-7
+                    && [saturation, vibrance, texture, clarity]
+                        .iter()
+                        .any(|value| value.abs() > 1e-7)
             })
     }
 

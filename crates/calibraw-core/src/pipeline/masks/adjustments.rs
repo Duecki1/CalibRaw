@@ -38,6 +38,10 @@ pub struct LocalAdjustments {
     pub tint: f32,
     #[serde(default)]
     pub hue: f32,
+    /// As [`ExposureParams::vibrance`](crate::pipeline::ExposureParams::vibrance),
+    /// inside the mask. Left out of files while zero.
+    #[serde(default, skip_serializing_if = "crate::pipeline::geometry::is_zero")]
+    pub vibrance: f32,
     pub saturation: f32,
     pub texture: f32,
     pub clarity: f32,
@@ -109,6 +113,7 @@ impl Default for LocalAdjustments {
             temperature: adjustment::TEMPERATURE.default,
             tint: adjustment::TINT.default,
             hue: adjustment::HUE.default,
+            vibrance: adjustment::VIBRANCE.default,
             saturation: adjustment::SATURATION.default,
             texture: adjustment::TEXTURE.default,
             clarity: adjustment::CLARITY.default,

@@ -245,7 +245,7 @@ impl Sidebar {
     }
 
     /// The Color card of a mask; a black-and-white photo (`monochrome`) has
-    /// no colour for its Hue and Saturation to change.
+    /// no colour for its Hue, Vibrance and Saturation to change.
     fn show_local_mask_color(
         ui: &mut Ui,
         adjustment: &mut crate::pipeline::LocalAdjustments,
@@ -268,6 +268,7 @@ impl Sidebar {
         );
         ui.add_enabled_ui(!monochrome, |ui| {
             changed |= hue_adjustment_slider(ui, &mut adjustment.hue);
+            changed |= float_param_slider(ui, &mut adjustment.vibrance, params::VIBRANCE);
             changed |= float_param_slider(ui, &mut adjustment.saturation, params::SATURATION);
         });
         changed

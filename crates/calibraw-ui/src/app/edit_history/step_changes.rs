@@ -868,7 +868,7 @@ impl Changes {
             return;
         }
         type Slider = (FloatParamSpec, fn(&LocalAdjustments) -> f32);
-        let sliders: [Slider; 14] = [
+        let sliders: [Slider; 15] = [
             (spec::EXPOSURE, |a| a.exposure),
             (spec::CONTRAST, |a| a.contrast),
             (spec::HIGHLIGHTS, |a| a.highlights),
@@ -879,6 +879,7 @@ impl Changes {
             (spec::TEMPERATURE, |a| a.temperature),
             (spec::TINT, |a| a.tint),
             (spec::HUE, |a| a.hue),
+            (spec::VIBRANCE, |a| a.vibrance),
             (spec::SATURATION, |a| a.saturation),
             (spec::TEXTURE, |a| a.texture),
             (spec::CLARITY, |a| a.clarity),
