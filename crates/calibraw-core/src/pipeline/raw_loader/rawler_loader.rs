@@ -512,7 +512,29 @@ fn decode(path: &Path, input: &Input, samples: SampleDecoder) -> Result<RawImage
     {
         saturate_lossy_dng(input, &mut image.data)?;
     }
+    start_patterns_at_sensor_corner(&mut image, input.geometry.active_area);
     Ok(image)
+}
+
+/// DNG starts the filter and black-level patterns at the top-left corner of the
+/// ActiveArea (DNG 1.6, PhotometricInterpretation and BlackLevel); a `RawImage`
+/// is read from the sensor's corner. Rawler 0.8 leaves the black levels where
+/// they are. It moves the filters by the area's offset, but the wrong way, which
+/// twice the offset undoes: nothing for Bayer. Drop that factor with a Rawler
+/// whose `DngDecoder::get_cfa` subtracts the offset.
+fn start_patterns_at_sensor_corner(image: &mut RawImage, active_area: [usize; 4]) {
+    let [top, left, ..] = active_area;
+    let back = |offset: usize, period: usize| (period - offset % period) % period;
+    if let RawPhotometricInterpretation::Cfa(config) = &mut image.photometric {
+        let cfa = &config.cfa;
+        if cfa.width > 0 && cfa.height > 0 {
+            config.cfa = cfa.shift(back(2 * left, cfa.width), back(2 * top, cfa.height));
+        }
+    }
+    let black = &image.blacklevel;
+    if black.width > 0 && black.height > 0 {
+        image.blacklevel = black.shift(back(left, black.width), back(top, black.height));
+    }
 }
 
 /// Rawler 0.8 narrows dithered LinearizationTable values to u16 without

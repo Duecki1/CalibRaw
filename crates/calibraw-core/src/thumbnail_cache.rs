@@ -421,11 +421,11 @@ pub fn load_desktop_raw_thumbnail(
 /// linear light, saturated colours that developed JPEG and TIFF photos
 /// now keep, and the gamut map's shared factor for very saturated colours.
 /// Edits saved before a response changed keep their old response anyway.
-/// What 1.6 decoded differently does count: a DNG's exposure, lens shading
-/// or lossy highlights (`dng_decodes_as_in_1_6`), a TIFF's orientation and a
-/// PNG's colour chunks. `file` is read only for a DNG or a TIFF
-/// ([`comparing_with_1_6_reads_file`]); it is the photo itself, or on Android
-/// its descriptor. A name of unknown kind counts as changed.
+/// What 1.6 decoded differently does count: a DNG's exposure, lens shading,
+/// sensor patterns or lossy highlights (`dng_decodes_as_in_1_6`), a TIFF's
+/// orientation and a PNG's colour chunks. `file` is read only for a DNG or a
+/// TIFF ([`comparing_with_1_6_reads_file`]); it is the photo itself, or on
+/// Android its descriptor. A name of unknown kind counts as changed.
 ///
 /// migration: remove in v1.9.0, with the 1.6 salt and stamps that call it.
 pub fn rendered_as_in_1_6(name: &Path, file: &Path) -> Result<bool, String> {

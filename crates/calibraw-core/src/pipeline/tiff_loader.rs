@@ -36,6 +36,10 @@ const TAG_SUB_IFDS: u16 = 330;
 const TAG_CFA_REPEAT_PATTERN_DIM: u16 = 33421;
 const TAG_CFA_PATTERN: u16 = 33422;
 const TAG_ICC_PROFILE: u16 = 34675;
+/// Rows and columns of a DNG's repeating black levels.
+const TAG_BLACK_LEVEL_REPEAT_DIM: u16 = 50713;
+/// Top, left, bottom and right of a DNG's photosites that record the photo.
+const TAG_ACTIVE_AREA: u16 = 50829;
 /// Four-byte DNG version tuple; present in every DNG.
 const TAG_DNG_VERSION: u16 = 50706;
 const TAG_ORIENTATION: u16 = 274;
@@ -225,15 +229,20 @@ pub(crate) fn tiff_stored_upright(path: &Path) -> Result<bool> {
 /// shading as this version. False when the file has no BaselineExposure (1.6
 /// added 1.25 EV), lossy JPEG data (rawler's wrapped highlights), GainMaps
 /// that 1.6 skipped (anything but four pitch-two Bayer maps, or maps next to
-/// OpcodeList1 or 3, which decode through LibRaw) or another OpcodeList2
-/// operation, which 1.6 did not apply. Every IFD counts, which can only report a
-/// change that did not happen.
+/// OpcodeList1 or 3, which decode through LibRaw), another OpcodeList2
+/// operation, which 1.6 did not apply, or an ActiveArea at an offset where 1.6 read
+/// the colour filter or black-level pattern from the wrong place. Every IFD counts,
+/// which can only report a change that did not happen.
 ///
 /// migration: remove in v1.9.0, with `thumbnail_cache::rendered_as_in_1_6`.
 pub(crate) fn dng_decodes_as_in_1_6(path: &Path) -> Result<bool> {
     let mut baseline_exposure = false;
     let mut gain_maps = false;
     let mut libraw_lists = false;
+    // Rows and columns: the periods of both patterns, and the areas' offsets.
+    let mut filters = Vec::new();
+    let mut blacks = Vec::new();
+    let mut offsets = Vec::new();
     let changed = walk_tiff_fields(path, Directories::All, |file, tag, field| {
         match tag {
             TAG_COMPRESSION if scalar_u64(file, field)? == Some(COMPRESSION_LOSSY_JPEG) => {
@@ -245,11 +254,33 @@ pub(crate) fn dng_decodes_as_in_1_6(path: &Path) -> Result<bool> {
                 Some(maps) => gain_maps |= maps,
                 None => return Ok(Some(())),
             },
+            TAG_CFA_REPEAT_PATTERN_DIM => filters.extend(first_pair(file, field)?),
+            TAG_BLACK_LEVEL_REPEAT_DIM => blacks.extend(first_pair(file, field)?),
+            TAG_ACTIVE_AREA => offsets.extend(first_pair(file, field)?),
             _ => {}
         }
         Ok(None)
     })?;
-    Ok(changed.is_none() && baseline_exposure && !(gain_maps && libraw_lists))
+    // Whether any area starts within a period of any of the patterns.
+    let within = |patterns: &[[u64; 2]], scale: u64| {
+        patterns.iter().any(|periods| {
+            offsets.iter().any(|offset| {
+                (0..2).any(|axis| {
+                    let period = periods[axis].max(1);
+                    (offset[axis] % period).wrapping_mul(scale) % period != 0
+                })
+            })
+        })
+    };
+    // 1.6 did not shift the black levels, and shifted the filters the wrong way,
+    // which put them off by twice the offset.
+    let patterns_moved = within(&blacks, 1) || within(&filters, 2);
+    Ok(changed.is_none() && baseline_exposure && !(gain_maps && libraw_lists) && !patterns_moved)
+}
+
+/// The first two integers of `field`, if it has as many.
+fn first_pair(file: &mut File, field: TiffFieldRef) -> Result<Option<[u64; 2]>> {
+    Ok(integer_values(file, field, 2)?.first_chunk().copied())
 }
 
 /// Whether an OpcodeList2 holds four pitch-two GainMaps, applied by 1.6 and
