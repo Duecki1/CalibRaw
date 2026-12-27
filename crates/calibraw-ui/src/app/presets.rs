@@ -35,6 +35,8 @@ pub(crate) struct PresetState {
     pub(crate) hover: PresetHoverPreview,
     /// The group's name and its position, for selection after a removal.
     pub(crate) panel_group: Option<(String, usize)>,
+    /// Groups that got a preset or were just made, which unfold in the panel.
+    pub(crate) reveal_groups: Vec<String>,
     /// The last preset successfully applied to this open document.
     panel_preset: Option<(PathBuf, u64)>,
     /// The preset applied last, whose amount may still change.
@@ -264,8 +266,9 @@ impl CalibRawApp {
             return;
         };
         match self.save_preset_editor(&editor) {
-            Ok(message) => {
+            Ok((message, group)) => {
                 self.ui.notice = Some(message);
+                self.presets.reveal_groups.push(group);
                 if let Err(error) = self.presets.reload() {
                     self.report_error(ErrorKind::Presets, error);
                 }
@@ -279,7 +282,8 @@ impl CalibRawApp {
         }
     }
 
-    fn save_preset_editor(&self, editor: &PresetEditor) -> Result<String, String> {
+    /// Returns what it did and the group the preset is in.
+    fn save_preset_editor(&self, editor: &PresetEditor) -> Result<(String, String), String> {
         let folder = self.presets.folder()?;
         match &editor.mode {
             PresetEditorMode::Create { edits } => {
@@ -298,9 +302,9 @@ impl CalibRawApp {
                         crate::presets::write_preset_file(&path, &preset).map_err(|error| {
                             tr_fmt("Could not save the preset: {error}", &[("error", &error)])
                         })?;
-                        Ok(tr_fmt(
-                            "Replaced preset “{name}”.",
-                            &[("name", &preset.name())],
+                        Ok((
+                            tr_fmt("Replaced preset “{name}”.", &[("name", &preset.name())]),
+                            preset.group().to_owned(),
                         ))
                     }
                     None => {
@@ -311,9 +315,9 @@ impl CalibRawApp {
                         crate::presets::save_new_preset(folder, &preset).map_err(|error| {
                             tr_fmt("Could not save the preset: {error}", &[("error", &error)])
                         })?;
-                        Ok(tr_fmt(
-                            "Saved preset “{name}”.",
-                            &[("name", &preset.name())],
+                        Ok((
+                            tr_fmt("Saved preset “{name}”.", &[("name", &preset.name())]),
+                            preset.group().to_owned(),
                         ))
                     }
                 }
@@ -338,9 +342,9 @@ impl CalibRawApp {
                 crate::presets::write_preset_file(path, &preset).map_err(|error| {
                     tr_fmt("Could not rename the preset: {error}", &[("error", &error)])
                 })?;
-                Ok(tr_fmt(
-                    "Renamed preset to “{name}”.",
-                    &[("name", &preset.name())],
+                Ok((
+                    tr_fmt("Renamed preset to “{name}”.", &[("name", &preset.name())]),
+                    preset.group().to_owned(),
                 ))
             }
         }
@@ -388,7 +392,10 @@ impl CalibRawApp {
             }
         };
         match &dialog.mode {
-            GroupDialogMode::Create => self.presets.panel_group = Some((name.clone(), 0)),
+            GroupDialogMode::Create => {
+                self.presets.panel_group = Some((name.clone(), 0));
+                self.presets.reveal_groups.push(name.clone());
+            }
             GroupDialogMode::Rename { group } => {
                 if let Some((selected, _)) = &mut self.presets.panel_group {
                     if group.to_lowercase() == selected.to_lowercase() {
@@ -424,7 +431,12 @@ impl CalibRawApp {
         });
         match result {
             Ok(()) => {
-                self.ui.notice = Some(tr_fmt("Deleted group “{group}”.", &[("group", &group)]))
+                self.ui.notice = Some(tr_fmt("Deleted group “{group}”.", &[("group", &group)]));
+                if presets == crate::presets::DeletedGroupPresets::MoveToDefaultGroup {
+                    self.presets
+                        .reveal_groups
+                        .push(crate::presets::DEFAULT_PRESET_GROUP.to_owned());
+                }
             }
             Err(error) => self.report_error(
                 ErrorKind::Presets,

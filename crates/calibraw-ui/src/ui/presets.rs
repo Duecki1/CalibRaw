@@ -6,6 +6,7 @@ use crate::presets::DeletedGroupPresets;
 use crate::sidecar::EditSelection;
 use crate::ui::components::adjustment_slider::AdjustmentSlider;
 use crate::ui::components::preview_list::pointer_previews;
+use crate::ui::sidebar::adjustment_cards::foldable_section;
 use eframe::egui::{self, Ui};
 use egui_phosphor::bold;
 use moduwu_design::MenuItem;
@@ -220,7 +221,7 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
     // with its thumbnail.
     let compact = metrics.density.is_compact() && !metrics.touch_layout;
     // A phone shows one group at a time, chosen above its presets; the
-    // desktop shell's panel lists every group under its name.
+    // desktop shell's panel lists every group under its name, which folds it.
     let one_group = app.shell() == crate::ui::layout::Shell::Phone;
     let active = app.selected_preset_path().map(std::path::Path::to_path_buf);
     let active = active.as_deref();
@@ -258,12 +259,11 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
         } else {
             (0..list.groups.len()).collect()
         };
+        let reveal = std::mem::take(&mut app.presets.reveal_groups);
+        let mut thumbnails = Vec::new();
         for &index in &shown {
             let group = &list.groups[index];
-            ui.push_id(("preset-group", index), |ui| {
-                if !one_group {
-                    show_group_heading(ui, group, can_create_preset, &mut action);
-                }
+            let mut show_presets = |ui: &mut Ui| {
                 if compact {
                     if let Some(path) = show_preset_list(ui, caps, group, active, &mut action) {
                         hovered = Some(path);
@@ -285,22 +285,46 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
                         }
                         ui.add_space(PRESET_ROW_GAP - ui.spacing().item_spacing.y);
                     }
+                    thumbnails.extend(group.presets.iter().map(|entry| entry.path.clone()));
                 }
                 ui.add_space(crate::ui::layout::panel_padding(ui.ctx()) * 0.5);
+            };
+            if one_group {
+                ui.push_id(("preset-group", index), show_presets);
+                continue;
+            }
+            let mut heading_action = None;
+            ui.push_id(("preset-group", &group.name), |ui| {
+                let reveal = reveal.iter().any(|name| {
+                    crate::presets::find_group(std::slice::from_ref(&group.name), name).is_some()
+                });
+                // The heading's height, which centers the chevron on the name.
+                let control_height = ui.spacing().interact_size.y;
+                ui.spacing_mut().interact_size.y = control_height.max(
+                    moduwu_design::section_heading_height(moduwu_design::Metrics::of(ui.ctx())),
+                );
+                foldable_section(
+                    ui,
+                    true,
+                    reveal,
+                    None,
+                    |ui, _| show_group_heading(ui, group, can_create_preset, &mut heading_action),
+                    |ui| {
+                        ui.spacing_mut().interact_size.y = control_height;
+                        show_presets(ui);
+                    },
+                );
             });
+            if heading_action.is_some() {
+                action = heading_action;
+            }
         }
         new_preset_group = Some(
             shown
                 .first()
                 .map_or_else(String::new, |&index| list.groups[index].name.clone()),
         );
-        app.presets.request_thumbnails(
-            list.groups
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| shown.contains(index) && !compact)
-                .flat_map(|(_, group)| group.presets.iter().map(|entry| entry.path.clone())),
-        );
+        app.presets.request_thumbnails(thumbnails);
     }
     if show_new_preset(ui, can_create_preset).clicked() {
         action = Some(PresetAction::NewPreset(
@@ -392,12 +416,13 @@ fn show_preset_group_selector(
 }
 
 /// A group's ⋯ button and its menu: a new preset in it, rename and delete.
+/// Returns where the button is.
 fn group_menu_button(
     ui: &mut Ui,
     group: &str,
     can_create_preset: bool,
     action: &mut Option<PresetAction>,
-) {
+) -> egui::Rect {
     let more = moduwu_design::ghost_icon_button(
         ui,
         moduwu_design::Icon::More,
@@ -432,26 +457,34 @@ fn group_menu_button(
             ui.close();
         }
     });
+    more.rect
 }
 
 /// A group's name over its presets in the desktop panel, with its menu.
+/// Returns whether the row was clicked beside the menu, which folds the group.
 fn show_group_heading(
     ui: &mut Ui,
     group: &PresetListGroup,
     can_create_preset: bool,
     action: &mut Option<PresetAction>,
-) {
-    let height = moduwu_design::section_heading_height(moduwu_design::Metrics::of(ui.ctx()));
-    ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), height),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            group_menu_button(ui, &group.name, can_create_preset, action);
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                moduwu_design::section_title(ui, group.name.as_str());
-            });
-        },
-    );
+) -> bool {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let left = ui.max_rect().left();
+        // The menu goes first, so that a long name ends before it.
+        let menu = group_menu_button(ui, &group.name, can_create_preset, action);
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            moduwu_design::section_title(ui, group.name.as_str());
+        });
+        // A pointer shortcut for the chevron, as in the Edit cards' headers.
+        ui.interact(
+            egui::Rect::from_x_y_ranges(left..=menu.left(), menu.y_range()),
+            ui.id().with("fold"),
+            egui::Sense::CLICK,
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+    })
+    .inner
 }
 
 fn show_new_preset(ui: &mut Ui, enabled: bool) -> egui::Response {
