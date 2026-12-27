@@ -51,11 +51,13 @@ allow-git = ["https://github.com/Duecki1/Moduwu"]
 unknown-registry = "deny"
 
 [advisories]
-# zbus 6 absorbed these crates. accesskit_unix (via eframe/egui-winit) still
-# requires zbus 5, so they stay until the egui stack moves to zbus 6.
+# zbus 6 absorbed the three crates below that zbus 5 is built from, and fixes
+# RUSTSEC-2026-0724. accesskit_unix (via eframe/egui-winit) still requires
+# zbus 5, so they stay until the egui stack moves to zbus 6.
 ignore = [
     { id = "RUSTSEC-2026-0543", reason = "Unmaintained chrono is required by rawler and trash; remove when their dependency graphs migrate" },
     { id = "RUSTSEC-2026-0370", reason = "zvariant: pulled by zbus 5 through accesskit_unix" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names: pulled by zbus 5 through accesskit_unix" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: pulled by zbus 5 through accesskit_unix" },
+    { id = "RUSTSEC-2026-0724", reason = "zbus 5: a program in the user's own session can cut CalibRaw off from D-Bus until it restarts; fixed in zbus 6.9.0 only" },
 ]
