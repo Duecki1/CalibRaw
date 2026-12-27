@@ -30,7 +30,8 @@ const MAX_DECODE_BYTES: u64 = 768 * 1024 * 1024;
 const MAX_DECODE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 pub(super) fn load_rendered_image(path: &Path, format: RenderedImageFormat) -> Result<LoadedRaw> {
-    let decoded = decode(path, format)?;
+    let mut decoded = decode(path, format)?;
+    decoded.pixels.apply_orientation(decoded.orientation);
     let (width, height) = (decoded.pixels.width(), decoded.pixels.height());
     let rgb = decoded.into_scene_linear_rec2020(path)?;
     let mut raw = LoadedRaw::from_scene_linear_rec2020(width, height, rgb)?;
@@ -45,6 +46,7 @@ pub(super) fn load_rendered_thumbnail(
 ) -> Result<RawThumbnail> {
     anyhow::ensure!(maximum_edge > 0, "thumbnail edge must be non-zero");
     let decoded = decode(path, format)?;
+    let orientation = decoded.orientation;
     let pixels = &decoded.pixels;
     let size = thumbnail_dimensions(pixels.width(), pixels.height(), maximum_edge);
     let [width, height] = size;
@@ -57,7 +59,24 @@ pub(super) fn load_rendered_thumbnail(
     } else {
         return Err(anyhow!("unsupported rendered thumbnail sample type"));
     };
-    Ok(scene_linear_thumbnail(width, height, &rgb, true))
+    let stored = scene_linear_thumbnail(width, height, &rgb, true);
+    // Turned last: turning the whole photo takes a second buffer of its size and longer than
+    // reducing it.
+    upright(stored, orientation)
+}
+
+fn upright(stored: RawThumbnail, orientation: Orientation) -> Result<RawThumbnail> {
+    let pixels = image::RgbaImage::from_raw(stored.width, stored.height, stored.rgba)
+        .context("invalid rendered thumbnail buffer")?;
+    let mut pixels = DynamicImage::ImageRgba8(pixels);
+    pixels.apply_orientation(orientation);
+    let pixels = pixels.into_rgba8();
+    let (width, height) = pixels.dimensions();
+    Ok(RawThumbnail {
+        width,
+        height,
+        rgba: pixels.into_raw(),
+    })
 }
 
 pub(super) fn load_rendered_display_metadata(
@@ -71,9 +90,11 @@ pub(super) fn load_rendered_display_metadata(
     Ok(ExifSummary::read_or_default(path).display_metadata(dimensions))
 }
 
-/// Upright pixels, still in their encoded form, and how to read their colour.
+/// Pixels as the file stores them, still in their encoded form, how to turn them upright and
+/// how to read their colour.
 struct DecodedImage {
     pixels: DynamicImage,
+    orientation: Orientation,
     color: SourceColor,
 }
 
@@ -182,9 +203,12 @@ fn decode_with_image(path: &Path, format: RenderedImageFormat) -> Result<Decoded
         RenderedImageFormat::Jpeg => jpeg_color(decoder.exif_metadata().ok().flatten(), icc),
     };
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    let mut pixels = DynamicImage::from_decoder(decoder)?;
-    pixels.apply_orientation(orientation);
-    Ok(DecodedImage { pixels, color })
+    let pixels = DynamicImage::from_decoder(decoder)?;
+    Ok(DecodedImage {
+        pixels,
+        orientation,
+        color,
+    })
 }
 
 /// A JPEG's ICC profile states its colour. Without one it is sRGB, unless its
