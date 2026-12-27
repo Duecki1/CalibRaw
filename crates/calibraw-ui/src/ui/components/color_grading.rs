@@ -167,7 +167,7 @@ fn color_wheel_picker(ui: &mut Ui, wheel: &mut ColorGradeWheel) -> bool {
             info
         });
         // The wheel shows whole at the Portrait sheet's automatic height.
-        crate::ui::sheet_reveal::reveal_to(ui, rect.bottom());
+        crate::ui::sheet_reveal::reveal_whole(ui, rect.bottom());
         let painter = ui.painter_at(rect);
         let center = rect.center();
         // Leave room for the marker (radius 6.5 plus stroke) at full

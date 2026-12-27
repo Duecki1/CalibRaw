@@ -727,12 +727,15 @@ canvases, mask cards, and colour controls in their existing components.
   section has its own automatic height: at least Edit's (the section header
   and three slider rows, which every tool reaches, adding the height of the
   context tabs it lacks), and higher
-  where a block must show whole, which the section marks with
-  `sheet_reveal::reveal_to` (Grading's wheel, a curve in the panel, Color's
-  white balance, the mixer, Crop's Straighten, the Retouch brush, Export's
-  file). An added effect's or a mask component's card shows its first three
+  where more should show, which the section marks with
+  `sheet_reveal::reveal_to` (Color's white balance, the mixer, the Retouch
+  brush). An added effect's or a mask component's card shows its first three
   sliders and the other controls above them (`sheet_reveal::count_sliders`;
-  the slider widgets report themselves). The sheet springs between them,
+  the slider widgets report themselves). Both stop at 38 % of the screen
+  (`REVEAL_MAX_SHARE`), which leaves a landscape photo clear, and the rest
+  scrolls. Only what is no use in part rises further, marked with
+  `sheet_reveal::reveal_whole`: Grading's wheel, a curve in the panel, Crop's
+  Straighten and Export's file. The sheet springs between them,
   measured from the bottom of the screen, as the bars below it change height
   with the tool (`SheetMotion`). The photo never moves with the tool: it stays
   placed above the sheet Edit has at that size, and a taller sheet covers its

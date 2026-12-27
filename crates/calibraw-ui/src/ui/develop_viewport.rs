@@ -6,6 +6,7 @@ use crate::i18n::tr;
 use crate::ui::guide::motion::{Clock, Spring};
 use crate::ui::photo_flight;
 use crate::ui::preview::PhotoArea;
+use crate::ui::sheet_reveal::Revealed;
 use crate::ui::sidebar::{ContextBar, Sidebar};
 use crate::ui::top_bar::TopBar;
 use eframe::egui::{self, Color32, ColorImage, Rect, Sense, TextureHandle, TextureOptions, Ui};
@@ -26,6 +27,9 @@ const AUTO_ROWS: f32 = 3.0;
 const SLIDER_ROW_HEIGHT: f32 = 48.0;
 /// The largest share of the screen height Edit's automatic height takes.
 const AUTO_MAX_SHARE: f32 = 0.34;
+/// The largest share of the screen height a tab with more controls rises to by
+/// itself: on a 360 × 800 pt phone it leaves a 3:2 photo clear.
+const REVEAL_MAX_SHARE: f32 = 0.38;
 /// How long the floating mask list takes to reach its corner, in seconds.
 pub(crate) const SETTLE_ANIMATION: f32 = 0.15;
 /// Stiffness of the springs that take the sheet and the photo to where they
@@ -144,7 +148,8 @@ impl SheetHeights {
     /// so its sheet's top stays where it is in Edit, and a mask selector adds
     /// its own, so those rows show under it. A tab whose controls ask
     /// for more (`revealed`, [`crate::ui::sheet_reveal`]) rises until they
-    /// show, short of the tallest sheet.
+    /// show, at most to [`REVEAL_MAX_SHARE`] and the context tabs it lacks, or
+    /// short of the tallest sheet for those that must show whole.
     fn new(
         room: f32,
         screen_height: f32,
@@ -152,7 +157,7 @@ impl SheetHeights {
         top: SheetTop,
         header: f32,
         missing_tabs: f32,
-        revealed: Option<f32>,
+        revealed: Option<Revealed>,
     ) -> Self {
         let collapsed = (HANDLE_STRIP_HEIGHT + top.selector).min(room).max(0.0);
         let max = (room - MIN_PHOTO_HEIGHT).max(collapsed);
@@ -161,8 +166,11 @@ impl SheetHeights {
         let edit_auto = (edit + missing_tabs + top.added)
             .round()
             .clamp(collapsed, max);
-        let auto = revealed.map_or(edit_auto, |controls| {
-            (HANDLE_STRIP_HEIGHT + top.selector + controls)
+        let auto = revealed.map_or(edit_auto, |revealed| {
+            let above = HANDLE_STRIP_HEIGHT + top.selector;
+            (above + revealed.controls)
+                .min(screen_height * REVEAL_MAX_SHARE + missing_tabs)
+                .max(above + revealed.whole)
                 .round()
                 .clamp(edit_auto, max)
         });

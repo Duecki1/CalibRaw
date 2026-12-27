@@ -106,7 +106,7 @@ impl Sidebar {
         anchors::mark_block(ui, Anchor::CropStraighten, straighten_top);
         // The aspect ratio and Straighten show whole at the Portrait sheet's
         // automatic height.
-        crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
+        crate::ui::sheet_reveal::reveal_whole(ui, ui.min_rect().bottom());
         ui.add_space(padding * 0.5);
         moduwu_design::section_divider(ui);
 

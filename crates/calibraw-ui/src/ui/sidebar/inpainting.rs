@@ -412,7 +412,7 @@ impl Sidebar {
             ui.add_space(padding * 0.5);
         });
         anchors::mark_block(ui, Anchor::RetouchBrush, brush_top);
-        // The brush shows whole at the Portrait sheet's automatic height.
+        // The brush shows at the Portrait sheet's automatic height.
         crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
 
         if app.inpaint.tool.retouch().is_some() {
