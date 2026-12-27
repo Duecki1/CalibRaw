@@ -110,7 +110,7 @@ mod masks;
 mod navigation;
 mod photo_rows;
 mod portrait_fill;
-mod single_open_cards;
+pub(in crate::ui) mod single_open_cards;
 mod watermark;
 
 pub(crate) use context_bar::ContextBar;

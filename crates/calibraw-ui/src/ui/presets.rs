@@ -7,6 +7,7 @@ use crate::sidecar::EditSelection;
 use crate::ui::components::adjustment_slider::AdjustmentSlider;
 use crate::ui::components::preview_list::pointer_previews;
 use crate::ui::sidebar::adjustment_cards::foldable_section;
+use crate::ui::sidebar::single_open_cards;
 use eframe::egui::{self, Ui};
 use egui_phosphor::bold;
 use moduwu_design::MenuItem;
@@ -259,7 +260,14 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
         } else {
             (0..list.groups.len()).collect()
         };
-        let reveal = std::mem::take(&mut app.presets.reveal_groups);
+        let reveal = if one_group {
+            // Kept for the panel that folds groups, which a window that grows
+            // changes to.
+            Vec::new()
+        } else {
+            single_open_cards::set_enabled(ui.ctx(), app.preferences.close_other_preset_groups);
+            std::mem::take(&mut app.presets.reveal_groups)
+        };
         let mut thumbnails = Vec::new();
         for &index in &shown {
             let group = &list.groups[index];
@@ -294,7 +302,8 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
                 continue;
             }
             let mut heading_action = None;
-            ui.push_id(("preset-group", &group.name), |ui| {
+            let card = egui::Id::new("calibraw-preset-group").with(&group.name);
+            let section = ui.push_id(("preset-group", &group.name), |ui| {
                 let reveal = reveal.iter().any(|name| {
                     crate::presets::find_group(std::slice::from_ref(&group.name), name).is_some()
                 });
@@ -305,9 +314,9 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
                 );
                 foldable_section(
                     ui,
-                    true,
+                    false,
                     reveal,
-                    None,
+                    Some(card),
                     |ui, _| show_group_heading(ui, group, can_create_preset, &mut heading_action),
                     |ui| {
                         ui.spacing_mut().interact_size.y = control_height;
@@ -315,6 +324,7 @@ pub(crate) fn show_panel(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fra
                     },
                 );
             });
+            single_open_cards::keep_in_view(ui, card, section.response.rect);
             if heading_action.is_some() {
                 action = heading_action;
             }

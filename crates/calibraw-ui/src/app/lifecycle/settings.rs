@@ -784,6 +784,7 @@ impl CalibRawApp {
             portrait_transparency: self.preferences.portrait_transparency,
             reduce_animation: self.preferences.reduce_animation,
             close_other_cards: self.preferences.close_other_cards,
+            close_other_preset_groups: self.preferences.close_other_preset_groups,
             develop_card_order: self.preferences.develop_card_order.clone(),
             keyboard_shortcuts: self.preferences.shortcuts.clone(),
             export_name_template: self.preferences.export_name_template.clone(),

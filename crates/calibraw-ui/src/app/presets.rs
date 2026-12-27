@@ -35,7 +35,9 @@ pub(crate) struct PresetState {
     pub(crate) hover: PresetHoverPreview,
     /// The group's name and its position, for selection after a removal.
     pub(crate) panel_group: Option<(String, usize)>,
-    /// Groups that got a preset or were just made, which unfold in the panel.
+    /// Groups that unfold when the panel next lists them: one at start, then
+    /// those that got a preset or were just made or renamed. All others start
+    /// folded.
     pub(crate) reveal_groups: Vec<String>,
     /// The last preset successfully applied to this open document.
     panel_preset: Option<(PathBuf, u64)>,
@@ -59,6 +61,14 @@ impl PresetState {
         if let Err(error) = state.reload() {
             log::warn!("could not read presets: {error}");
         }
+        // The first group with a preset; both lists are sorted by group.
+        let first = state
+            .presets
+            .first()
+            .map(|stored| stored.preset.group())
+            .or(state.groups.first().map(String::as_str))
+            .map(str::to_owned);
+        state.reveal_groups.extend(first);
         state
     }
 
@@ -394,7 +404,6 @@ impl CalibRawApp {
         match &dialog.mode {
             GroupDialogMode::Create => {
                 self.presets.panel_group = Some((name.clone(), 0));
-                self.presets.reveal_groups.push(name.clone());
             }
             GroupDialogMode::Rename { group } => {
                 if let Some((selected, _)) = &mut self.presets.panel_group {
@@ -404,6 +413,7 @@ impl CalibRawApp {
                 }
             }
         }
+        self.presets.reveal_groups.push(name.clone());
         if let Some(editor) = self.presets.editor.as_mut() {
             let follows = match &dialog.mode {
                 GroupDialogMode::Create => true,

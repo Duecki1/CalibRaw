@@ -48,6 +48,8 @@ const CAPTURE_TIMEOUT: Duration = Duration::from_secs(600);
 const GPU_TIMEOUT: Duration = Duration::from_secs(30);
 const LIBRARY_TIMEOUT: Duration = Duration::from_secs(60);
 const SETTLE_FRAMES: usize = 4;
+/// When a preset group is tapped open, once the panel has scrolled to it.
+const GROUP_TAP_FRAME: usize = 8;
 
 /// A design, the density it is captured at (`None`: the density the
 /// platform starts with), its language, its folder name and what is captured
@@ -228,6 +230,9 @@ const DOCUMENTS: [Document; 6] = [
 enum Setup {
     None,
     PresetsEmpty,
+    /// The Presets panel where it folds groups, with another group tapped
+    /// open, which closes the one that is open at start.
+    PresetGroupOpened,
     PresetCreate,
     /// A folder of generated photos open in the library, with the filmstrip
     /// open on one of them. Folders are a desktop library feature.
@@ -369,11 +374,15 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 99] = [
+const CASES: [Case; 100] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
         ..case("presets-empty", AppTab::Develop, SidebarTab::Presets)
+    },
+    Case {
+        setup: Setup::PresetGroupOpened,
+        ..case("presets-group-opened", AppTab::Develop, SidebarTab::Presets)
     },
     case("adjustments", AppTab::Develop, SidebarTab::Adjustments),
     case("crop", AppTab::Develop, SidebarTab::Crop),
@@ -931,6 +940,13 @@ impl Case {
                 | Setup::UnreadableBatchEdits
                 | Setup::FormatNotSupported
                 | Setup::FirstRun(_) => true,
+                Setup::PresetGroupOpened => {
+                    crate::ui::layout::Shell::of(
+                        caps,
+                        egui::vec2(size[0] as f32, size[1] as f32),
+                        1.0,
+                    ) == crate::ui::layout::Shell::Desktop
+                }
                 Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
             }
     }
@@ -1790,6 +1806,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     | Setup::SettingsSearch
                     | Setup::Adjustment(_)
                     | Setup::PresetsEmpty
+                    | Setup::PresetGroupOpened
                     | Setup::PortraitMenu
                     | Setup::PanelMenu
                     | Setup::MaskMenu
@@ -1840,10 +1857,48 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 };
                 // Preset thumbnails render on a worker: wait until the panel
                 // has asked for them and they have arrived, so the capture
-                // shows them however long rendering takes.
+                // shows them however long rendering takes. A group is opened
+                // here, so that its presets' thumbnails are waited for too.
                 if case.tab == AppTab::Develop && case.sidebar == SidebarTab::Presets {
+                    let opens_group = case.setup == Setup::PresetGroupOpened;
+                    if opens_group {
+                        context.enable_accesskit();
+                    }
+                    let mut accessible = None;
                     let started = Instant::now();
                     for warm_frame in 0.. {
+                        let find = |label: &str| {
+                            named_widget(accessible.as_ref(), label)
+                                .unwrap_or_else(|| panic!("{name}: the group {label}"))
+                        };
+                        let events = match warm_frame {
+                            // The sheet of an upright tablet is too short
+                            // for the second group: the panel scrolls it to
+                            // where the first one is.
+                            2 if opens_group => {
+                                let shown =
+                                    |label| named_widget(accessible.as_ref(), label).is_some();
+                                assert!(
+                                    shown("Soft contrast") && !shown("Golden hour"),
+                                    "{name}: only the first group is open at start"
+                                );
+                                let first = find("Everyday");
+                                vec![
+                                    egui::Event::PointerMoved(first),
+                                    egui::Event::MouseWheel {
+                                        unit: egui::MouseWheelUnit::Point,
+                                        delta: egui::vec2(0.0, first.y - find("Landscape").y),
+                                        phase: egui::TouchPhase::Move,
+                                        modifiers: egui::Modifiers::NONE,
+                                    },
+                                ]
+                            }
+                            GROUP_TAP_FRAME if opens_group => tap(find("Landscape")),
+                            frame if opens_group && frame == GROUP_TAP_FRAME + 1 => {
+                                vec![egui::Event::PointerGone]
+                            }
+                            _ => Vec::new(),
+                        };
                         let mut output = context.run_ui(
                             egui::RawInput {
                                 screen_rect: Some(egui::Rect::from_min_size(
@@ -1851,10 +1906,12 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                     screen,
                                 )),
                                 time: Some(frame_number as f64 / 10.0),
+                                events,
                                 ..Default::default()
                             },
                             |ui| eframe::App::ui(&mut app, ui, &mut frame),
                         );
+                        accessible = output.platform_output.accesskit_update.take();
                         frame_number += 1;
                         for (id, deltas) in output.textures_delta.set.drain() {
                             for delta in &deltas {
@@ -1864,7 +1921,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         for id in output.textures_delta.free.drain() {
                             renderer.free_texture(&id);
                         }
-                        if warm_frame > 0 && !app.presets.thumbnails_rendering() {
+                        let shown_from = if opens_group { GROUP_TAP_FRAME + 1 } else { 1 };
+                        if warm_frame >= shown_from && !app.presets.thumbnails_rendering() {
                             break;
                         }
                         assert!(
@@ -1887,7 +1945,11 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     || opens_indicator
                     || matches!(
                         case.setup,
-                        Setup::LensBrand | Setup::LutFolder | Setup::LutMissing | Setup::CropTurn
+                        Setup::LensBrand
+                            | Setup::LutFolder
+                            | Setup::LutMissing
+                            | Setup::CropTurn
+                            | Setup::PresetGroupOpened
                     )
                     || case.guide != Guide::None;
                 // The panel's header holds its ⋯, and a tutorial is about the
@@ -2195,23 +2257,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         // may have folded the Light card, and a folded card
                         // without edits has no switch.
                         (Setup::LutFolder | Setup::LutMissing, 3 | 10 | 14) => {
-                            // The topmost control or text, which may be
-                            // scrolled out of view. A text is its node's value.
                             let find = |label: &str| {
-                                accessible
-                                    .iter()
-                                    .flat_map(|update| &update.nodes)
-                                    .filter(|(_, node)| {
-                                        node.label() == Some(label) || node.value() == Some(label)
-                                    })
-                                    .filter_map(|(_, node)| node.bounds())
-                                    .min_by(|a, b| a.y0.total_cmp(&b.y0))
-                                    .map(|bounds| {
-                                        egui::pos2(
-                                            ((bounds.x0 + bounds.x1) * 0.5) as f32,
-                                            ((bounds.y0 + bounds.y1) * 0.5) as f32,
-                                        )
-                                    })
+                                named_widget(accessible.as_ref(), label)
                                     .unwrap_or_else(|| panic!("{name}: a control named {label}"))
                             };
                             let card = find(tr("LUT"));
@@ -2310,6 +2357,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 && lens.applied
                                 && !app.develop.lens_correction_dirty,
                             "{name}: a brand alone keeps the applied profile"
+                        );
+                    }
+                    // The tapped group is open and the one from the start closed.
+                    if case.setup == Setup::PresetGroupOpened && settle_frame == settle_frames - 1 {
+                        let shown = |label| named_widget(accessible.as_ref(), label).is_some();
+                        assert!(
+                            shown("Golden hour") && shown("Everyday") && !shown("Soft contrast"),
+                            "{name}: opening a group closes the other one"
                         );
                     }
                     // The menu shows its export row, which can be chosen.
@@ -2734,6 +2789,23 @@ fn labelled_widget(
         })
         .min_by(|a, b| a.top().total_cmp(&b.top()))
         .map(|rect| rect.center())
+}
+
+/// The centre of the topmost control or text named `label`, which may be
+/// scrolled out of view. A text is its node's value.
+fn named_widget(update: Option<&egui::accesskit::TreeUpdate>, label: &str) -> Option<egui::Pos2> {
+    update?
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.label() == Some(label) || node.value() == Some(label))
+        .filter_map(|(_, node)| node.bounds())
+        .min_by(|a, b| a.y0.total_cmp(&b.y0))
+        .map(|bounds| {
+            egui::pos2(
+                ((bounds.x0 + bounds.x1) * 0.5) as f32,
+                ((bounds.y0 + bounds.y1) * 0.5) as f32,
+            )
+        })
 }
 
 fn pointer_button(pos: egui::Pos2, pressed: bool) -> egui::Event {

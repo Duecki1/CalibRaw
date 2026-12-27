@@ -408,6 +408,7 @@ impl CalibRawApp {
                 mask_list_corner: performance.mask_list_corner,
                 mask_overlay_tint: performance.mask_overlay_tint,
                 close_other_cards: performance.close_other_cards,
+                close_other_preset_groups: performance.close_other_preset_groups,
                 always_show_thumbnail_details: performance.always_show_thumbnail_details,
                 develop_card_order: performance.develop_card_order.clone(),
                 shortcuts: performance.keyboard_shortcuts.clone(),
