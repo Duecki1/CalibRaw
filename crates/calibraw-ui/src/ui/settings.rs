@@ -892,13 +892,18 @@ impl Settings {
 
     fn show_edit_replay_detail(ui: &mut Ui, app: &mut CalibRawApp) {
         let mut detail = app.preferences.edit_replay_detail;
+        let help = [
+            tr("Normal replays the edit category by category. Detailed replays every Develop card and every mask on its own, highlighting each mask before it applies."),
+            tr("Showcase makes a short vertical video for social apps: it draws each mask over the photo, then shows the finished edit."),
+        ]
+        .join(" ");
         moduwu_design::form_combo_with_help(
             ui,
             tr("Edit replay"),
             "settings-edit-replay-detail",
             detail.label(),
             190.0,
-            tr("Normal replays the edit category by category. Detailed replays every Develop card and every mask on its own, highlighting each mask before it applies."),
+            &help,
             |ui| {
                 for option in crate::services::replay::ReplayDetail::ALL {
                     moduwu_design::combo_value(ui, &mut detail, option, option.label());

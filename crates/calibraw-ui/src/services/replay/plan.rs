@@ -14,7 +14,7 @@ use crate::pipeline::{
     MaskStack, RemoveEditState,
 };
 
-/// How finely a replay breaks the edit into stages; a setting, saved by its
+/// How a replay shows the edit; a setting, saved by its
 /// serialized name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -26,15 +26,19 @@ pub(crate) enum ReplayDetail {
     /// One stage per Develop card and per mask. Each mask's area is
     /// highlighted before its edit applies.
     Detailed,
+    /// A short vertical video that draws the masks, then shows the edit
+    /// ([`super::showcase`]).
+    Showcase,
 }
 
 impl ReplayDetail {
-    pub(crate) const ALL: [Self; 2] = [Self::Normal, Self::Detailed];
+    pub(crate) const ALL: [Self; 3] = [Self::Normal, Self::Detailed, Self::Showcase];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Normal => tr("Normal"),
             Self::Detailed => tr("Detailed"),
+            Self::Showcase => tr("Showcase"),
         }
     }
 }
@@ -79,24 +83,73 @@ pub(super) struct ReplayStage {
     pub(super) state: ReplayRenderState,
 }
 
+/// The stages of a replay other than a showcase.
 pub(super) fn replay_stage_plan(request: &ReplayRequest) -> Vec<ReplayStage> {
-    let detail = request.detail;
+    let detailed = request.detail == ReplayDetail::Detailed;
     let mut plan = StagePlan {
         current: ReplayRenderState::original(request.original_exposure),
         stages: Vec::new(),
     };
     let look = request.final_look.as_ref();
-    match detail {
-        ReplayDetail::Normal => plan.photo_wide_edit(request.final_exposure, look),
-        ReplayDetail::Detailed => plan.develop_cards(&request.final_exposure, look),
+    if detailed {
+        plan.develop_cards(&request.final_exposure, look);
+    } else {
+        plan.photo_wide_edit(request.final_exposure, look);
     }
     plan.geometry(request.final_geometry.sanitized());
-    match detail {
-        ReplayDetail::Normal => plan.masks_and_effects(&request.final_masks),
-        ReplayDetail::Detailed => plan.each_mask_then_effects(&request.final_masks),
+    if detailed {
+        plan.each_mask_then_effects(&request.final_masks);
+    } else {
+        plan.masks_and_effects(&request.final_masks);
     }
     plan.remove(&request.final_remove);
     plan.stages
+}
+
+/// What a showcase compares, and the masks it draws in between.
+pub(super) struct ShowcasePlan {
+    /// The finished edit without its masks and photo-wide effects, or, when no
+    /// mask changes the photo, the photo as it opened. Framed like the edit.
+    pub(super) before: ReplayRenderState,
+    pub(super) after: ReplayRenderState,
+    /// The masks that change the photo, by index, in the order they render.
+    pub(super) masks: Vec<usize>,
+}
+
+impl ShowcasePlan {
+    pub(super) fn new(request: &ReplayRequest) -> Self {
+        let after = ReplayRenderState::final_edit(request);
+        let masks = shown_masks(&after.masks);
+        let before = if masks.is_empty() {
+            ReplayRenderState {
+                geometry: after.geometry,
+                ..ReplayRenderState::original(request.original_exposure)
+            }
+        } else {
+            let mut before = after.clone();
+            before.masks.global_effects.clear();
+            for &index in &masks {
+                before.masks.masks[index].enabled = false;
+            }
+            before
+        };
+        Self {
+            before,
+            after,
+            masks,
+        }
+    }
+}
+
+/// The masks that change the photo, by index.
+fn shown_masks(masks: &MaskStack) -> Vec<usize> {
+    masks
+        .masks
+        .iter()
+        .enumerate()
+        .filter(|(_, mask)| mask_is_visible(mask) && mask.has_active_edit())
+        .map(|(index, _)| index)
+        .collect()
 }
 
 /// The stages so far and the edit state after the last of them.
@@ -197,13 +250,7 @@ impl StagePlan {
     /// Masks render in stack order, so switching them on one by one shows
     /// what each adds.
     fn each_mask_then_effects(&mut self, final_masks: &MaskStack) {
-        let shown: Vec<usize> = final_masks
-            .masks
-            .iter()
-            .enumerate()
-            .filter(|(_, mask)| mask_is_visible(mask) && mask.has_active_edit())
-            .map(|(index, _)| index)
-            .collect();
+        let shown = shown_masks(final_masks);
         let global_effects = final_masks
             .global_effects
             .iter()
