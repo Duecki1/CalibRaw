@@ -118,7 +118,7 @@ fn run() -> Result<()> {
                 PersistentGpuPipelineCache::load_or_create(&device, &adapter_info, directory)
                     .context("open the program cache")?
                     .map(|(cache, _)| cache);
-            Some(Arc::new(GpuProgramPrewarm::without_startup_programs(cache)))
+            Some(Arc::new(GpuProgramPrewarm::with_cache(cache)))
         }
         None => None,
     };

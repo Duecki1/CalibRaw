@@ -497,10 +497,11 @@ pub(super) fn show_android_library_folder_dialog(ui: &mut Ui, app: &mut CalibRaw
                 Ok(folder) => {
                     app.library.media.folder_name_dialog = None;
                     app.library.media.shown_tree_mut().expanded.insert(parent);
-                    app.library.status = tr_fmt("Created folder {folder}", &[("folder", &folder)]);
                     app.library.refresh(ctx);
+                    app.library.status = tr_fmt("Created folder {folder}", &[("folder", &folder)]);
                 }
                 Err(error) => {
+                    app.library.status.clone_from(&error);
                     if let Some(dialog) = app.library.media.folder_name_dialog.as_mut() {
                         dialog.error = Some(error);
                     }
@@ -779,6 +780,7 @@ fn photo_renamed(
 }
 
 fn photo_not_renamed(app: &mut CalibRawApp, error: String) {
+    app.library.status.clone_from(&error);
     if let Some(dialog) = app.library.raw_name_dialog.as_mut() {
         dialog.error = Some(error);
     }

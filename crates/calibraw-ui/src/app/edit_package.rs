@@ -366,7 +366,7 @@ impl CalibRawApp {
         };
         match saved.destination {
             PackageDestination::File(path) => {
-                self.ui.notice = Some(exported_edit_notice(
+                self.announce(exported_edit_notice(
                     &saved.photo,
                     &path.display().to_string(),
                     &saved.missing,
@@ -403,7 +403,7 @@ impl CalibRawApp {
         };
         match result {
             crate::platform::DocumentSaveResult::Saved(location) => {
-                self.ui.notice = Some(exported_edit_notice(&photo, &location, &missing));
+                self.announce(exported_edit_notice(&photo, &location, &missing));
             }
             crate::platform::DocumentSaveResult::Cancelled => {}
             crate::platform::DocumentSaveResult::Failed(error) => self.report_error(

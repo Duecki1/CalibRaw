@@ -179,7 +179,7 @@ fn apply_scene_effects_node(@builtin(global_invocation_id) dispatch_gid: vec3<u3
     rgb = BasicAdjustments::apply_saturation_vibrance(rgb);
     rgb = apply_local_scene_effect_nodes(pos, rgb);
     rgb = apply_local_mask_effect_nodes(pos, rgb);
-    textureStore(SceneAdjustments::local_effects_out, pos, vec4<f32>(rgb, 1.0));
+    textureStore(SceneAdjustments::local_effects_out, pos, vec4<f32>(Common::finite_light(rgb), 1.0));
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -264,5 +264,5 @@ fn apply_creative_effects(@builtin(global_invocation_id) dispatch_gid: vec3<u32>
 #ifdef EFFECT_LIGHT_SHAFTS
     rgb = apply_light_shafts(pos, rgb);
 #endif
-    textureStore(SceneAdjustments::creative_effects_out, pos, vec4<f32>(rgb, 1.0));
+    textureStore(SceneAdjustments::creative_effects_out, pos, vec4<f32>(Common::finite_light(rgb), 1.0));
 }

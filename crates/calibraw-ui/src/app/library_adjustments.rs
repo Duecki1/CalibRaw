@@ -690,7 +690,7 @@ impl CalibRawApp {
             return;
         }
         if !self.can_start_library_ai_mask_refresh() {
-            self.ui.notice = Some(
+            self.announce(
                 tr("Finish the current editing operation or sidecar save before refreshing AI masks.")
                     .to_owned(),
             );
@@ -1061,7 +1061,7 @@ impl CalibRawApp {
         };
         self.library.set_status(summary.clone());
         if state.failures.is_empty() {
-            self.ui.notice = Some(summary);
+            self.announce(summary);
         } else {
             self.report_error(ErrorKind::AiMaskRefresh, summary);
         }
@@ -1077,6 +1077,8 @@ pub(crate) enum LibraryJob {
     CreateFolder,
     Rename,
     Delete,
+    /// Stops showing a linked folder.
+    Unlink,
     ClearThumbnails,
 }
 
@@ -1084,7 +1086,7 @@ impl LibraryJob {
     pub(super) fn title(self) -> &'static str {
         match self {
             Self::Adjust => tr("Adjustments"),
-            Self::CreateFolder | Self::Rename | Self::Delete => tr("Library"),
+            Self::CreateFolder | Self::Rename | Self::Delete | Self::Unlink => tr("Library"),
             Self::ClearThumbnails => tr("Thumbnail cache"),
         }
     }
@@ -1095,17 +1097,22 @@ impl LibraryJob {
             Self::CreateFolder => tr("Creating folder…"),
             Self::Rename => tr("Renaming…"),
             Self::Delete => tr("Deleting…"),
+            Self::Unlink => tr("Unlinking folder…"),
             Self::ClearThumbnails => tr("Clearing…"),
         }
     }
 
-    /// Where the finished job says what it did.
+    /// What the finished job is called, and where it says what it did. That can
+    /// be that some or all of it failed, except for a job whose failure is an
+    /// error dialog.
     pub(super) fn done(self) -> TaskDone {
         match self {
-            Self::Adjust | Self::CreateFolder | Self::Rename | Self::Delete => {
-                TaskDone::LibraryStatus(self.title())
-            }
-            Self::ClearThumbnails => TaskDone::Notice(self.title()),
+            Self::Adjust => TaskDone::LibraryStatus(tr("Adjustments finished")),
+            Self::CreateFolder => TaskDone::LibraryStatus(tr("Folder creation finished")),
+            Self::Rename => TaskDone::LibraryStatus(tr("Renaming finished")),
+            Self::Delete => TaskDone::LibraryStatus(tr("Deletion finished")),
+            Self::Unlink => TaskDone::LibraryStatus(tr("Library")),
+            Self::ClearThumbnails => TaskDone::Notice(tr("Thumbnail cache cleared")),
         }
     }
 }
@@ -1152,6 +1159,8 @@ impl CalibRawApp {
             Box::new(move |app, frame, ctx| finish(app, frame, ctx, result))
         }));
         self.adjustment_job = Some((job, work));
+        // The status the job leaves is its own report (`LibraryJob::done`).
+        self.library.set_status("");
         self.egui_ctx.request_repaint();
     }
 

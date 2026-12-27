@@ -77,7 +77,7 @@ impl LibraryState {
                 Ok(()) => folder,
                 Err(error) => {
                     // The platform still lists from the root's top.
-                    self.status = error;
+                    self.report(error);
                     String::new()
                 }
             }
@@ -114,7 +114,7 @@ impl LibraryState {
             return false;
         }
         if let Err(error) = self.platform.select_library_folder(&folder) {
-            self.status = error;
+            self.report(error);
             return false;
         }
         self.media.folder = folder;

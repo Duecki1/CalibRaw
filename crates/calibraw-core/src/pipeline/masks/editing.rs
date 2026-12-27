@@ -80,13 +80,6 @@ impl MaskStack {
             .get(self.selected_component?)
     }
 
-    pub fn selected_component_mut(&mut self) -> Option<&mut MaskComponent> {
-        let component_index = self.selected_component?;
-        self.selected_mask_mut()?
-            .components
-            .get_mut(component_index)
-    }
-
     pub fn ensure_selection(&mut self) -> Option<(usize, usize)> {
         if self.masks.is_empty() {
             self.selected_mask = None;

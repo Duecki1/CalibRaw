@@ -8,13 +8,11 @@ use std::sync::{Arc, OnceLock};
 mod ai_edit;
 mod area;
 mod brush;
-mod composite;
 mod passes;
 mod scene_color;
 pub use ai_edit::is_ai_edited;
 pub use area::*;
 pub use brush::*;
-pub use composite::*;
 pub use passes::*;
 pub use scene_color::*;
 

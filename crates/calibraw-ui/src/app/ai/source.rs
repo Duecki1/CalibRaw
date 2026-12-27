@@ -274,6 +274,16 @@ impl CalibRawApp {
             .is_some_and(|capture| capture.waiting.contains(&MaskSourceUse::Ranges))
     }
 
+    /// Whether an object prompt waits for the source being captured.
+    pub(super) fn objects_wait_for_mask_source(&self) -> bool {
+        self.masks.source_capture.as_ref().is_some_and(|capture| {
+            capture
+                .waiting
+                .iter()
+                .any(|then| matches!(then, MaskSourceUse::Object(_)))
+        })
+    }
+
     /// Whether `model`'s job waits for the source being captured.
     pub(super) fn generated_mask_waits_for_source(&self, model: AiMaskModel) -> bool {
         self.masks
@@ -518,9 +528,12 @@ impl CalibRawApp {
                     self.ai.people.show_no_chips();
                     mask_error = true;
                 }
+                MaskSourceUse::Object(target) => {
+                    self.drop_unanswered_object_prompt(*target);
+                    mask_error = true;
+                }
                 MaskSourceUse::Generated(_)
                 | MaskSourceUse::People(_)
-                | MaskSourceUse::Object(_)
                 | MaskSourceUse::ObjectStrokes => mask_error = true,
             }
         }

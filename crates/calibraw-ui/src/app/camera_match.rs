@@ -393,7 +393,7 @@ impl CalibRawApp {
         if self.foreground_operation_active() || self.lens_correction_busy() {
             match request {
                 CameraMatchRequest::ByHand => {
-                    self.ui.notice = Some(
+                    self.announce(
                         tr("Finish or cancel the current editing operation first.").to_owned(),
                     );
                 }

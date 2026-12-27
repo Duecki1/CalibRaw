@@ -49,6 +49,7 @@ pub(crate) struct PreferencesState {
     pub(crate) mask_list_corner: crate::performance_settings::MaskListCorner,
     pub(crate) mask_overlay_tint: crate::performance_settings::MaskOverlayTint,
     pub(crate) close_other_cards: bool,
+    pub(crate) close_other_preset_groups: bool,
     /// Library and filmstrip thumbnails show their details card or name
     /// strip without the pointer over them.
     pub(crate) always_show_thumbnail_details: bool,
@@ -176,6 +177,7 @@ pub(crate) struct UiState {
     pub(crate) status: String,
     pub(crate) adaptive_preview_backdrop: egui::Color32,
     pub(crate) notice: Option<String>,
+    pub(in crate::app) announcements: crate::ui::announcements::Announcements,
     pub(crate) error_dialogs: ErrorDialogQueue,
     pub(crate) unsupported_file_dialog: Option<UnsupportedFileDialog>,
     /// The message of the open missing-lens-profile prompt.

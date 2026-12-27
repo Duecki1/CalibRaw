@@ -692,10 +692,12 @@ impl CalibRawApp {
     pub(crate) fn observe_edit_history(&mut self, ctx: &egui::Context) {
         // A run of brush key presses, or a brush drag, makes one step.
         let now = ctx.input(|input| input.time);
-        // A range mask made just now is one step with the source it waits for.
+        // A range mask made just now is one step with the source it waits for, and an
+        // object prompt with its mask. An AI update makes the masks of earlier prompts.
         let interaction_active = edit_history_interaction_active(ctx)
             || self.preview.brush_adjust.holds_history(now)
-            || self.ranges_wait_for_mask_source();
+            || self.ranges_wait_for_mask_source()
+            || (self.ai.update.is_none() && self.object_waits_for_mask());
         self.persistence.history.observe(
             &self.develop.exposure,
             self.develop.geometry,
@@ -941,6 +943,7 @@ impl CalibRawApp {
         // undo or paste.
         self.ai.object_cache = None;
         self.ai.object_pending_target = None;
+        self.ai.objects_waiting.clear();
 
         let restored_source = self.masks.stack.masks.iter().find_map(|mask| {
             mask.components

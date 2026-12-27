@@ -55,9 +55,9 @@ use calibraw_ai::models::remove::{self, spawn_remove, RemoveRequest};
 use calibraw_ai::models::sky::SkyMaskQuality;
 use calibraw_ai::models::subject::{SubjectMaskQuality, SubjectModelPrecision};
 use calibraw_ai::pipeline::{
-    crop_raw, load_raw_embedded_thumbnail, load_raw_file, CfaKind, ExposureParams,
-    GeometryTransform, LoadedRaw, MaskImage, MaskStack, ObjectStroke, PersonPart, RemoveBrushPoint,
-    RemoveBrushStroke, RemoveEditState, RemoveSelection, SceneCamera, SceneDepth,
+    crop_raw, load_raw_embedded_thumbnail, load_raw_file, CfaKind, ExposureParams, LoadedRaw,
+    MaskImage, ObjectStroke, PersonPart, RemoveBrushPoint, RemoveBrushStroke, RemoveEditState,
+    RemoveSelection, SceneCamera, SceneDepth,
 };
 use calibraw_ai::{
     AiConfigChange, AiDownloads, AiJobEvent, AiSessionStatus, CpuReason, ModelFiles, Placement,
@@ -406,9 +406,7 @@ fn remove() {
             device: gpu.device.clone(),
             queue: gpu.queue.clone(),
             raw: Arc::clone(&raw),
-            geometry: GeometryTransform::default(),
             exposure: ExposureParams::default(),
-            masks: MaskStack::default(),
             existing: RemoveEditState::default(),
             selection: RemoveSelection::Brush(brush.clone()),
             opacity: 1.0,

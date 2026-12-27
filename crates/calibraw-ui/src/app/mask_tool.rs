@@ -206,7 +206,7 @@ impl CalibRawApp {
                     let BrushPaint { painted, full } =
                         paint_brush_dabs(geometry, brush_mode, stroke);
                     if full {
-                        self.ui.notice = Some(
+                        self.announce(
                             tr("This brush component is full. Add another brush component to keep painting.")
                                 .to_owned(),
                         );

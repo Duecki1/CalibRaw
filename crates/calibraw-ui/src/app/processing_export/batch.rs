@@ -1013,7 +1013,7 @@ impl CalibRawApp {
         } else if !batch.saved_elsewhere.is_empty() {
             self.report_error(ErrorKind::ExportElsewhere, message);
         } else {
-            self.ui.notice = Some(message);
+            self.announce(message);
         }
         self.export.task = None;
         if batch.location != TaskLocation::CalibRawFolder && succeeded > batch.saved_elsewhere.len()
@@ -1173,7 +1173,7 @@ impl CalibRawApp {
             }
             match result {
                 ExportPublishResult::Published(published) => {
-                    self.ui.notice = Some(tr_fmt(
+                    self.announce(tr_fmt(
                         "Exported to {location}",
                         &[("location", &published.location)],
                     ));
@@ -1184,7 +1184,7 @@ impl CalibRawApp {
                     }
                 }
                 ExportPublishResult::PublishedInstead { published, reason } => {
-                    self.ui.notice = Some(tr_fmt(
+                    self.announce(tr_fmt(
                         "Exported to {location}",
                         &[("location", &published.location)],
                     ));

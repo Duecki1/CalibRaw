@@ -17,7 +17,7 @@ pub(super) fn copy_adjustments(
             let edits = reader.read(&asset);
             (asset, edits)
         },
-        move |app, _, ctx, (asset, edits)| {
+        move |app, _, _, (asset, edits)| {
             let selection = app.preferences.adjustment_copy_settings.into();
             let status = match edits {
                 Ok(edits) if choose => {
@@ -42,7 +42,7 @@ pub(super) fn copy_adjustments(
                     status
                 }
             };
-            report_adjustment_status(app, ctx, status);
+            app.library.report(status);
         },
     );
 }
@@ -69,13 +69,13 @@ pub(super) fn inspect_adjustment_paste(
             }
             (assets, edited_count, failures)
         },
-        |app, frame, ctx, (assets, edited_count, failures)| {
+        |app, frame, _, (assets, edited_count, failures)| {
             if !failures.is_empty() {
                 let status = tr_fmt(
                     "Could not inspect selected adjustments. {details}",
                     &[("details", &failures.join(" · "))],
                 );
-                report_adjustment_status(app, ctx, status);
+                app.library.report(status);
             } else if edited_count > 0 {
                 app.library.adjustment_paste_dialog = Some(LibraryAdjustmentPasteDialog {
                     assets,
@@ -133,7 +133,8 @@ pub(super) fn apply_library_adjustment_paste(
             frame,
         );
     } else {
-        app.library.status = tr("Copy adjustments from an image first.").to_owned();
+        app.library
+            .report(tr("Copy adjustments from an image first."));
     }
 }
 
@@ -152,7 +153,7 @@ pub(super) fn apply_library_preset(
             frame,
         );
     } else {
-        app.library.status = tr("That preset no longer exists.").to_owned();
+        app.library.report(tr("That preset no longer exists."));
     }
 }
 
@@ -259,7 +260,7 @@ pub(super) fn reset_adjustments(
             }
             app.library.clear_selection();
             app.library.refresh(ctx);
-            app.library.status = reset_status(total, changed, &failures);
+            app.library.report(reset_status(total, changed, &failures));
             if let Some(asset) = reopen {
                 match &asset.locator {
                     LibraryLocator::Desktop(path) => {
@@ -327,7 +328,7 @@ pub(crate) fn apply_imported_edit(
         LibraryTransfer::Paste(Box::new(clipboard), AdjustmentPasteMode::Replace),
         frame,
     );
-    app.ui.notice = Some(tr_fmt(
+    app.announce(tr_fmt(
         "The edit was made for {photo}, so it was pasted like copied edits.",
         &[("photo", &photo)],
     ));
@@ -376,10 +377,10 @@ fn restore_imported_edit(
             app.library.refresh(ctx);
             match restored {
                 Ok(()) => {
-                    app.library.status = tr_fmt(
+                    app.library.report(tr_fmt(
                         "Imported the edit of {name}.",
                         &[("name", &asset.display_name)],
-                    );
+                    ));
                 }
                 Err(error) => app.report_error(
                     ErrorKind::EditImport,
@@ -536,46 +537,9 @@ fn finish_library_edit_transfer(
     app.library.clear_selection();
     app.library.refresh(context);
     let status = edit_transfer_status(&verb, completed, total, &failures);
-    if matches!(verb, LibraryEditVerb::PastedAdjustments) {
-        report_adjustment_status(app, context, status);
-    } else {
-        app.library.status = status;
-    }
+    app.library.report(status);
     app.library.ai_mask_refresh_prompt =
         (!ai_refresh.is_empty()).then_some(LibraryAiMaskRefreshPrompt { assets: ai_refresh });
-}
-
-pub(super) fn report_adjustment_status(app: &mut CalibRawApp, ctx: &egui::Context, status: String) {
-    if app.ui.active_tab == crate::app::AppTab::Develop {
-        let until = ctx.input(|input| input.time) + 3.5;
-        app.library.develop_adjustment_feedback = Some((status.clone(), until));
-    }
-    app.library.status = status;
-}
-
-pub(crate) fn show_develop_adjustment_feedback(ui: &mut Ui, app: &mut CalibRawApp) {
-    let Some((message, until)) = &app.library.develop_adjustment_feedback else {
-        return;
-    };
-    let remaining = until - ui.input(|input| input.time);
-    if remaining <= 0.0 {
-        app.library.develop_adjustment_feedback = None;
-        return;
-    }
-    let top = moduwu_design::Metrics::of(ui.ctx()).toolbar_height + 20.0;
-    let width = (ui.ctx().content_rect().width() - 48.0).clamp(1.0, 440.0);
-    egui::Area::new(egui::Id::new("develop-adjustment-feedback"))
-        .order(egui::Order::Foreground)
-        .interactable(false)
-        .anchor(Align2::CENTER_TOP, egui::vec2(0.0, top))
-        .show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_max_width(width);
-                ui.label(message);
-            });
-        });
-    ui.ctx()
-        .request_repaint_after(Duration::from_secs_f64(remaining));
 }
 
 pub(super) fn start_library_ai_mask_refresh_for_assets(

@@ -233,7 +233,7 @@ impl CalibRawApp {
             return;
         };
         if !kind.still_applies(geometry, self.develop.geometry) {
-            self.ui.notice = Some(
+            self.announce(
                 tr("The transform changed while the photo was analysed; try again.").to_owned(),
             );
             return;
@@ -241,7 +241,7 @@ impl CalibRawApp {
         match result {
             Ok(Some(estimate)) => self.apply_auto_geometry(kind, estimate),
             Ok(None) => {
-                self.ui.notice = Some(
+                self.announce(
                     match kind {
                         AutoGeometry::Straighten => {
                             tr("No clear horizon or vertical edges to straighten by.")
@@ -262,7 +262,7 @@ impl CalibRawApp {
         {
             return;
         }
-        self.ui.notice = Some(
+        self.announce(
             match kind {
                 AutoGeometry::Straighten => tr("The photo is already level."),
                 AutoGeometry::Perspective => tr("The photo is already upright."),

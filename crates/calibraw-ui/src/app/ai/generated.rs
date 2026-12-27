@@ -134,8 +134,7 @@ impl CalibRawApp {
         frame: &eframe::Frame,
     ) -> bool {
         if self.foreground_operation_active() {
-            self.ui.notice =
-                Some(tr("Finish or cancel the current editing operation first.").to_owned());
+            self.announce(tr("Finish or cancel the current editing operation first.").to_owned());
             return false;
         }
         if let Some(result) = self.masks.generated_cache(model) {

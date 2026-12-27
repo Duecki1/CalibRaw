@@ -49,6 +49,36 @@ pub(crate) fn format_focal_length(value: f32) -> Option<String> {
     })
 }
 
+/// When the photo was taken, out of its EXIF `dates`, as "2026-12-27 14:32:05" in the
+/// camera's own time. The tags count in the order the Library sorts by: the original
+/// date, the digitized date, then the file's.
+pub(crate) fn format_capture_date(dates: &[(u16, String)]) -> Option<String> {
+    [0x9003, 0x9004, 0x0132].into_iter().find_map(|tag| {
+        dates
+            .iter()
+            .filter(|(candidate, _)| *candidate == tag)
+            .find_map(|(_, value)| exif_date_text(value))
+    })
+}
+
+/// EXIF writes a date as "YYYY:MM:DD HH:MM:SS", with spaces for the digits of an unknown
+/// one (EXIF 2.32, DateTime). Some cameras write zeros for it, or `-` and `T` as separators.
+fn exif_date_text(value: &str) -> Option<String> {
+    let value = value.trim();
+    let date = value.get(..10)?.replace(':', "-");
+    let known = |part: &str| part.parse::<u32>().is_ok_and(|number| number > 0);
+    if date.split('-').filter(|part| known(part)).count() != 3 {
+        return None;
+    }
+    let time = value.get(11..19).filter(|time| {
+        time.split(':').count() == 3 && time.split(':').all(|part| part.parse::<u32>().is_ok())
+    });
+    Some(match time {
+        Some(time) => format!("{date} {time}"),
+        None => date,
+    })
+}
+
 /// A camera or lens name from its make and model, without the make twice
 /// when the model already starts with it.
 pub(crate) fn equipment_name(make: &str, model: &str) -> Option<String> {

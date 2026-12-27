@@ -600,7 +600,7 @@ pub(super) fn mask_kind_tiles(ui: &mut Ui) -> Option<MaskKind> {
 
 /// Every available kind as a tile, with [`FEATURED`] leading two to a row
 /// and larger: the Masks panel of a photo without masks. Their group shows
-/// whole at the Portrait sheet's automatic height. Returns the clicked kind.
+/// at the Portrait sheet's automatic height. Returns the clicked kind.
 pub(super) fn mask_start_tiles(ui: &mut Ui) -> Option<MaskKind> {
     kind_tile_groups(ui, true)
 }

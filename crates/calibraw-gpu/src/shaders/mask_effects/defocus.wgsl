@@ -507,6 +507,14 @@ fn defocus_focus_visible(coc: f32) -> f32 {
 
 // --- The aperture ---
 
+// How much of a disc of radius `edge` covers distance `r` from its centre: 1
+// inside, 0 outside, anti-aliased over ±`half` (above 0). Not a smoothstep with
+// its edges swapped, which SPIR-V leaves undefined (GLSL.std.450 SmoothStep:
+// "poison if edge0 ≥ edge1").
+fn defocus_disc(edge: f32, half: f32, r: f32) -> f32 {
+    return 1.0 - smoothstep(edge - half, edge + half, r);
+}
+
 // How much of the aperture of a source covers offset `u` from it, in its
 // radius, anti-aliased over `edge` radii (one texel), times its brightness
 // there for Bubble. `point` is the source's position from the image centre in
@@ -520,26 +528,26 @@ fn defocus_kernel_with_r(
 ) -> f32 {
     let half = 0.5 * edge;
     if aperture.shape == 0.0 {
-        return smoothstep(1.0 + half, 1.0 - half, r);
+        return defocus_disc(1.0, half, r);
     }
     if aperture.shape == DEFOCUS_SHAPE_BLADES {
         let theta = atan2(u.y, u.x) - aperture.rotation;
         let within = (fract(theta * aperture.inv_sector + 0.5) - 0.5) * aperture.sector;
         let boundary = aperture.apothem / max(cos(within), 0.25);
-        return smoothstep(boundary + half, boundary - half, r);
+        return defocus_disc(boundary, half, r);
     }
-    let disc = smoothstep(1.0 + half, 1.0 - half, r);
+    let disc = defocus_disc(1.0, half, r);
     if aperture.shape == DEFOCUS_SHAPE_BUBBLE {
         let r2 = min(r * r, 1.0);
         return disc * (DEFOCUS_BUBBLE_CENTRE + DEFOCUS_BUBBLE_RIM * r2 * r2 * r2);
     }
     if aperture.shape == DEFOCUS_SHAPE_RING {
-        return disc - smoothstep(DEFOCUS_RING_INNER + half, DEFOCUS_RING_INNER - half, r);
+        return disc - defocus_disc(DEFOCUS_RING_INNER, half, r);
     }
     if aperture.shape == DEFOCUS_SHAPE_CATS_EYE {
         let shift = 0.5 * DEFOCUS_CATS_EYE_SHIFT * point;
-        let a = smoothstep(1.0 + half, 1.0 - half, length(u - shift));
-        let b = smoothstep(1.0 + half, 1.0 - half, length(u + shift));
+        let a = defocus_disc(1.0, half, length(u - shift));
+        let b = defocus_disc(1.0, half, length(u + shift));
         return min(a, b);
     }
     return disc;
@@ -727,7 +735,7 @@ fn defocus_add_pixel(
 // may show of the bin beyond the source's own share, and the centroid. The
 // gather then weighs a source by its aperture alone. The energy is given in
 // units of the nominal disc's area (`scale`), which keeps it near the colour's
-// own range for half floats.
+// own range for half floats; the boost of a bright light may still pass it.
 fn defocus_store_side(
     texel: vec2<i32>,
     layer: u32,
@@ -738,7 +746,8 @@ fn defocus_store_side(
     total: f32,
     scale: f32,
 ) {
-    textureStore(defocus_sources_out, texel, layer, energy * (scale / total));
+    let stored = energy * (scale / total);
+    textureStore(defocus_sources_out, texel, layer, vec4<f32>(Common::finite_light(stored.rgb), stored.w));
     textureStore(
         defocus_sources_out,
         texel,
@@ -1196,7 +1205,7 @@ fn gather_defocus(
             var back_res = 0.0;
             if has_front {
                 if in_nominal {
-                    let disc = smoothstep(nominal_limit, nominal - 0.5, sqrt(dist_sq));
+                    let disc = defocus_disc(nominal, 0.5, sqrt(dist_sq));
                     if disc > 0.0 {
                         area += disc;
                         behind += disc * textureLoad(defocus_sources_tex, clamped, source_layer + 4u, mip);

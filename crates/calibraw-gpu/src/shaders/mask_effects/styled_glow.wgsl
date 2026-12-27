@@ -63,7 +63,7 @@
 // (full-image pixels, y down) turned by −DIRECTION (clockwise-positive, as
 // the streaks), y negated and divided by REACH · the shorter edge. d(u), the signed
 // distance to the shape in shape radii (`styled_glow_shape_distance`), gives
-// the weight K = smoothstep(h, −h − fade, d): h half a gather tap, so the rim
+// the weight K = 1 − smoothstep(−h − fade, h, d): h half a gather tap, so the rim
 // is anti-aliased, fade the SOFTNESS lane, over which the shape brightens
 // from its rim inward. Every shape is mirror-symmetric about its up axis.
 // Each primary's kernel is the shape scaled by Dispersion's factor.
@@ -1163,9 +1163,11 @@ fn styled_glow_shape_distance(u: vec2<f32>, shape: f32, points: f32) -> f32 {
 }
 
 // A shape's weight at signed distance `d`: 1 deeper inside than `fade`, 0
-// outside, its rim anti-aliased over ±`half`.
+// outside, its rim anti-aliased over ±`half` (above 0). Not a smoothstep with
+// its edges swapped, which SPIR-V leaves undefined (GLSL.std.450 SmoothStep:
+// "poison if edge0 ≥ edge1").
 fn styled_glow_shape_weight(d: f32, half: f32, fade: f32) -> f32 {
-    return smoothstep(half, -half - fade, d);
+    return 1.0 - smoothstep(-half - fade, half, d);
 }
 
 fn styled_glow_star_distance_dir(r: f32, dir: vec2<f32>, edge: vec2<f32>, edge_div_len_sq: vec2<f32>) -> f32 {
@@ -1194,7 +1196,7 @@ fn styled_glow_shape_weights_fast(u: vec2<f32>, r2: f32, k: StyledGlowShapeKerne
         let rim = 0.5 * (1.0 - STYLED_GLOW_RING_INNER);
         if k.dispersed {
             let d = abs(r * k.inv_scale - vec3<f32>(mid)) - vec3<f32>(rim);
-            return smoothstep(k.half_scaled, -k.half_scaled - vec3<f32>(k.fade), d);
+            return 1.0 - smoothstep(-k.half_scaled - vec3<f32>(k.fade), k.half_scaled, d);
         }
         return vec3<f32>(styled_glow_shape_weight(abs(r - mid) - rim, k.half_scaled.r, k.fade));
     }
@@ -1204,7 +1206,7 @@ fn styled_glow_shape_weights_fast(u: vec2<f32>, r2: f32, k: StyledGlowShapeKerne
         let proj = r * cos(within);
         if k.dispersed {
             let d = proj * k.inv_scale - vec3<f32>(k.cos_half_sector);
-            return smoothstep(k.half_scaled, -k.half_scaled - vec3<f32>(k.fade), d);
+            return 1.0 - smoothstep(-k.half_scaled - vec3<f32>(k.fade), k.half_scaled, d);
         }
         return vec3<f32>(styled_glow_shape_weight(proj - k.cos_half_sector, k.half_scaled.r, k.fade));
     }
@@ -1227,7 +1229,7 @@ fn styled_glow_shape_weights_fast(u: vec2<f32>, r2: f32, k: StyledGlowShapeKerne
     }
     if k.dispersed {
         let d = r * k.inv_scale - vec3<f32>(1.0);
-        return smoothstep(k.half_scaled, -k.half_scaled - vec3<f32>(k.fade), d);
+        return 1.0 - smoothstep(-k.half_scaled - vec3<f32>(k.fade), k.half_scaled, d);
     }
     return vec3<f32>(styled_glow_shape_weight(r - 1.0, k.half_scaled.r, k.fade));
 }

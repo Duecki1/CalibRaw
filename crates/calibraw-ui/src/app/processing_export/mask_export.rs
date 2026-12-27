@@ -225,7 +225,7 @@ impl CalibRawApp {
         } else {
             "Exported {count} masks to {location}"
         };
-        self.ui.notice = Some(tr_fmt(
+        self.announce(tr_fmt(
             exported,
             &[
                 ("count", &destinations.len()),

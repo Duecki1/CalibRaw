@@ -2,7 +2,8 @@ use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::CfaKind;
 use crate::ui::capture_format::{
-    equipment_name, format_aperture, format_focal_length, format_iso, format_shutter_speed,
+    equipment_name, format_aperture, format_capture_date, format_focal_length, format_iso,
+    format_shutter_speed,
 };
 
 impl Sidebar {
@@ -53,6 +54,11 @@ impl Sidebar {
         });
 
         moduwu_design::titled_section(ui, tr("Capture"), |ui| {
+            optional_metadata_row(
+                ui,
+                "Date",
+                format_capture_date(&raw.capture_metadata.exif_dates),
+            );
             optional_metadata_row(ui, "ISO", format_iso(raw.capture_metadata.iso_speed));
             optional_metadata_row(
                 ui,

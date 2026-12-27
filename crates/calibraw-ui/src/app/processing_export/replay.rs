@@ -252,7 +252,7 @@ impl CalibRawApp {
                                     }
                                 }
                             } else {
-                                self.ui.notice = Some(tr_fmt(
+                                self.announce(tr_fmt(
                                     "Created edit replay {path}",
                                     &[("path", &path.display())],
                                 ));

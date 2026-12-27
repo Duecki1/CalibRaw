@@ -276,6 +276,14 @@ const EDITING: &[Setting] = &[
             app.preferences.close_other_cards = value;
             app.persist_performance_settings();
         }),
+    Setting::switch("close-other-preset-groups", "Close other preset groups when opening a group",
+        "Opening a group in the Presets panel closes the others.",
+        |app| app.preferences.close_other_preset_groups, |app, value| {
+            app.preferences.close_other_preset_groups = value;
+            app.persist_performance_settings();
+        })
+        // A phone's panel shows one group at a time and folds none.
+        .when(|app| app.shell() == crate::ui::layout::Shell::Desktop),
     Setting::view("card-order", "Develop card order", "", Settings::show_develop_card_order),
     Setting::switch("brush-size", "Keep brush size fixed to the image",
         "When enabled, the brush keeps the same image footprint at every zoom level. When disabled, it keeps the same on-screen footprint.",

@@ -117,6 +117,19 @@ pub(crate) struct OutputFinish<'a> {
     _budget: GpuBudgetReservation,
 }
 
+/// The error of a band in which the pass found a pixel that is NaN or infinite. The bands
+/// before it were finished.
+#[derive(Debug)]
+pub(crate) struct NonFiniteOutput;
+
+impl std::fmt::Display for NonFiniteOutput {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("export contains NaN or infinity")
+    }
+}
+
+impl std::error::Error for NonFiniteOutput {}
+
 /// A band's finished rows on their way to the CPU.
 pub(crate) struct PendingFinish {
     read: PendingRead,
@@ -519,10 +532,9 @@ impl ResampledBands for OutputFinish<'_> {
                 let status = bytes
                     .get(status_at..status_at + STATUS_BYTES as usize)
                     .context("export output finishing readback has no status")?;
-                anyhow::ensure!(
-                    status.iter().all(|&byte| byte == 0),
-                    "export contains NaN or infinity"
-                );
+                if status.iter().any(|&byte| byte != 0) {
+                    return Err(NonFiniteOutput.into());
+                }
                 // One thread: on the Pixel 7 Pro, reading on every core took three times as long.
                 Ok(bytes[..row_bytes * pending.rows as usize]
                     .chunks_exact(row_bytes)

@@ -50,7 +50,7 @@ impl CalibRawApp {
         }
         let platform = std::sync::Arc::clone(&self.platform);
         self.start_library_job(
-            LibraryJob::Adjust,
+            LibraryJob::Unlink,
             move || {
                 let unlinked = platform.unlink_folder(&key);
                 (key, unlinked)
@@ -70,6 +70,7 @@ impl CalibRawApp {
                 if app.library.android_root() == key {
                     app.select_android_library_root(String::new());
                 }
+                app.library.set_status(crate::i18n::tr("Folder unlinked"));
             },
         );
     }

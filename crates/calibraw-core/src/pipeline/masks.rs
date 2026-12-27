@@ -1,7 +1,6 @@
 use half::f16;
 use rayon::prelude::*;
 use std::collections::BTreeSet;
-use std::f32::consts::TAU;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 

@@ -31,24 +31,25 @@ impl CalibRawApp {
             return;
         };
         let mut close = false;
-        moduwu_design::Dialog::new("onnx-runtime-restart", "Restart required").show_with_footer(
-            ctx,
-            |ui| {
-                ui.label(&message);
-            },
-            |ui| {
-                close |= moduwu_design::primary_action_button(ui, tr("OK")).clicked();
-                if !close
-                    && moduwu_design::dialog_keyboard_action(
-                        ui,
-                        moduwu_design::DialogKeyboard::CLOSE_ONLY,
-                        false,
-                    ) == moduwu_design::DialogAction::Cancel
-                {
-                    close = true;
-                }
-            },
-        );
+        moduwu_design::Dialog::new("onnx-runtime-restart", tr("Restart required"))
+            .show_with_footer(
+                ctx,
+                |ui| {
+                    ui.label(&message);
+                },
+                |ui| {
+                    close |= moduwu_design::primary_action_button(ui, tr("OK")).clicked();
+                    if !close
+                        && moduwu_design::dialog_keyboard_action(
+                            ui,
+                            moduwu_design::DialogKeyboard::CLOSE_ONLY,
+                            false,
+                        ) == moduwu_design::DialogAction::Cancel
+                    {
+                        close = true;
+                    }
+                },
+            );
         if close {
             self.ui.runtime_restart_prompt = None;
         }

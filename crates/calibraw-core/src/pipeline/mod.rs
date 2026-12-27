@@ -45,7 +45,7 @@ pub use source_corrections::SourceCorrections;
 pub mod source_format;
 mod tiff_loader;
 pub(crate) use tiff_loader::is_tiff_path;
-pub use tiff_loader::DEVELOP_TIFF_SOFTWARE;
+pub use tiff_loader::EXPORT_SOFTWARE;
 pub(crate) use tiff_loader::{dng_decodes_as_in_1_6, tiff_stored_upright};
 pub mod white_balance_presets;
 
@@ -87,7 +87,7 @@ pub use lensfun::{
 };
 pub use mask_region::{mask_region_texture_extent, mask_source_region_uv};
 pub use masks::{
-    effect_lanes, effect_params, effect_places, ellipse_outline_points, export_mask_atlas_edge,
+    effect_lanes, effect_params, effect_places, export_mask_atlas_edge,
     export_mask_atlas_edge_limit, lightness_to_luminance, luminance_range_weight,
     luminance_to_lightness, mask_atlas_edge, object_prompt_coverage, path_outline_points,
     rasterize_brush_dabs, Area, BlurEffectSettings, BokehShape, BrushDab, BrushMode,
@@ -145,8 +145,7 @@ pub use raw_loader::{
     take_dcp_profile_limit_notice,
 };
 pub use remove::{
-    adaptive_remove_dilation, canonical_remove_scene_to_pipeline_scene,
-    composite_patch_into_linear_region, composite_remove_edits_into_linear_region, is_ai_edited,
+    adaptive_remove_dilation, canonical_remove_scene_to_pipeline_scene, is_ai_edited,
     pipeline_scene_to_canonical_remove_scene, pipeline_scene_to_working_rec2020,
     plan_remove_passes, rasterize_remove_brush, remove_model_srgb_to_canonical_scene,
     remove_model_view_gain, remove_scene_to_model_srgb, remove_scene_white_balance,

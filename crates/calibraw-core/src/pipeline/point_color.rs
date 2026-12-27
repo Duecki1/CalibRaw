@@ -116,28 +116,6 @@ impl PointColor {
         hsl_to_srgb(self.sample_hsl)
     }
 
-    pub fn weight_for_hsl(&self, hsl: [f32; 3]) -> f32 {
-        let scale = 0.2 + 1.6 * (self.range.clamp(0.0, 100.0) / 100.0);
-        let hue_offset = hsl[0] - self.sample_hsl[0];
-        let selected_hue = [-1.0_f32, 0.0, 1.0]
-            .into_iter()
-            .map(|turn| self.hue_range.weight((hue_offset + turn) / scale))
-            .fold(0.0, f32::max);
-        let chroma = |hsl: [f32; 3]| (1.0 - (2.0 * hsl[2] - 1.0).abs()) * hsl[1];
-        let colored_target = smoothstep((chroma(self.sample_hsl) - 0.04) / 0.08);
-        let reliable_sample = smoothstep((chroma(hsl) - 0.008) / 0.052);
-        let chroma_weight = 1.0 - colored_target * (1.0 - reliable_sample);
-        let hue_weight = 1.0 - colored_target * (1.0 - selected_hue);
-        hue_weight
-            * self
-                .saturation_range
-                .weight((hsl[1] - self.sample_hsl[1]) / scale)
-            * self
-                .luminance_range
-                .weight((hsl[2] - self.sample_hsl[2]) / scale)
-            * chroma_weight
-    }
-
     pub fn sanitized(mut self) -> Self {
         for value in &mut self.sample_hsl {
             if !value.is_finite() {

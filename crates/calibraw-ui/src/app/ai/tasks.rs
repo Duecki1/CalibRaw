@@ -328,7 +328,12 @@ impl CalibRawApp {
             self.ai.consent = None;
         }
         match feature {
-            AiFeature::Object => self.ai.object_pending_target = None,
+            AiFeature::Object => {
+                self.drop_waiting_objects();
+                if let Some(target) = self.ai.object_pending_target.take() {
+                    self.drop_unanswered_object_prompt(target);
+                }
+            }
             AiFeature::People => self.ai.people.pending.clear(),
             AiFeature::Remove => {
                 self.inpaint.pending_remove = None;
