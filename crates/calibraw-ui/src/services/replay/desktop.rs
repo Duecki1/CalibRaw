@@ -15,7 +15,13 @@ pub(super) struct ReplayFrameWriter {
 }
 
 impl ReplayFrameWriter {
-    pub(super) fn start(path: &Path, width: u32, height: u32) -> Result<Self, String> {
+    /// `for_upload` is as in [`super::video::FrameSink::start`].
+    pub(super) fn start(
+        path: &Path,
+        width: u32,
+        height: u32,
+        for_upload: bool,
+    ) -> Result<Self, String> {
         let ffmpeg = ffmpeg_program();
         let size = format!("{width}x{height}");
         let fps = REPLAY_FPS.to_string();
@@ -35,13 +41,17 @@ impl ReplayFrameWriter {
             .arg(&fps)
             .arg("-i")
             .arg("pipe:0")
-            .arg("-an")
+            .arg("-an");
+        if for_upload {
+            command.args(UPLOAD_COLOUR);
+        }
+        command
             .arg("-c:v")
             .arg("libx264")
             .arg("-preset")
             .arg("medium")
             .arg("-crf")
-            .arg("23")
+            .arg(if for_upload { "18" } else { "23" })
             .arg("-pix_fmt")
             .arg("yuv420p")
             .arg("-movflags")
@@ -123,6 +133,15 @@ impl Drop for ReplayFrameWriter {
         }
     }
 }
+
+/// Converts to BT.709 and says so in the file: players take untagged video of
+/// this size for BT.709, while FFmpeg converts RGB to BT.601 unless told. The
+/// tags are set on the frames, since recent versions of FFmpeg take them from
+/// there rather than from the encoder's options.
+const UPLOAD_COLOUR: [&str; 2] = [
+    "-vf",
+    "scale=out_color_matrix=bt709:out_range=tv,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709",
+];
 
 fn ffmpeg_program() -> OsString {
     std::env::var_os("CALIBRAW_FFMPEG")

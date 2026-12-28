@@ -455,7 +455,7 @@ const EXPORT: &[Group] = &[
         title: "Edit replay",
         help: "",
         settings: &[Setting::form("replay", "Edit replay detail",
-            "Normal replays the edit category by category. Detailed replays every Develop card and every mask on its own, highlighting each mask before it applies.",
+            "Normal replays the edit category by category. Detailed replays every Develop card and every mask on its own, highlighting each mask before it applies. Showcase makes a short vertical video for social apps: it draws each mask over the photo, then shows the finished edit.",
             Settings::show_edit_replay_detail)
             .found_by(&["Video"])],
     },

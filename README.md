@@ -93,7 +93,7 @@ Where more than one graphics API works, such as Direct3D 12 and Vulkan on Window
 - **Fast library browsing:** Generates proxy-based previews and caches thumbnails and display metadata for quicker browsing.
 - **Library organization:** Filter photos by rating, pick/reject flags, color labels, edits, camera, lens, ISO and focal length, and sort by file modification date, filename, file size, rating or flag.
 - **Effects with masks:** Apply depth-based fog and relighting, smoke, light rays, glow, halation, edge glow, neon and lens, motion, radial or tilt-shift blur to the whole photo or inside a mask.
-- **Edit Replay:** Export a 30 FPS MP4 showing your edit step by step for Reels, Shorts or before/after posts.
+- **Edit Replay:** Export a 30 FPS MP4 showing your edit step by step for Reels, Shorts or before/after posts, or a vertical Showcase that draws your masks and then reveals the edit.
 
 ---
 

@@ -1,6 +1,6 @@
 //! Edit replay: renders the photo at each edit stage and encodes a 30 FPS
 //! MP4 that replays the edit category by category, or card by card and mask
-//! by mask ([`ReplayDetail`]).
+//! by mask, or a short vertical video of its masks ([`ReplayDetail`]).
 //!
 //! Blocks its worker thread, which encodes, while a second thread renders the
 //! stages' pictures ahead of it. Progress is reported through a callback and
@@ -11,15 +11,18 @@
 //!   (`reduced`) or, where the GPU has no room for one, tiled exports;
 //! - `highlight`: the area of the mask a stage applies;
 //! - `video`: the timeline, whose frames `frames` composes;
+//! - `showcase`: the Showcase style, for which `drawing` draws the masks;
 //! - `desktop` (FFmpeg) and `android` (the platform codec, MediaCodec on
 //!   Android): the encoders, of which the platform's `VideoEncoder`
 //!   capability picks one.
 
+mod drawing;
 mod frames;
 mod highlight;
 mod plan;
 mod progress;
 mod reduced;
+mod showcase;
 mod stills;
 mod video;
 
@@ -34,10 +37,11 @@ use crate::pipeline::{
 use crate::platform::{Platform, VideoEncoder};
 use calibraw_core::file_ops::{replace_file, staging_directory, sync_parent_directory};
 use calibraw_gpu::wgpu;
-use frames::replay_canvas_dimensions;
+use frames::{replay_canvas_dimensions, Canvas, Framing};
 pub(crate) use plan::ReplayDetail;
 use plan::{replay_stage_plan, ReplayRenderState, ReplayStage};
 use progress::ProgressTracker;
+use showcase::encode_showcase;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -120,11 +124,6 @@ fn video_canvas(request: &ReplayRequest, geometry: GeometryTransform) -> [u32; 2
 /// Renders and encodes the replay of `request` and publishes it at
 /// `destination`, replacing an existing file only once encoding succeeded.
 /// Blocks; call it from a worker thread.
-///
-/// The stages' pictures render while earlier frames are encoded, at most
-/// [`PICTURES_AHEAD`] waiting, so only a few are held at once, however many
-/// stages there are. A failure sets `cancellation` too, which stops the
-/// picture still rendering.
 pub(crate) fn render_edit_replay(
     request: ReplayRequest,
     destination: PathBuf,
@@ -134,10 +133,6 @@ pub(crate) fn render_edit_replay(
     if request.platform.caps().video_encoder == VideoEncoder::Ffmpeg {
         ensure_ffmpeg_available()?;
     }
-    let original_state = ReplayRenderState::original(request.original_exposure);
-    let final_state = ReplayRenderState::final_edit(&request);
-    let stages = replay_stage_plan(&request);
-    let canvas = video_canvas(&request, final_state.geometry);
     let directory = destination
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -155,6 +150,53 @@ pub(crate) fn render_edit_replay(
         })?
         .into_temp_path();
 
+    if request.detail == ReplayDetail::Showcase {
+        encode_showcase(
+            &request,
+            temporary.as_ref(),
+            staging_dir,
+            cancellation,
+            progress,
+        )?;
+    } else {
+        encode_stages(
+            &request,
+            temporary.as_ref(),
+            staging_dir,
+            cancellation,
+            progress,
+        )?;
+    }
+    ensure_not_cancelled(cancellation)?;
+    replace_file(temporary.as_ref(), &destination).map_err(|error| {
+        tr_fmt(
+            "Could not publish replay {destination}: {error}",
+            &[("destination", &destination.display()), ("error", &error)],
+        )
+    })?;
+    let _ = sync_parent_directory(directory);
+    // The file is no longer at its temporary path.
+    let _ = temporary.keep();
+    Ok(destination)
+}
+
+/// Encodes the stages of `request` into the file at `path`.
+///
+/// The stages' pictures render while earlier frames are encoded, at most
+/// [`PICTURES_AHEAD`] waiting, so only a few are held at once, however many
+/// stages there are. A failure sets `cancellation` too, which stops the
+/// picture still rendering.
+fn encode_stages(
+    request: &ReplayRequest,
+    path: &Path,
+    staging_dir: PathBuf,
+    cancellation: &AtomicBool,
+    progress: &mut (dyn FnMut(ReplayProgress) + Send),
+) -> Result<(), ReplayError> {
+    let original_state = ReplayRenderState::original(request.original_exposure);
+    let final_state = ReplayRenderState::final_edit(request);
+    let stages = replay_stage_plan(request);
+    let canvas = video_canvas(request, final_state.geometry);
     // The original, the final edit and each stage that is not yet the latter.
     let stills = 2 + stages
         .iter()
@@ -162,8 +204,11 @@ pub(crate) fn render_edit_replay(
         .count();
     let progress = ProgressTracker::new(progress, stills, total_replay_frames(&stages) as usize);
     let mut renderer = StillRenderer::new(
-        &request,
-        canvas,
+        request,
+        Canvas {
+            size: canvas,
+            framing: Framing::Whole,
+        },
         staging_dir,
         cancellation,
         &progress,
@@ -181,15 +226,8 @@ pub(crate) fn render_edit_replay(
         picture: renderer.render(tr("final edit"), &final_state)?,
     };
     let original = renderer.render(tr("original"), &original_state)?;
-    // Declared after `temporary`, so an error drops (and stops) the encoder
-    // before the unfinished file is removed.
-    let mut encoder = ReplayEncoder::start(
-        &*request.platform,
-        temporary.as_ref(),
-        canvas,
-        cancellation,
-        &progress,
-    )?;
+    let mut encoder =
+        ReplayEncoder::start(&*request.platform, path, canvas, cancellation, &progress)?;
     encode_while_rendering(
         &mut encoder,
         renderer,
@@ -199,18 +237,7 @@ pub(crate) fn render_edit_replay(
         cancellation,
     )?;
     ensure_not_cancelled(cancellation)?;
-    encoder.finish()?;
-    ensure_not_cancelled(cancellation)?;
-    replace_file(temporary.as_ref(), &destination).map_err(|error| {
-        tr_fmt(
-            "Could not publish replay {destination}: {error}",
-            &[("destination", &destination.display()), ("error", &error)],
-        )
-    })?;
-    let _ = sync_parent_directory(directory);
-    // The file is no longer at its temporary path.
-    let _ = temporary.keep();
-    Ok(destination)
+    encoder.finish()
 }
 
 /// Encodes the replay on this thread while `renderer` renders the pictures of

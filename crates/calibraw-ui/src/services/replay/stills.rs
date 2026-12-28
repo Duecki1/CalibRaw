@@ -7,7 +7,7 @@
 //! that render fails, the states render through the tiled export instead,
 //! which needs less GPU memory and far more time.
 
-use super::frames::{fit_to_canvas, fitted_rect};
+use super::frames::{fit_to_canvas, Canvas, PhotoRect};
 use super::highlight::mask_highlight;
 use super::plan::{ReplayRenderState, ReplayStage};
 use super::progress::{ProgressTracker, StillCost};
@@ -46,10 +46,10 @@ pub(super) struct FinalPicture<'a> {
     pub(super) picture: Picture,
 }
 
-/// Renders the pictures of `request` for a video frame of `canvas` pixels.
+/// Renders the pictures of `request` for the video frame `canvas`.
 pub(super) struct StillRenderer<'a> {
     request: &'a ReplayRequest,
-    canvas: [u32; 2],
+    canvas: Canvas,
     /// Where an export stages what does not fit in memory.
     staging_dir: PathBuf,
     cancellation: &'a AtomicBool,
@@ -63,7 +63,7 @@ impl<'a> StillRenderer<'a> {
     /// every state.
     pub(super) fn new(
         request: &'a ReplayRequest,
-        canvas: [u32; 2],
+        canvas: Canvas,
         staging_dir: PathBuf,
         cancellation: &'a AtomicBool,
         progress: &'a ProgressTracker<'a>,
@@ -140,7 +140,7 @@ impl<'a> StillRenderer<'a> {
 
     /// The photo at `state` exported at the size the video shows it.
     fn export(&self, label: &str, state: &ReplayRenderState) -> Result<RawThumbnail, ReplayError> {
-        let [_, _, width, height] = self.photo_rect(state.geometry);
+        let [width, height] = self.photo_rect(state.geometry).size;
         let still = render_export_still(
             &StillExportJob {
                 device: &self.request.device,
@@ -197,21 +197,19 @@ impl<'a> StillRenderer<'a> {
     /// the highlight fits both.
     fn highlight(&self, stage: &ReplayStage) -> Option<Vec<u8>> {
         let index = stage.highlight?;
-        let [canvas_width, canvas_height] = self.canvas;
         Some(mask_highlight(
             &stage.state.masks,
             index,
             &self.request.raw,
             stage.state.geometry,
             self.photo_rect(stage.state.geometry),
-            canvas_width,
-            canvas_height,
+            self.canvas.size,
         ))
     }
 
     /// Where the frame shows the photo with `geometry`.
-    fn photo_rect(&self, geometry: GeometryTransform) -> [u32; 4] {
-        fitted_rect(cropped_size(&self.request.raw, geometry), self.canvas)
+    fn photo_rect(&self, geometry: GeometryTransform) -> PhotoRect {
+        self.canvas.place(cropped_size(&self.request.raw, geometry))
     }
 }
 
@@ -243,13 +241,13 @@ impl ReducedEdges {
     /// tightest crop decides.
     fn for_geometries(
         raw: &LoadedRaw,
-        canvas: [u32; 2],
+        canvas: Canvas,
         geometries: impl Iterator<Item = GeometryTransform>,
     ) -> Self {
         let scale = geometries
             .map(|geometry| {
                 let size = cropped_size(raw, geometry);
-                let [_, _, shown_width, _] = fitted_rect(size, canvas);
+                let [shown_width, _] = canvas.place(size).size;
                 f64::from(shown_width) / f64::from(size[0].max(1))
             })
             .fold(0.0, f64::max);
