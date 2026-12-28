@@ -27,7 +27,7 @@ use std::time::UNIX_EPOCH;
 pub const CACHE_SUFFIX: &str = ".calibraw-folder-metadata.json";
 /// Bump when display-metadata extraction or the stored sidecar summary
 /// changes, so stored values are re-read.
-const CACHE_VERSION: u32 = 4;
+const CACHE_VERSION: u32 = 5;
 const MAX_CACHE_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Identifies one version of a file's contents for cache validation.
@@ -131,6 +131,10 @@ struct CachedEntry {
     shutter_seconds: f32,
     focal_length: f32,
     taken_seconds: u64,
+    camera_make: String,
+    camera_model: String,
+    lens_make: String,
+    lens_model: String,
 }
 
 impl CachedEntry {
@@ -142,6 +146,10 @@ impl CachedEntry {
             shutter_seconds,
             focal_length,
             taken_seconds,
+            camera_make,
+            camera_model,
+            lens_make,
+            lens_model,
         } = metadata;
         // JSON has no non-finite numbers; such values are simply not cached.
         [aperture, iso_speed, shutter_seconds, focal_length]
@@ -155,6 +163,10 @@ impl CachedEntry {
                 shutter_seconds,
                 focal_length,
                 taken_seconds,
+                camera_make,
+                camera_model,
+                lens_make,
+                lens_model,
             })
     }
 
@@ -166,6 +178,10 @@ impl CachedEntry {
             shutter_seconds: self.shutter_seconds,
             focal_length: self.focal_length,
             taken_seconds: self.taken_seconds,
+            camera_make: self.camera_make.clone(),
+            camera_model: self.camera_model.clone(),
+            lens_make: self.lens_make.clone(),
+            lens_model: self.lens_model.clone(),
         }
     }
 }
@@ -334,7 +350,7 @@ impl FolderDisplayMetadataCache {
                 |entry| entry.sources == *sources,
                 &mut self.changed,
             )
-            .map(|entry| entry.review)
+            .map(|entry| entry.review.clone())
     }
 
     /// Records the review the XMP of `file_name` records, read from `sources`.

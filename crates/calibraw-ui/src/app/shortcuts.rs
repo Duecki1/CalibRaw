@@ -23,7 +23,7 @@
 
 use crate::i18n::tr;
 use crate::platform::KeyboardLayout;
-use crate::sidecar::PhotoFlag;
+use crate::sidecar::{ColorLabel, PhotoFlag};
 use crate::ui::library::ReviewChange;
 use eframe::egui;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -93,7 +93,7 @@ impl ShortcutGroup {
             Self::Zoom => tr("Zoom"),
             Self::Brush => tr("Brushes"),
             Self::Library => tr("Library"),
-            Self::Review => tr("Rating and flags"),
+            Self::Review => tr("Rating, flags and labels"),
         }
     }
 }
@@ -187,11 +187,17 @@ pub(crate) enum ShortcutAction {
     Reject,
     Unflag,
     TogglePick,
+    LabelRed,
+    LabelYellow,
+    LabelGreen,
+    LabelBlue,
+    LabelPurple,
+    ClearLabel,
 }
 
 impl ShortcutAction {
     /// Every action, in the order the settings list them.
-    pub(crate) const ALL: [Self; 52] = [
+    pub(crate) const ALL: [Self; 58] = [
         Self::Undo,
         Self::Redo,
         Self::SaveEdits,
@@ -244,6 +250,12 @@ impl ShortcutAction {
         Self::Reject,
         Self::Unflag,
         Self::TogglePick,
+        Self::LabelRed,
+        Self::LabelYellow,
+        Self::LabelGreen,
+        Self::LabelBlue,
+        Self::LabelPurple,
+        Self::ClearLabel,
     ];
 
     /// The brush actions, which work while a brush is in use.
@@ -254,8 +266,9 @@ impl ShortcutAction {
         Self::BrushMoreFeather,
     ];
 
-    /// The rating and flag actions, which Library and Develop both handle.
-    pub(crate) const REVIEW: [Self; 12] = [
+    /// The rating, flag and label actions, which Library and Develop both
+    /// handle.
+    pub(crate) const REVIEW: [Self; 18] = [
         Self::ClearRating,
         Self::Rate1,
         Self::Rate2,
@@ -268,6 +281,12 @@ impl ShortcutAction {
         Self::Reject,
         Self::Unflag,
         Self::TogglePick,
+        Self::LabelRed,
+        Self::LabelYellow,
+        Self::LabelGreen,
+        Self::LabelBlue,
+        Self::LabelPurple,
+        Self::ClearLabel,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -326,6 +345,12 @@ impl ShortcutAction {
             Self::Reject => tr("Reject"),
             Self::Unflag => tr("Unflag"),
             Self::TogglePick => tr("Switch between picked and unflagged"),
+            Self::LabelRed => tr("Label red"),
+            Self::LabelYellow => tr("Label yellow"),
+            Self::LabelGreen => tr("Label green"),
+            Self::LabelBlue => tr("Label blue"),
+            Self::LabelPurple => tr("Label purple"),
+            Self::ClearLabel => tr("Clear the color label"),
         }
     }
 
@@ -379,7 +404,13 @@ impl ShortcutAction {
             | Self::Pick
             | Self::Reject
             | Self::Unflag
-            | Self::TogglePick => ShortcutGroup::Review,
+            | Self::TogglePick
+            | Self::LabelRed
+            | Self::LabelYellow
+            | Self::LabelGreen
+            | Self::LabelBlue
+            | Self::LabelPurple
+            | Self::ClearLabel => ShortcutGroup::Review,
         }
     }
 
@@ -405,19 +436,19 @@ impl ShortcutAction {
         }
     }
 
-    /// A rating or flag action: bound to plain keys, with Shift opening the
-    /// next photo.
+    /// A rating, flag or label action: bound to plain keys, with Shift
+    /// opening the next photo.
     pub(crate) const fn is_review(self) -> bool {
         matches!(self.group(), ShortcutGroup::Review)
     }
 
     /// A key of this action that is not a letter also matches by position.
-    /// Rating and flag keys are matched by [`Shortcuts::take_review`].
+    /// Review keys are matched by [`Shortcuts::take_review`].
     const fn matches_by_position(self) -> bool {
         matches!(self.group(), ShortcutGroup::Brush | ShortcutGroup::Review)
     }
 
-    /// The review change of a rating or flag action.
+    /// The review change of a rating, flag or label action.
     pub(crate) const fn review_change(self) -> Option<ReviewChange> {
         Some(match self {
             Self::ClearRating => ReviewChange::Rating(0),
@@ -432,6 +463,12 @@ impl ShortcutAction {
             Self::Reject => ReviewChange::Flag(PhotoFlag::Rejected),
             Self::Unflag => ReviewChange::Flag(PhotoFlag::Unflagged),
             Self::TogglePick => ReviewChange::TogglePick,
+            Self::LabelRed => ReviewChange::Label(ColorLabel::Red),
+            Self::LabelYellow => ReviewChange::Label(ColorLabel::Yellow),
+            Self::LabelGreen => ReviewChange::Label(ColorLabel::Green),
+            Self::LabelBlue => ReviewChange::Label(ColorLabel::Blue),
+            Self::LabelPurple => ReviewChange::Label(ColorLabel::Purple),
+            Self::ClearLabel => ReviewChange::Label(ColorLabel::None),
             _ => return None,
         })
     }
@@ -570,6 +607,12 @@ impl ShortcutAction {
             Self::Reject => &const { [KeyBinding::plain(Key::X)] },
             Self::Unflag => &const { [KeyBinding::plain(Key::U)] },
             Self::TogglePick => &const { [KeyBinding::plain(Key::Backtick)] },
+            // Lightroom's label keys, which leave purple without one.
+            Self::LabelRed => &const { [KeyBinding::plain(Key::Num6)] },
+            Self::LabelYellow => &const { [KeyBinding::plain(Key::Num7)] },
+            Self::LabelGreen => &const { [KeyBinding::plain(Key::Num8)] },
+            Self::LabelBlue => &const { [KeyBinding::plain(Key::Num9)] },
+            Self::LabelPurple | Self::ClearLabel => &[],
         }
     }
 
@@ -628,6 +671,12 @@ impl ShortcutAction {
             Self::Reject => "reject",
             Self::Unflag => "unflag",
             Self::TogglePick => "toggle_pick",
+            Self::LabelRed => "label_red",
+            Self::LabelYellow => "label_yellow",
+            Self::LabelGreen => "label_green",
+            Self::LabelBlue => "label_blue",
+            Self::LabelPurple => "label_purple",
+            Self::ClearLabel => "clear_label",
         }
     }
 
@@ -858,7 +907,7 @@ impl KeyBinding {
         trigger && press.modifiers.matches_logically(self.modifiers())
     }
 
-    /// Whether `press` is this rating or flag binding, with or without
+    /// Whether `press` is this review binding, with or without
     /// Shift. A key that is not a letter also matches by position.
     fn matches_review(self, press: &Press) -> bool {
         if press.repeat || press.modifiers.command || press.modifiers.ctrl || press.modifiers.alt {
@@ -986,7 +1035,7 @@ fn key_label(key: egui::Key) -> &'static str {
 pub(crate) enum BindingRefusal {
     /// The key belongs to a control that cannot be changed.
     Reserved,
-    /// Rating and flag keys take no Ctrl, Cmd or Alt.
+    /// Rating, flag and label keys take no Ctrl, Cmd or Alt.
     ReviewNeedsPlainKey,
 }
 
@@ -994,7 +1043,9 @@ impl BindingRefusal {
     pub(crate) fn message(self) -> &'static str {
         match self {
             Self::Reserved => tr("That key is used by a control that cannot be changed."),
-            Self::ReviewNeedsPlainKey => tr("Rating and flag keys work without Ctrl, Cmd or Alt."),
+            Self::ReviewNeedsPlainKey => {
+                tr("Rating, flag and label keys work without Ctrl, Cmd or Alt.")
+            }
         }
     }
 }
@@ -1040,7 +1091,7 @@ fn reserved(binding: KeyBinding, scope: Scope) -> bool {
 }
 
 /// Whether `a` bound to `a_action` and `b` bound to `b_action` would answer
-/// the same press. A rating or flag binding also takes the press with Shift.
+/// the same press. A review binding also takes the press with Shift.
 fn collide(
     a_action: ShortcutAction,
     a: KeyBinding,
@@ -1109,7 +1160,7 @@ impl Shortcuts {
             if binding.command || binding.alt {
                 return Err(BindingRefusal::ReviewNeedsPlainKey);
             }
-            // Shift is how a rating or flag key opens the next photo.
+            // Shift is how a review key opens the next photo.
             binding.shift = false;
         }
         if reserved(binding, action.scope()) {
@@ -1259,7 +1310,7 @@ impl Shortcuts {
             })
     }
 
-    /// Takes this frame's first rating or flag press: its action, and
+    /// Takes this frame's first review press: its action, and
     /// whether Shift was held.
     pub(crate) fn take_review(
         &self,

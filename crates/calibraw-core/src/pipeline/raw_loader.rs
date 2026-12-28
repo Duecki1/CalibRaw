@@ -295,7 +295,7 @@ pub struct CaptureMetadata {
 
 /// Lightweight metadata available after identifying a RAW, without unpacking
 /// its full pixel payload.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RawDisplayMetadata {
     pub aperture: f32,
     pub dimensions: [u32; 2],
@@ -306,6 +306,12 @@ pub struct RawDisplayMetadata {
     /// file carries no readable capture date. The newest/oldest library sorts
     /// order by this, falling back to the file's own date.
     pub taken_seconds: u64,
+    /// The camera and lens as a full load names them
+    /// ([`LoadedRaw::camera_make`]); empty where the file names none.
+    pub camera_make: String,
+    pub camera_model: String,
+    pub lens_make: String,
+    pub lens_model: String,
 }
 
 /// The date a photo was taken, in seconds since the Unix epoch, out of the

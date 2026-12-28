@@ -201,6 +201,10 @@ impl ExifSummary {
             shutter_seconds: self.capture.shutter_seconds,
             focal_length: self.focal_length,
             taken_seconds: super::raw_loader::taken_seconds(&self.capture.exif_dates),
+            camera_make: self.camera_make.clone(),
+            camera_model: self.camera_model.clone(),
+            lens_make: self.lens_make.clone(),
+            lens_model: self.lens_model.clone(),
         }
     }
 

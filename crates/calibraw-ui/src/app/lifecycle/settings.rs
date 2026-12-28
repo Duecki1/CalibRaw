@@ -283,7 +283,7 @@ impl CalibRawApp {
             return;
         }
         self.settle_library_review_saves();
-        self.preferences.xmp_review = settings;
+        self.preferences.xmp_review = settings.clone();
         crate::sidecar::xmp_review::set_xmp_review_settings(settings);
         self.persist_performance_settings();
         if let Some(crate::sidecar::SidecarTarget::Desktop(photo)) =
@@ -851,6 +851,7 @@ impl CalibRawApp {
             hdd_mode: self.preferences.hdd_mode,
             xmp_review_sync: self.preferences.xmp_review.sync,
             xmp_sidecar_name: self.preferences.xmp_review.sidecar_name,
+            xmp_label_names: self.preferences.xmp_review.label_names.clone(),
             camera_profile_mode: self.preferences.camera_profile_mode,
             camera_profile_folder: self.preferences.camera_profile_folder.clone(),
             camera_profile_folder_label: self.preferences.camera_profile_folder_label.clone(),

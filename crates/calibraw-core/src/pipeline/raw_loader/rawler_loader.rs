@@ -24,6 +24,7 @@ use rawler::decoders::{
 use rawler::formats::tiff::{CompressionMethod, Entry, PhotometricInterpretation, Value, IFD};
 use rawler::imgop::develop::RawDevelop;
 use rawler::imgop::xyz::{FlatColorMatrix, Illuminant};
+use rawler::lens::LensDescription;
 use rawler::rawimage::{RawImage, RawImageData, RawPhotometricInterpretation};
 use rawler::rawsource::RawSource;
 use rawler::tags::{DngTag, TiffCommonTag};
@@ -772,15 +773,17 @@ fn record_pentax_dng_lens(loaded: &mut LoadedRaw, root: &IFD) {
     if !loaded.makernote_lens_model.is_empty() {
         return;
     }
-    let name = root
-        .get_entry(DngTag::DNGPrivateData)
-        .and_then(|entry| match &entry.value {
-            Value::Byte(data) | Value::Undefined(data) => {
-                super::makernote_lens::from_pentax_dng_private_data(data, loaded.focal_length)
-            }
-            _ => None,
-        });
-    super::makernote_lens::record(loaded, name);
+    let lens = pentax_dng_lens(root, loaded.focal_length);
+    super::makernote_lens::record(loaded, lens);
+}
+
+fn pentax_dng_lens(root: &IFD, focal_length: f32) -> Option<&'static LensDescription> {
+    match &root.get_entry(DngTag::DNGPrivateData)?.value {
+        Value::Byte(data) | Value::Undefined(data) => {
+            super::makernote_lens::from_pentax_dng_private_data(data, focal_length)
+        }
+        _ => None,
+    }
 }
 
 fn metadata(decoder: &dyn Decoder, source: &RawSource) -> RawMetadata {
@@ -1418,7 +1421,16 @@ pub(super) fn load_raw_display_metadata(path: &Path) -> Result<RawDisplayMetadat
             .decoder
             .raw_metadata(&input.source, &RawDecodeParams::default())
             .unwrap_or_default();
-        Ok(RawDisplayMetadata {
+        // As Rawler names the camera of a full decode, from the same directory.
+        let camera = |tag| {
+            input
+                .root
+                .get_entry(tag)
+                .and_then(|entry| entry.as_string())
+                .cloned()
+                .unwrap_or_default()
+        };
+        let mut metadata = RawDisplayMetadata {
             dimensions: input.geometry.dimensions(),
             aperture: positive(md.exif.fnumber),
             focal_length: positive(md.exif.focal_length),
@@ -1442,7 +1454,14 @@ pub(super) fn load_raw_display_metadata(path: &Path) -> Result<RawDisplayMetadat
             })
             .find(|seconds| *seconds != 0)
             .unwrap_or(0),
-        })
+            camera_make: camera(TiffCommonTag::Make),
+            camera_model: camera(TiffCommonTag::Model),
+            lens_make: md.exif.lens_make.unwrap_or_default(),
+            lens_model: md.exif.lens_model.unwrap_or_default(),
+        };
+        let lens = pentax_dng_lens(&input.root, metadata.focal_length);
+        super::makernote_lens::record_display(&mut metadata, lens);
+        Ok(metadata)
     })
 }
 

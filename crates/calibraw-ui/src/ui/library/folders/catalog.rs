@@ -299,7 +299,7 @@ pub(in crate::ui::library) fn scan_folder_with_limit(
             stamp.and_then(|stamp| deferred_metadata.cache_mut(slot).get(&file_name, stamp));
         let copies = copies.collect::<Vec<_>>();
         for mut version in std::iter::once(asset).chain(copies) {
-            match cached {
+            match &cached {
                 Some(metadata) => {
                     apply_display_metadata(&mut version, metadata);
                 }

@@ -8,12 +8,13 @@
 //! - `preset/*.json`: native presets.
 //! - `xmp/*.xmp`: Lightroom and Camera Raw presets, with the warnings the
 //!   import shows.
-//! - `review/*.xmp`, `review/*.jpg`, `review/*.tif`: ratings in XMP, read with
-//!   XMP sync on. An XMP file is the sidecar of a RAW named after it, an
-//!   image carries its packet embedded. `saved` holds the XMP sidecar after
-//!   saving each of two reviews, `read_back` the review then read.
+//! - `review/*.xmp`, `review/*.jpg`, `review/*.tif`: ratings, flags and color
+//!   labels in XMP, read with XMP sync on and red and green renamed
+//!   ([`use_xmp_reviews`]). An XMP file is the sidecar of a RAW named after
+//!   it, an image carries its packet embedded. `saved` holds the XMP sidecar
+//!   after saving each of three reviews, `read_back` the review then read.
 //! - `export/*.json`: the XMP packet an export embeds for a `review` (or
-//!   none) and the AI-edit mark when `ai_edited`.
+//!   none) and the AI-edit mark when `ai_edited`, with the same label names.
 //! - `edit/*.calibraw-edit`: edit files as the library's Import edit reads
 //!   them: the photo, the LUT and fonts they carry (by size) and those they
 //!   lack, and their sidecar read as a `sidecar` fixture is.
@@ -34,9 +35,9 @@ use calibraw_core::presets::Preset;
 use calibraw_core::sidecar;
 use calibraw_core::sidecar::package::EditPackage;
 use calibraw_core::sidecar::xmp_review::{
-    set_xmp_review_settings, XmpReviewSettings, XmpReviewSync, XmpSidecarName,
+    set_xmp_review_settings, LabelNames, XmpReviewSettings, XmpReviewSync, XmpSidecarName,
 };
-use calibraw_core::sidecar::{PhotoFile, PhotoFlag, PhotoReview};
+use calibraw_core::sidecar::{ColorLabel, PhotoFile, PhotoFlag, PhotoReview};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Cursor;
@@ -175,11 +176,20 @@ fn read_xmp(path: &Path) -> Result<Value, String> {
     Ok(json!({ "warnings": import.warnings, "saved": parse(&saved) }))
 }
 
-fn read_review(path: &Path) -> Result<Value, String> {
+/// Turns XMP sync on, with names for two labels as a user might give them.
+fn use_xmp_reviews() {
+    let mut label_names = LabelNames::default();
+    label_names.set_custom(ColorLabel::Red, "Rot");
+    label_names.set_custom(ColorLabel::Green, "Grün & gut");
     set_xmp_review_settings(XmpReviewSettings {
         sync: XmpReviewSync::ReadWrite,
         sidecar_name: XmpSidecarName::WithExtension,
+        label_names,
     });
+}
+
+fn read_review(path: &Path) -> Result<Value, String> {
+    use_xmp_reviews();
     let read = sidecar::load_photo_review(&PhotoFile::original(review_photo(path)))
         .map_err(|error| error.to_string())?;
     let mut saved = serde_json::Map::new();
@@ -189,13 +199,21 @@ fn read_review(path: &Path) -> Result<Value, String> {
             PhotoReview {
                 flag: PhotoFlag::Picked,
                 rating: 2,
+                ..PhotoReview::default()
             },
         ),
         (
             "rejected",
             PhotoReview {
                 flag: PhotoFlag::Rejected,
-                rating: 0,
+                ..PhotoReview::default()
+            },
+        ),
+        (
+            "green",
+            PhotoReview {
+                label: ColorLabel::Green,
+                ..PhotoReview::default()
             },
         ),
     ];
@@ -226,6 +244,7 @@ fn read_export(path: &Path) -> Result<Value, String> {
         review: Option<PhotoReview>,
         ai_edited: bool,
     }
+    use_xmp_reviews();
     let case: ExportCase =
         serde_json::from_slice(&fs::read(path).unwrap()).map_err(|error| error.to_string())?;
     let packet = sidecar::xmp_review::export_packet(case.review, case.ai_edited);

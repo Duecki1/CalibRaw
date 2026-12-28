@@ -381,6 +381,7 @@ impl Settings {
     fn show_settings_dialogs(ctx: &egui::Context, app: &mut CalibRawApp) {
         Self::show_develop_card_order_dialog(ctx, app);
         Self::show_editors_dialog(ctx, app);
+        Self::show_label_names_dialog(ctx, app);
         if app.luts.is_available() || app.luts.failure().is_some() {
             Self::show_lut_library_dialog(ctx, app);
             Self::show_lut_rename_dialog(ctx, app);

@@ -413,7 +413,7 @@ fn show_sort_filter_button(ui: &mut Ui, app: &mut CalibRawApp) {
         ui,
         &mut sort,
         &mut filter,
-        &|| app.library.photo_days(),
+        &|equipment| app.library.equipment_names(equipment),
         &mut stack,
         SortFilterButton::Icon(&mut view),
     );
@@ -603,7 +603,7 @@ fn show_header_controls(
             ui,
             &mut sort,
             &mut filter,
-            &|| app.library.photo_days(),
+            &|equipment| app.library.equipment_names(equipment),
             &mut stack,
             SortFilterButton::Labelled,
         );

@@ -328,17 +328,15 @@ impl LibraryState {
             .collect()
     }
 
-    /// The days the photos were taken on, for the date filter to offer. A day
-    /// can repeat, but not for photos in a row, which sorting by date makes
-    /// of most repeats.
-    pub(super) fn photo_days(&self) -> Vec<jiff::civil::Date> {
-        let mut days: Vec<_> = self
+    /// The cameras or lenses the photos name, for their filter to offer;
+    /// `None` when some name none.
+    pub(super) fn equipment_names(&self, equipment: Equipment) -> BTreeSet<Option<String>> {
+        let names: BTreeSet<_> = self
             .entries
             .iter()
-            .filter_map(|entry| entry.asset.metadata.day)
+            .map(|entry| equipment.of(&entry.asset.metadata))
             .collect();
-        days.dedup();
-        days
+        names.into_iter().cloned().collect()
     }
 
     /// The photo before or after `asset` in the library grid's order, which

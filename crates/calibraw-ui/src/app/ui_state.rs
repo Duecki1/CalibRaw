@@ -119,6 +119,8 @@ pub(crate) enum SettingsDialog {
     Luts,
     /// The editors Edit In offers.
     Editors,
+    /// What XMP files call the color labels.
+    LabelNames,
 }
 
 /// Standalone Settings destinations. The phone category list has no page
@@ -206,6 +208,9 @@ pub(crate) struct UiState {
     pub(crate) shortcut_feedback: Option<(crate::app::ShortcutAction, String)>,
     /// The Settings dialog that is open, shown while Settings is.
     pub(crate) settings_dialog: Option<SettingsDialog>,
+    /// The names being typed in [`SettingsDialog::LabelNames`], in the order
+    /// of `ColorLabel::COLORS`.
+    pub(crate) label_name_drafts: [String; 5],
     pub(crate) thumbnail_cache_size: Option<Result<u64, String>>,
     pub(crate) thumbnail_cache_size_receiver: Option<mpsc::Receiver<Result<u64, String>>>,
     /// The editors installed here, found once Settings first shows Edit In.

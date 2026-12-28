@@ -36,7 +36,7 @@ use crate::pipeline::{
     EffectStyle, GlowShape, GlowStyle, LightShaftsMode, MaskCombineMode, MaskEffect, MaskNames,
 };
 use crate::platform::PlatformCaps;
-use crate::sidecar::{PhotoFile, PhotoFlag, PhotoReview, SidecarTarget};
+use crate::sidecar::{ColorLabel, PhotoFile, PhotoFlag, PhotoReview, SidecarTarget};
 use crate::ui::photo_flight::Thumbnail;
 use crate::ui::tile_map::{TileMap, TileStage};
 use eframe::egui_wgpu::{RenderState, Renderer, RendererOptions, ScreenDescriptor, SurfaceConfig};
@@ -237,6 +237,11 @@ enum Setup {
     /// A folder of generated photos open in the library, with the filmstrip
     /// open on one of them. Folders are a desktop library feature.
     PopulatedLibrary,
+    /// The populated library's Sort & filter menu tapped open on Color label.
+    LibraryFilter,
+    /// A labelled library photo's menu, opened by a secondary click, or on a
+    /// touch device from the selection's More.
+    LibraryPhotoMenu,
     /// A populated phone grid in selection mode.
     LibrarySelecting,
     /// An export started from the phone grid's selection: the progress dialog
@@ -376,7 +381,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 100] = [
+const CASES: [Case; 102] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -647,6 +652,18 @@ const CASES: [Case; 100] = [
         )
     },
     Case {
+        setup: Setup::LibraryFilter,
+        ..case("library-filter", AppTab::Library, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::LibraryPhotoMenu,
+        ..case(
+            "library-photo-menu",
+            AppTab::Library,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
         setup: Setup::LibrarySelecting,
         ..case(
             "library-selecting",
@@ -888,6 +905,8 @@ impl Case {
         guide
             && match self.setup {
                 Setup::PopulatedLibrary => self.tab == AppTab::Library || caps.has_folders(),
+                Setup::LibraryFilter => true,
+                Setup::LibraryPhotoMenu => true,
                 Setup::LibrarySelecting | Setup::LibraryExporting => caps.has_media_library(),
                 Setup::SettingsPage(SettingsPage::Keyboard) => caps.is_desktop(),
                 Setup::SettingsPage(_) | Setup::SettingsSearch => true,
@@ -973,14 +992,45 @@ const LIBRARY_PHOTOS: [(&str, [u32; 2], f32); 8] = [
 const OPEN_LIBRARY_PHOTO: usize = 4;
 /// The library photo that has a virtual copy too.
 const COPIED_LIBRARY_PHOTO: usize = 6;
-/// Ratings, flags and edit states of library photos, so the captures show
-/// every badge on each shape: name, rating, flag and edited.
-const LIBRARY_REVIEWS: [(&str, u8, PhotoFlag, bool); 5] = [
-    ("DSC08056.JPG", 5, PhotoFlag::Picked, true),
-    ("DSC08058.JPG", 3, PhotoFlag::Rejected, false),
-    ("DSC08062.JPG", 1, PhotoFlag::Unflagged, true),
-    ("DSC08070.JPG", 4, PhotoFlag::Picked, true),
-    ("DSC08071.JPG", 2, PhotoFlag::Unflagged, false),
+/// Ratings, flags, color labels and edit states of library photos, so the
+/// captures show every badge on each shape: name, rating, flag, label and
+/// edited.
+const LIBRARY_REVIEWS: [(&str, u8, PhotoFlag, ColorLabel, bool); 5] = [
+    (
+        "DSC08056.JPG",
+        5,
+        PhotoFlag::Picked,
+        ColorLabel::Green,
+        true,
+    ),
+    (
+        "DSC08058.JPG",
+        3,
+        PhotoFlag::Rejected,
+        ColorLabel::Red,
+        false,
+    ),
+    (
+        "DSC08062.JPG",
+        1,
+        PhotoFlag::Unflagged,
+        ColorLabel::Blue,
+        true,
+    ),
+    (
+        "DSC08070.JPG",
+        4,
+        PhotoFlag::Picked,
+        ColorLabel::Yellow,
+        true,
+    ),
+    (
+        "DSC08071.JPG",
+        2,
+        PhotoFlag::Unflagged,
+        ColorLabel::None,
+        false,
+    ),
 ];
 
 #[test]
@@ -1531,7 +1581,11 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         editor.name = "Evening light".to_owned();
                         editor.group = "Landscape".to_owned();
                     }
-                    Setup::PopulatedLibrary | Setup::LibrarySelecting | Setup::LibraryExporting => {
+                    Setup::PopulatedLibrary
+                    | Setup::LibraryFilter
+                    | Setup::LibraryPhotoMenu
+                    | Setup::LibrarySelecting
+                    | Setup::LibraryExporting => {
                         let open_photo = &library_photos[OPEN_LIBRARY_PHOTO];
                         app.develop.current_path = Some(open_photo.clone());
                         app.persistence.sidecar_target =
@@ -1588,7 +1642,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             app.library.open_folder(library_folder.clone(), &context);
                         }
                         wait_for_library(&mut app, &context, library_tiles, &mut run_frame);
-                        for (name, rating, flag, edited) in LIBRARY_REVIEWS {
+                        for (name, rating, flag, label, edited) in LIBRARY_REVIEWS {
                             let asset = app
                                 .library
                                 .filmstrip_entry_indices()
@@ -1597,18 +1651,31 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 .find(|item| item.asset.display_name == name)
                                 .expect("seeded review photo in the library")
                                 .asset;
-                            app.library
-                                .show_saved_review(&asset.id, PhotoReview { rating, flag });
+                            let review = PhotoReview {
+                                rating,
+                                flag,
+                                label,
+                            };
+                            app.library.show_saved_review(&asset.id, review);
                             app.library.show_saved_edit_state(&asset.id, edited);
                         }
                         // A tablet shows Folders beside the grid, as a desktop
                         // does; a phone's would cover it.
-                        if caps.has_media_library()
-                            && app.shell() == crate::ui::layout::Shell::Desktop
-                        {
+                        // Told from the size, as no frame has run
+                        // yet when this is the first case.
+                        let shell =
+                            crate::ui::layout::Shell::of(caps, screen, ui_scale.zoom_factor());
+                        if caps.has_media_library() && shell == crate::ui::layout::Shell::Desktop {
                             app.set_library_folder_sidebar_open(true);
                         }
-                        if case.setup != Setup::PopulatedLibrary {
+                        let from_selection =
+                            case.setup == Setup::LibraryPhotoMenu && caps.is_mobile();
+                        if from_selection
+                            || matches!(
+                                case.setup,
+                                Setup::LibrarySelecting | Setup::LibraryExporting
+                            )
+                        {
                             app.library.begin_selection();
                         }
                         if case.setup == Setup::LibraryExporting {
@@ -1841,6 +1908,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     Setup::MaskPicker if !docked => SETTLE_FRAMES + 5,
                     Setup::PortraitMenu | Setup::MaskPicker => SETTLE_FRAMES + 2,
                     Setup::PanelMenu | Setup::MaskMenu | Setup::ExportProgress => SETTLE_FRAMES + 3,
+                    Setup::LibraryPhotoMenu => SETTLE_FRAMES + 5,
+                    // The menu opens in frame 4 and Color label is tapped in
+                    // frame 6.
+                    Setup::LibraryFilter => SETTLE_FRAMES + 6,
                     // The card is revealed first; it scrolls in frame 3, the
                     // list opens in frame 6 and the brand is tapped in frame 9.
                     Setup::LensBrand => SETTLE_FRAMES + 9,
@@ -1952,10 +2023,19 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 let mut final_output = None;
                 // The menu cases find what they tap by its accessible name in
                 // the frame before.
-                let menu_case = matches!(case.setup, Setup::PanelMenu | Setup::MaskMenu);
+                let menu_case = matches!(
+                    case.setup,
+                    Setup::PanelMenu
+                        | Setup::MaskMenu
+                        | Setup::LibraryFilter
+                        | Setup::LibraryPhotoMenu
+                );
                 // So do the export indicator, the Brand list and the tutorial
                 // and popup cases.
                 let beside_photo = docked || screen.x > screen.y;
+                // A sideways phone's sheet scrolls, so its filter stays on the
+                // menu it opens with.
+                let tall = screen.y >= 600.0;
                 let opens_indicator =
                     case.setup == Setup::ExportProgress && !caps.tasks_run_in_service;
                 let reads_labels = menu_case
@@ -2214,7 +2294,47 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             tap(labelled_widget(accessible.as_ref(), &chip, screen, false)
                                 .unwrap_or_else(|| panic!("{name}: the indicator {chip}")))
                         }
-                        (Setup::PanelMenu | Setup::MaskMenu | Setup::ExportProgress, 4) => {
+                        (Setup::LibraryPhotoMenu, 5) if caps.is_mobile() => {
+                            let find = |label: &str| {
+                                labelled_widget(accessible.as_ref(), label, screen, false)
+                            };
+                            tap(find(tr("More"))
+                                .or_else(|| find(tr("More selection actions")))
+                                .unwrap_or_else(|| panic!("{name}: the selection's More")))
+                        }
+                        // The first reviewed photo that shows whole. A tap
+                        // selects it.
+                        (Setup::LibraryPhotoMenu, 3) => {
+                            let photo = LIBRARY_REVIEWS
+                                .iter()
+                                .find_map(|(photo, ..)| {
+                                    labelled_widget(accessible.as_ref(), photo, screen, true)
+                                })
+                                .unwrap_or_else(|| panic!("{name}: a reviewed photo"));
+                            if caps.is_mobile() {
+                                tap(photo)
+                            } else {
+                                secondary_click(photo)
+                            }
+                        }
+                        (Setup::LibraryFilter, 3 | 6) if settle_frame == 3 || tall => {
+                            let control = tr(if settle_frame == 3 {
+                                "Sort & filter"
+                            } else {
+                                "Color label"
+                            });
+                            tap(labelled_widget(accessible.as_ref(), control, screen, false)
+                                .unwrap_or_else(|| panic!("{name}: a control labelled {control}")))
+                        }
+                        (
+                            Setup::PanelMenu
+                            | Setup::MaskMenu
+                            | Setup::LibraryPhotoMenu
+                            | Setup::ExportProgress,
+                            4,
+                        )
+                        | (Setup::LibraryPhotoMenu, 6)
+                        | (Setup::LibraryFilter, 4 | 7) => {
                             vec![egui::Event::PointerGone]
                         }
                         // A sheet shows only the head of the card, so the
@@ -2384,22 +2504,21 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             "{name}: opening a group closes the other one"
                         );
                     }
-                    // The menu shows its export row, which can be chosen.
+                    // The menu shows its export row, a photo's and the
+                    // filter their color labels, which can be chosen.
                     if menu_case && settle_frame == settle_frames - 1 {
-                        let export = if case.setup == Setup::MaskMenu {
-                            tr("Export mask…")
-                        } else {
-                            tr("Export masks…")
+                        let row = match case.setup {
+                            Setup::LibraryFilter if !tall => tr("Rating"),
+                            Setup::MaskMenu => tr("Export mask…"),
+                            Setup::LibraryPhotoMenu | Setup::LibraryFilter => tr("Green"),
+                            _ => tr("Export masks…"),
                         };
                         assert!(
-                            accessible
-                                .as_ref()
-                                .is_some_and(|update| update
-                                    .nodes
-                                    .iter()
-                                    .any(|(_, node)| node.label() == Some(export)
-                                        && !node.is_disabled())),
-                            "{name}: the menu offers {export}"
+                            accessible.as_ref().is_some_and(|update| update
+                                .nodes
+                                .iter()
+                                .any(|(_, node)| node.label() == Some(row) && !node.is_disabled())),
+                            "{name}: the menu offers {row}"
                         );
                     }
                     // The tutorial reached its page.
@@ -2535,7 +2654,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 if let Some(open) = sidebar_was_open {
                     app.develop_ui.sidebar_open = open;
                 }
-                moduwu_design::dismiss_menu_sheet(&context);
+                // Each call leaves one page of the sheet.
+                while moduwu_design::dismiss_menu_sheet(&context) {}
                 eframe::egui::Popup::close_all(&context);
                 app.ui.announcements = Default::default();
                 app.hide_original_preview();

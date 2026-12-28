@@ -10,6 +10,7 @@
 use super::*;
 use crate::sidecar::xmp_review::XmpReview;
 use crate::sidecar::SidecarSummary;
+use crate::ui::capture_format::equipment_name;
 use calibraw_core::display_metadata_cache::{FileStamp, FolderDisplayMetadataCache, XmpSources};
 use calibraw_core::pipeline::RawDisplayMetadata;
 use std::sync::{MutexGuard, PoisonError};
@@ -45,9 +46,9 @@ pub(in crate::ui::library) enum PhotoXmp {
 
 impl PhotoXmp {
     /// The review the photo's XMP records, when it is known.
-    pub(in crate::ui::library) const fn known(&self) -> Option<XmpReview> {
+    pub(in crate::ui::library) fn known(&self) -> Option<XmpReview> {
         match self {
-            Self::Read(review) => Some(*review),
+            Self::Read(review) => Some(review.clone()),
             Self::Unknown | Self::Unread(_) => None,
         }
     }
@@ -209,8 +210,8 @@ impl DeferredFolderMetadata {
         let Some((key, stamp)) = state.pending.remove(asset) else {
             return metadata;
         };
-        if let (Some(stamp), Some(metadata)) = (stamp, metadata) {
-            state.caches[key.folder.0].insert(&key.file_name, stamp, metadata);
+        if let (Some(stamp), Some(metadata)) = (stamp, &metadata) {
+            state.caches[key.folder.0].insert(&key.file_name, stamp, metadata.clone());
             state.unsaved += 1;
         }
         state.save_when_due();
@@ -285,7 +286,11 @@ impl DeferredFolderMetadata {
         let PhotoXmp::Unread(sources) = photo.xmp else {
             return;
         };
-        state.caches[photo.key.folder.0].insert_xmp_review(&photo.key.file_name, sources, review);
+        state.caches[photo.key.folder.0].insert_xmp_review(
+            &photo.key.file_name,
+            sources,
+            review.clone(),
+        );
         photo.xmp = PhotoXmp::Read(review);
         state.unread -= 1;
         state.unsaved += 1;
@@ -321,7 +326,7 @@ impl DeferredState {
 /// the newest/oldest order, which needs the library list to be sorted again.
 pub(in crate::ui::library) fn apply_display_metadata(
     asset: &mut LibraryAsset,
-    metadata: RawDisplayMetadata,
+    metadata: &RawDisplayMetadata,
 ) -> bool {
     let order_before = asset.date_order_seconds();
     let shown = &mut asset.metadata;
@@ -331,8 +336,7 @@ pub(in crate::ui::library) fn apply_display_metadata(
     shown.focal_length = metadata.focal_length;
     shown.aperture = metadata.aperture;
     shown.taken_seconds = metadata.taken_seconds;
-    // The camera's own time, stored as if it were UTC.
-    shown.day = day_in_zone(metadata.taken_seconds, &jiff::tz::TimeZone::UTC)
-        .or_else(|| file_day(shown.modified_seconds));
+    shown.camera = equipment_name(&metadata.camera_make, &metadata.camera_model);
+    shown.lens = equipment_name(&metadata.lens_make, &metadata.lens_model);
     order_before != asset.date_order_seconds()
 }

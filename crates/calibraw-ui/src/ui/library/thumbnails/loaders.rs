@@ -343,7 +343,7 @@ impl MediaPhoto<'_> {
                 let review = self.read_xmp_review(preferred, Some(sources.sidecars()));
                 // The settings may have changed since the listing.
                 if sources.preferred() == preferred {
-                    self.folder.record_xmp(&self.asset.id, review);
+                    self.folder.record_xmp(&self.asset.id, review.clone());
                 }
                 review
             }

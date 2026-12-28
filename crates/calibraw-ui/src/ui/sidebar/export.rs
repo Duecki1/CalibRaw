@@ -459,7 +459,7 @@ fn export_metadata_card(ui: &mut Ui, settings: &mut crate::pipeline::ExportSetti
                 ui,
                 &mut settings.include_rating,
                 tr("Include rating"),
-                tr("Embeds the star rating and the pick or reject flag as XMP, which Lightroom, Windows and other apps read."),
+                tr("Embeds the star rating, the pick or reject flag and the color label as XMP, which Lightroom, Windows and other apps read."),
             );
         },
     );

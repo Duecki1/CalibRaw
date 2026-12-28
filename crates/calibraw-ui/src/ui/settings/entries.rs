@@ -311,11 +311,11 @@ const LIBRARY: &[Group] = &[
     },
     Group {
         title: "Ratings",
-        help: "Shares star ratings and pick and reject flags with apps such as Lightroom, darktable and digiKam through the XMP files beside your photos.",
+        help: "Shares star ratings, pick and reject flags and color labels with apps such as Lightroom, darktable and digiKam through the XMP files beside your photos.",
         settings: &[Setting::form("xmp", "Ratings in XMP files",
-            "Shares star ratings and pick and reject flags with apps such as Lightroom, darktable and digiKam through the XMP files beside your photos.",
+            "Shares star ratings, pick and reject flags and color labels with apps such as Lightroom, darktable and digiKam through the XMP files beside your photos.",
             Settings::show_xmp_reviews)
-            .found_by(&["XMP file name", "Use XMP", "Sidecar"])
+            .found_by(&["XMP file name", "Color label names", "Use XMP", "Sidecar"])
             .when(|app| app.caps().xmp_reviews)],
     },
 ];

@@ -12,7 +12,7 @@ use crate::sidecar::{LibraryPhoto, PhotoFile, SidecarTarget, VirtualCopy};
 use crate::ui::components::lut_browser::LutBrowser;
 use eframe::egui::{self, Align2, Color32, FontId, Sense, Stroke, StrokeKind, Ui};
 use std::cmp::Ordering as CmpOrdering;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::fs::OpenOptions;
@@ -47,9 +47,9 @@ mod thumbnails;
 mod view;
 use hover::thumbnail_hover_overlay;
 pub(crate) use review::{
-    current_photo_asset, paint_review_badge, show_current_photo_review,
-    show_current_photo_review_row, show_review_feedback, shown_document_id, take_review_key,
-    ReviewChange, ReviewFeedback,
+    color_label_name, current_photo_asset, paint_label_strip, paint_review_badge,
+    show_current_photo_review, show_current_photo_review_row, show_review_feedback,
+    shown_document_id, take_review_key, ReviewChange, ReviewFeedback,
 };
 pub(crate) use state::ReviewSave;
 
@@ -403,22 +403,10 @@ pub(crate) struct LibraryAssetMetadata {
     /// camera's clock showed UTC: 0 until its capture settings have been read,
     /// or when the file carries no readable date.
     pub(crate) taken_seconds: u64,
-    /// The day the date filter files the photo under: the one it was taken on
-    /// by the camera's clock, or the file's own until that has been read.
-    day: Option<jiff::civil::Date>,
-}
-
-/// The day `seconds` after the Unix epoch falls on in `zone`; `None` for 0,
-/// an unknown date.
-fn day_in_zone(seconds: u64, zone: &jiff::tz::TimeZone) -> Option<jiff::civil::Date> {
-    let seconds = i64::try_from(seconds).ok().filter(|seconds| *seconds > 0)?;
-    let time = jiff::Timestamp::from_second(seconds).ok()?;
-    Some(zone.to_datetime(time).date())
-}
-
-/// The day a file was last modified on, here.
-fn file_day(modified_seconds: u64) -> Option<jiff::civil::Date> {
-    day_in_zone(modified_seconds, &jiff::tz::TimeZone::system())
+    /// The camera and lens, named as the Info panel names them; `None` until
+    /// they have been read or when the file names none.
+    camera: Option<String>,
+    lens: Option<String>,
 }
 
 /// One set of a photo's edits, as the library lists it: the photo with its own
@@ -463,7 +451,8 @@ impl LibraryAsset {
                 aperture: 0.0,
                 modified_seconds,
                 taken_seconds: 0,
-                day: file_day(modified_seconds),
+                camera: None,
+                lens: None,
             },
         }
     }
@@ -490,7 +479,8 @@ impl LibraryAsset {
                 aperture: 0.0,
                 modified_seconds: document.modified_seconds,
                 taken_seconds: 0,
-                day: file_day(document.modified_seconds),
+                camera: None,
+                lens: None,
             },
         }
     }

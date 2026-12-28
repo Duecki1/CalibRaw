@@ -1,16 +1,17 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
-use crate::sidecar::PhotoFlag;
+use crate::sidecar::{ColorLabel, PhotoFlag};
 use crate::ui::guide::{anchors, Anchor};
 use egui_phosphor::bold;
-use moduwu_design::MenuItem;
+use moduwu_design::{MenuItem, ScrollFade};
 
 mod capture;
-use capture::{CaptureFilter, DateChoices, FOCAL_LENGTH_RANGES, ISO_RANGES};
+pub(super) use capture::Equipment;
+use capture::{name_label, CaptureFilter, NameChoices, FOCAL_LENGTH_RANGES, ISO_RANGES};
 
-/// Lists the days the library's photos were taken on, asked for only while
-/// the Date filter is open.
-type PhotoDays<'a> = &'a dyn Fn() -> Vec<jiff::civil::Date>;
+/// Lists the cameras or lenses the library's photos name, asked for only
+/// while that filter is open.
+type EquipmentNames<'a> = &'a dyn Fn(Equipment) -> BTreeSet<Option<String>>;
 
 /// An empty selection means all values; choices within a group are combined with OR.
 /// The groups and the filename search are combined with AND.
@@ -19,6 +20,8 @@ pub(super) struct LibraryPhotoFilter {
     ratings: [bool; 6],
     /// In the order of `flag_labels`: picked, unflagged, rejected.
     flags: [bool; 3],
+    /// In the order of `label_choices`: the colors, then no label.
+    labels: [bool; 6],
     /// In the order of `edit_labels`: edited, unedited.
     edits: [bool; 2],
     capture: CaptureFilter,
@@ -28,6 +31,7 @@ impl LibraryPhotoFilter {
     pub(super) fn active(&self) -> bool {
         any_selected(&self.ratings)
             || any_selected(&self.flags)
+            || any_selected(&self.labels)
             || any_selected(&self.edits)
             || self.capture.active()
     }
@@ -38,9 +42,14 @@ impl LibraryPhotoFilter {
             PhotoFlag::Unflagged => 1,
             PhotoFlag::Rejected => 2,
         };
+        let label = ColorLabel::COLORS
+            .iter()
+            .position(|label| *label == photo.review.label)
+            .unwrap_or(ColorLabel::COLORS.len());
         let edit = if photo.edited { 0 } else { 1 };
         allows(&self.ratings, usize::from(photo.review.rating.min(5)))
             && allows(&self.flags, flag)
+            && allows(&self.labels, label)
             && allows(&self.edits, edit)
             && self.capture.matches(photo)
     }
@@ -60,6 +69,12 @@ impl LibraryPhotoFilter {
     /// The flags the filter shows, such as "Pick, Reject", or `None` for all.
     fn flag_summary(&self) -> Option<String> {
         chosen_labels(&self.flags, flag_labels().into_iter().enumerate())
+    }
+
+    /// The color labels the filter shows, such as "Red, Green", or `None` for
+    /// all.
+    fn label_summary(&self) -> Option<String> {
+        chosen_labels(&self.labels, label_choices().into_iter().enumerate())
     }
 
     /// The edit states the filter shows, such as "Edited", or `None` for all.
@@ -85,15 +100,17 @@ impl LibraryPhotoFilter {
     }
 
     pub(super) fn summary(&self) -> String {
-        // A range or a date alone does not say what it is of.
+        // A range or a name alone does not say what it is of.
         let named = |name: &str, summary: Option<String>| {
             summary.map(|summary| format!("{name}: {summary}"))
         };
         [
             self.rating_summary(),
             self.flag_summary(),
+            named(tr("Color label"), self.label_summary()),
             self.edit_summary(),
-            named(tr("Date"), self.capture.dates.summary()),
+            named(tr("Camera"), self.capture.cameras.summary()),
+            named(tr("Lens"), self.capture.lenses.summary()),
             named(tr("ISO"), self.iso_summary()),
             named(tr("Focal length"), self.focal_length_summary()),
         ]
@@ -107,6 +124,14 @@ impl LibraryPhotoFilter {
 /// The flag filter's labels, in the order of `LibraryPhotoFilter::flags`.
 fn flag_labels() -> [String; 3] {
     [tr("Pick"), tr("Unflagged"), tr("Reject")].map(str::to_owned)
+}
+
+/// The color label filter's choices, in the order of
+/// `LibraryPhotoFilter::labels`.
+fn label_choices() -> [String; 6] {
+    let mut choices = [ColorLabel::None; 6];
+    choices[..ColorLabel::COLORS.len()].copy_from_slice(&ColorLabel::COLORS);
+    choices.map(|label| super::review::color_label_name(label).to_owned())
 }
 
 /// The edit filter's labels, in the order of `LibraryPhotoFilter::edits`.
@@ -155,15 +180,14 @@ fn sort_key_icon(key: LibrarySortKey) -> &'static str {
 /// Sort & filter, laid out like the other menus and the same on every
 /// platform: what to sort by as a list that closes the menu once a choice is
 /// made, and the direction as a switch below it; the RAW + JPEG switch; the
-/// rating, flag, edit and capture filters, whose lists stay open for several
-/// choices;
-/// Clear filters; and, where the header has no room for the View menu, its
+/// rating, flag, label, edit and capture filters, whose lists stay open for
+/// several choices; Clear filters; and, where the header has no room for the View menu, its
 /// options. Only a list closes the menu, so a sheet gets a close button.
 fn sort_filter_menu(
     ui: &mut Ui,
     sort: &mut LibrarySortOrder,
     filter: &mut LibraryPhotoFilter,
-    photo_days: PhotoDays<'_>,
+    equipment_names: EquipmentNames<'_>,
     stack_raw_companions: &mut bool,
     compact_view: Option<&mut LibraryView>,
 ) {
@@ -225,20 +249,32 @@ fn sort_filter_menu(
     moduwu_design::submenu(ui, item, |ui| rating_filter_menu(ui, sort, filter));
     let item = filter_item(tr("Flag"), bold::FLAG, filter.flag_summary());
     moduwu_design::submenu(ui, item, |ui| flag_filter_menu(ui, sort, filter));
+    let item = filter_item(tr("Color label"), bold::TAG, filter.label_summary());
+    // Unlike ratings and flags, choosing one of the others does not sort by
+    // it: the photos shown then all share it.
+    moduwu_design::submenu(ui, item, |ui| {
+        choice_rows(
+            ui,
+            &mut filter.labels,
+            label_choices().into_iter().enumerate(),
+        );
+    });
     let item = filter_item(tr("Edits"), bold::SLIDERS_HORIZONTAL, filter.edit_summary());
-    // Unlike ratings and flags, choosing an edit state or a capture setting
-    // does not sort by it: the photos shown then all share it.
     moduwu_design::submenu(ui, item, |ui| {
         choice_rows(ui, &mut filter.edits, edit_labels().into_iter().enumerate());
     });
-    let item = filter_item(
-        tr("Date"),
-        bold::CALENDAR_BLANK,
-        filter.capture.dates.summary(),
-    );
-    moduwu_design::submenu(ui, item, |ui| {
-        date_filter_menu(ui, &mut filter.capture.dates, photo_days);
-    });
+    let CaptureFilter {
+        cameras, lenses, ..
+    } = &mut filter.capture;
+    for (label, icon, equipment, choices) in [
+        (tr("Camera"), bold::CAMERA, Equipment::Camera, cameras),
+        (tr("Lens"), bold::APERTURE, Equipment::Lens, lenses),
+    ] {
+        let item = filter_item(label, icon, choices.short_summary());
+        moduwu_design::submenu(ui, item, |ui| {
+            name_filter_menu(ui, choices, || equipment_names(equipment));
+        });
+    }
     let item = filter_item(tr("ISO"), bold::SUN, filter.iso_summary());
     moduwu_design::submenu(ui, item, |ui| {
         choice_rows(
@@ -396,48 +432,34 @@ fn flag_filter_menu(ui: &mut Ui, sort: &mut LibrarySortOrder, filter: &mut Libra
     }
 }
 
-/// The tallest a popup's list of months or days grows before it scrolls.
-const DATE_LIST_HEIGHT: f32 = 320.0;
+/// The tallest a popup's list of cameras or lenses grows before it scrolls.
+const NAME_LIST_HEIGHT: f32 = 320.0;
 
-/// The months photos were taken in, newest first; each opens its days, to
-/// show the whole month or some of them. Several can be chosen.
-fn date_filter_menu(ui: &mut Ui, dates: &mut DateChoices, photo_days: PhotoDays<'_>) {
-    let offered = dates.offered(photo_days());
-    if all_row(ui, dates.any()) {
-        dates.clear();
+/// "All", then the cameras or lenses in the library, which `names` lists;
+/// several can be chosen.
+fn name_filter_menu(
+    ui: &mut Ui,
+    choices: &mut NameChoices,
+    names: impl FnOnce() -> BTreeSet<Option<String>>,
+) {
+    if all_row(ui, choices.any()) {
+        choices.clear();
     }
-    date_list(ui, |ui| {
-        for (month, days) in offered.iter().rev() {
-            let mut item = MenuItem::new(month.label());
-            if let Some(summary) = dates.month_summary(*month) {
-                item = item.value(summary);
+    let offered = choices.offered(names());
+    let rows = |ui: &mut Ui| {
+        for name in offered {
+            let item = MenuItem::new(name_label(&name)).selected(choices.has(&name));
+            if ui.add(item).clicked() {
+                choices.toggle(name);
             }
-            moduwu_design::submenu(ui, item, |ui| {
-                let whole = dates.shows_whole_month(*month);
-                let whole_item = MenuItem::new(tr("Whole month")).selected(whole);
-                if ui.add(whole_item).clicked() {
-                    dates.toggle_month(*month);
-                }
-                date_list(ui, |ui| {
-                    for day in days.iter().rev() {
-                        let item = MenuItem::new(day.to_string()).selected(dates.has_day(*day));
-                        if ui.add(item).clicked() {
-                            dates.toggle_day(*day);
-                        }
-                    }
-                });
-            });
         }
-    });
-}
-
-/// Scrolls a list that can outgrow the window; a sheet scrolls by itself.
-fn date_list(ui: &mut Ui, rows: impl FnOnce(&mut Ui)) {
+    };
+    // A sheet scrolls by itself.
     if moduwu_design::menu_sheet_open(ui.ctx()) {
         rows(ui);
     } else {
         egui::ScrollArea::vertical()
-            .max_height(DATE_LIST_HEIGHT)
+            .max_height(NAME_LIST_HEIGHT)
             .show(ui, rows);
     }
 }
@@ -456,7 +478,7 @@ pub(super) fn sort_filter_popup(
     ui: &mut Ui,
     sort: &mut LibrarySortOrder,
     filter: &mut LibraryPhotoFilter,
-    photo_days: PhotoDays<'_>,
+    equipment_names: EquipmentNames<'_>,
     stack_raw_companions: &mut bool,
     button: SortFilterButton<'_>,
 ) {
@@ -493,13 +515,27 @@ pub(super) fn sort_filter_popup(
     ));
     anchors::mark(ui, Anchor::LibraryFind, response.rect);
     moduwu_design::dropdown_menu(&response, |ui| {
-        sort_filter_menu(
-            ui,
-            sort,
-            filter,
-            photo_days,
-            stack_raw_companions,
-            compact_view,
-        );
+        let menu = |ui: &mut Ui| {
+            sort_filter_menu(
+                ui,
+                sort,
+                filter,
+                equipment_names,
+                stack_raw_companions,
+                compact_view,
+            );
+        };
+        // A sheet scrolls by itself; a popup would run out of a low window.
+        if moduwu_design::menu_sheet_open(ui.ctx()) {
+            menu(ui);
+        } else {
+            let height = ui.ctx().content_rect().height() - 2.0 * moduwu_design::SPACE_LG;
+            // egui gives a popup's contents 400 points of height, which the
+            // minimum lifts to what the window has room for.
+            egui::ScrollArea::vertical()
+                .max_height(height)
+                .min_scrolled_height(height)
+                .show_faded(ui, menu);
+        }
     });
 }

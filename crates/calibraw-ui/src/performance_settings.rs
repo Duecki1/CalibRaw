@@ -305,6 +305,9 @@ pub(crate) struct PerformanceSettings {
     pub xmp_review_sync: crate::sidecar::xmp_review::XmpReviewSync,
     #[serde(deserialize_with = "lenient")]
     pub xmp_sidecar_name: crate::sidecar::xmp_review::XmpSidecarName,
+    /// What XMP files call the color labels.
+    #[serde(deserialize_with = "lenient")]
+    pub xmp_label_names: crate::sidecar::xmp_review::LabelNames,
     pub camera_profile_mode: CameraProfileMode,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub camera_profile_folder: Option<PathBuf>,
@@ -912,6 +915,7 @@ impl PerformanceSettings {
             hdd_mode: false,
             xmp_review_sync: crate::sidecar::xmp_review::XmpReviewSync::default(),
             xmp_sidecar_name: crate::sidecar::xmp_review::XmpSidecarName::default(),
+            xmp_label_names: crate::sidecar::xmp_review::LabelNames::default(),
             camera_profile_mode: CameraProfileMode::default(),
             camera_profile_folder: None,
             camera_profile_folder_label: None,

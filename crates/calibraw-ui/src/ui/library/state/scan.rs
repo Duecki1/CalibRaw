@@ -510,7 +510,7 @@ impl LibraryState {
                             if let Some(metadata) = loaded.display_metadata {
                                 date_sort_changed |= apply_display_metadata(
                                     &mut self.entries[index].asset,
-                                    metadata,
+                                    &metadata,
                                 );
                             }
                             let entry = &self.entries[index];

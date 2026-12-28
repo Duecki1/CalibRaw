@@ -63,7 +63,7 @@ pub(in crate::ui::library) fn catalog_media_folder(
         let cache = deferred.cache_mut(slot);
         match cache.get(&file_name, stamp) {
             Some(metadata) => {
-                apply_display_metadata(&mut asset, metadata);
+                apply_display_metadata(&mut asset, &metadata);
             }
             None => {
                 deferred.defer(asset.id.clone(), slot, file_name.clone(), Some(stamp));

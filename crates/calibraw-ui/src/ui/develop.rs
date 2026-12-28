@@ -7,8 +7,9 @@ use crate::photo_label::photo_name;
 use crate::ui::library::photo_actions_menu;
 use crate::ui::library::{
     apply_library_action, current_photo_asset, paint_copy_badge, paint_edit_badge,
-    paint_glyph_badge, paint_review_badge, shown_document_id, take_review_key, BadgeSlots, Corner,
-    EditBadge, FilmstripItem, LibraryAsset, LibraryAssetId, BADGE_EDGE, MIN_BADGE_TILE_WIDTH,
+    paint_glyph_badge, paint_label_strip, paint_review_badge, shown_document_id, take_review_key,
+    BadgeSlots, Corner, EditBadge, FilmstripItem, LibraryAsset, LibraryAssetId, BADGE_EDGE,
+    MIN_BADGE_TILE_WIDTH,
 };
 use crate::ui::{photo_contents, photo_flight};
 use eframe::egui::{self, Align2, Color32, FontId, Sense, Stroke, StrokeKind, Ui};
@@ -555,6 +556,8 @@ fn filmstrip_thumbnail(
 
     let name = photo_name(&item.asset.locator);
     filmstrip_name_hover_overlay(ui, &response, rect, &name, always_name);
+    let label = item.asset.metadata.review.label;
+    paint_label_strip(&painter, rect, card_radius, label);
     let response = response.on_hover_text(name);
     // In priority order: the Compare reference, the edit mark, the copy's
     // number, then the review badges. The file format shows in the name strip instead.

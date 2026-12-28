@@ -540,11 +540,56 @@ pub enum PhotoFlag {
     Picked,
 }
 
+/// A photo's color label, one of the five Lightroom Classic has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorLabel {
+    #[default]
+    None,
+    Red,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+}
+
+impl ColorLabel {
+    /// The labels with a color, in the order apps list them.
+    pub const COLORS: [Self; 5] = [
+        Self::Red,
+        Self::Yellow,
+        Self::Green,
+        Self::Blue,
+        Self::Purple,
+    ];
+
+    /// Whether the photo has no label.
+    pub const fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    /// The color's English name; `None` for [`Self::None`].
+    pub const fn english_name(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::Red => Some("Red"),
+            Self::Yellow => Some("Yellow"),
+            Self::Green => Some("Green"),
+            Self::Blue => Some("Blue"),
+            Self::Purple => Some("Purple"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct PhotoReview {
     pub flag: PhotoFlag,
     pub rating: u8,
+    /// Left out while there is none, so a review without a label is stored as
+    /// it was before labels.
+    #[serde(skip_serializing_if = "ColorLabel::is_none")]
+    pub label: ColorLabel,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

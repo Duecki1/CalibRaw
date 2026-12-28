@@ -45,7 +45,7 @@ pub(super) fn library_actions_enabled(app: &CalibRawApp) -> bool {
 }
 
 /// The photo menu of the grid, the filmstrip and the selection bar: the
-/// rating and flag row, then the actions for `assets`. `anchor` is the photo
+/// rating, flag and label rows, then the actions for `assets`. `anchor` is the photo
 /// the menu was opened on, whose folder Paste here pastes into; the selection
 /// bar's menu has none.
 pub(crate) fn photo_actions_menu(
@@ -945,7 +945,7 @@ fn selection_bar_action_button(
 }
 
 /// The review the selected photos share, field by field; a field they
-/// differ in shows as unrated or unflagged.
+/// differ in shows as unrated, unflagged or without a label.
 fn shared_review(assets: &[LibraryAsset]) -> crate::sidecar::PhotoReview {
     let mut reviews = assets.iter().map(|asset| asset.metadata.review);
     let Some(first) = reviews.next() else {
@@ -961,6 +961,11 @@ fn shared_review(assets: &[LibraryAsset]) -> crate::sidecar::PhotoReview {
             shared.flag
         } else {
             crate::sidecar::PhotoFlag::Unflagged
+        },
+        label: if shared.label == review.label {
+            shared.label
+        } else {
+            crate::sidecar::ColorLabel::None
         },
     })
 }

@@ -378,8 +378,8 @@ tone or colour does not. A new effect or adjustment gets a case here: add the
 JSON and bless.
 
 `crates/calibraw-core/tests/formats.rs` reads every sidecar, preset,
-Lightroom XMP preset and XMP rating (`data/formats/review/`: sidecars of other
-apps and images with an embedded packet) and edit file (`data/formats/edit/`:
+Lightroom XMP preset, XMP rating, flag and color label (`data/formats/review/`:
+sidecars of other apps and images with an embedded packet) and edit file (`data/formats/edit/`:
 `.calibraw-edit` packages, a bare `.calibraw` sidecar and that of a virtual
 copy) in `data/formats/` the way the app does, writes it again and compares the result with `<name>.expected.json`. A layout change or new import
 mapping gets a fixture here: an old-layout or real-world file.

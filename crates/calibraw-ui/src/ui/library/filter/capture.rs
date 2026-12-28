@@ -1,9 +1,8 @@
-//! Filtering by how and when a photo was taken: ISO, focal length and date.
+//! Filtering by how a photo was taken: camera, lens, ISO and focal length.
 
 use super::super::LibraryAssetMetadata;
 use crate::i18n::{tr, tr_fmt};
-use jiff::civil::Date;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// The ranges a capture setting is filtered by. A setting is compared as its
 /// nearest whole number, so a zoom at 34.6 mm counts as 35 mm.
@@ -70,36 +69,33 @@ impl<const STARTS: usize> SettingRanges<STARTS> {
     }
 }
 
-/// A calendar month, ordered by time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Month {
-    year: i16,
-    month: i8,
+/// A piece of equipment photos are filtered by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui::library) enum Equipment {
+    Camera,
+    Lens,
 }
 
-impl Month {
-    fn of(day: Date) -> Self {
-        Self {
-            year: day.year(),
-            month: day.month(),
+impl Equipment {
+    /// What `photo` names, as the Info panel shows it; `None` when its file
+    /// names none or has not been read yet.
+    pub(in crate::ui::library) fn of(self, photo: &LibraryAssetMetadata) -> &Option<String> {
+        match self {
+            Self::Camera => &photo.camera,
+            Self::Lens => &photo.lens,
         }
     }
-
-    /// Written like the dates in the Info panel, "2026-12".
-    pub(super) fn label(self) -> String {
-        format!("{:04}-{:02}", self.year, self.month)
-    }
 }
 
-/// The days photos were taken on, by month.
-pub(super) type DaysByMonth = BTreeMap<Month, BTreeSet<Date>>;
-
-/// The dates to show. Each month chosen shows its chosen days, or all of them
-/// when it has none.
+/// The cameras or lenses to show, by name; `None` stands for photos that name
+/// none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct DateChoices(DaysByMonth);
+pub(super) struct NameChoices(BTreeSet<Option<String>>);
 
-impl DateChoices {
+impl NameChoices {
+    /// The most characters of a name a menu row shows beside its label.
+    const SHORT_NAME_CHARS: usize = 24;
+
     pub(super) fn any(&self) -> bool {
         !self.0.is_empty()
     }
@@ -108,89 +104,66 @@ impl DateChoices {
         self.0.clear();
     }
 
-    fn shows(&self, day: Date) -> bool {
-        self.0
-            .get(&Month::of(day))
-            .is_some_and(|days| days.is_empty() || days.contains(&day))
+    pub(super) fn has(&self, name: &Option<String>) -> bool {
+        self.0.contains(name)
     }
 
-    pub(super) fn shows_whole_month(&self, month: Month) -> bool {
-        self.0.get(&month).is_some_and(BTreeSet::is_empty)
-    }
-
-    /// Whether `day` itself was chosen, rather than its whole month.
-    pub(super) fn has_day(&self, day: Date) -> bool {
-        self.0
-            .get(&Month::of(day))
-            .is_some_and(|days| days.contains(&day))
-    }
-
-    /// Shows the whole month, in place of its chosen days, or none of it.
-    pub(super) fn toggle_month(&mut self, month: Month) {
-        if self.shows_whole_month(month) {
-            self.0.remove(&month);
-        } else {
-            self.0.insert(month, BTreeSet::new());
+    pub(super) fn toggle(&mut self, name: Option<String>) {
+        if !self.0.remove(&name) {
+            self.0.insert(name);
         }
     }
 
-    /// Adds the day to those shown of its month, or removes it. The first one
-    /// takes the place of the whole month.
-    pub(super) fn toggle_day(&mut self, day: Date) {
-        let month = Month::of(day);
-        let days = self.0.entry(month).or_default();
-        if !days.remove(&day) {
-            days.insert(day);
-        } else if days.is_empty() {
-            self.0.remove(&month);
-        }
+    fn shows(&self, name: &Option<String>) -> bool {
+        !self.any() || self.has(name)
     }
 
-    /// What is shown of `month`, or `None` when nothing is.
-    pub(super) fn month_summary(&self, month: Month) -> Option<String> {
-        self.0.get(&month).map(|days| match days.len() {
-            0 => tr("All").to_owned(),
-            _ => days
-                .iter()
-                .map(|day| format!("{:02}", day.day()))
-                .collect::<Vec<_>>()
-                .join(", "),
-        })
-    }
-
-    /// The dates shown, newest first, such as "2026-12, 2026-11-03".
-    pub(super) fn summary(&self) -> Option<String> {
-        self.any().then(|| {
-            self.0
-                .iter()
-                .rev()
-                .flat_map(|(month, days)| {
-                    let whole = days.is_empty().then(|| month.label());
-                    whole
-                        .into_iter()
-                        .chain(days.iter().rev().map(Date::to_string))
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-    }
-
-    /// The days to offer: those of `photos`, and those chosen before the
-    /// folder changed, so that they can be taken back.
-    pub(super) fn offered(&self, photo_days: Vec<Date>) -> DaysByMonth {
-        let mut offered = self.0.clone();
-        for day in photo_days {
-            offered.entry(Month::of(day)).or_default().insert(day);
+    /// The names to offer: those of `photos`, and those chosen before the
+    /// folder changed, so that they can be taken back. Photos without a name
+    /// come last.
+    pub(super) fn offered(&self, photos: BTreeSet<Option<String>>) -> Vec<Option<String>> {
+        let mut offered: Vec<_> = photos.union(&self.0).cloned().collect();
+        // `None` sorts before every name.
+        if offered.first().is_some_and(Option::is_none) {
+            offered.rotate_left(1);
         }
         offered
     }
+
+    /// The names shown, or `None` for all.
+    pub(super) fn summary(&self) -> Option<String> {
+        self.any().then(|| {
+            let names: Vec<&str> = self.0.iter().map(name_label).collect();
+            names.join(", ")
+        })
+    }
+
+    /// [`Self::summary`] for a menu row, which grows with its text: the first
+    /// name, shortened, and how many more there are.
+    pub(super) fn short_summary(&self) -> Option<String> {
+        let first = name_label(self.0.first()?);
+        let mut summary: String = first.chars().take(Self::SHORT_NAME_CHARS).collect();
+        if summary.len() < first.len() {
+            summary.push('…');
+        }
+        if self.0.len() > 1 {
+            summary.push_str(&format!(" +{}", self.0.len() - 1));
+        }
+        Some(summary)
+    }
+}
+
+/// How a filter lists a camera or lens.
+pub(super) fn name_label(name: &Option<String>) -> &str {
+    name.as_deref().unwrap_or_else(|| tr("Unknown"))
 }
 
 /// The capture filters. An empty selection means all values; choices within
-/// one are combined with OR, and the three with AND.
+/// one are combined with OR, and the filters with AND.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct CaptureFilter {
-    pub(super) dates: DateChoices,
+    pub(super) cameras: NameChoices,
+    pub(super) lenses: NameChoices,
     /// Numbered by [`ISO_RANGES`].
     pub(super) iso: [bool; ISO_CHOICES],
     /// Numbered by [`FOCAL_LENGTH_RANGES`].
@@ -199,13 +172,15 @@ pub(super) struct CaptureFilter {
 
 impl CaptureFilter {
     pub(super) fn active(&self) -> bool {
-        self.dates.any()
+        self.cameras.any()
+            || self.lenses.any()
             || super::any_selected(&self.iso)
             || super::any_selected(&self.focal_length)
     }
 
     pub(super) fn matches(&self, photo: &LibraryAssetMetadata) -> bool {
-        (!self.dates.any() || photo.day.is_some_and(|day| self.dates.shows(day)))
+        self.cameras.shows(Equipment::Camera.of(photo))
+            && self.lenses.shows(Equipment::Lens.of(photo))
             && super::allows(&self.iso, ISO_RANGES.choice_of(photo.iso_speed))
             && super::allows(
                 &self.focal_length,

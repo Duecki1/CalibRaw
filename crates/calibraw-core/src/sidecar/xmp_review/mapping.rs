@@ -8,7 +8,8 @@
 //!   Lightroom Classic's flag since 13.2.
 //! - `digiKam:PickLabel` (0 none, 1 rejected, 2 pending, 3 accepted) is read,
 //!   and kept current where a file already has it.
-//!
+//! - `xmp:Label`, `digiKam:ColorLabel` and `darktable:colorlabels` hold the
+//!   color label ([`labels`]).
 //! - `Iptc4xmpExt:DigitalSourceType` marks an export AI Remove changed
 //!   substantially; it is only written, into exports.
 //!
@@ -16,12 +17,23 @@
 //! rating of -1. Fractional ratings are rounded. Properties are found by
 //! namespace, whatever prefix the file binds to it, as attributes of a
 //! top-level `rdf:Description` or as its child elements.
+//!
+//! The label is read from `digiKam:ColorLabel`, else `xmp:Label`, else
+//! `darktable:colorlabels`: digiKam leaves its earlier `xmp:Label` in the file
+//! when a label is cleared (`DMetadata::setItemColorLabel` in
+//! `dmetadata_labels.cpp`), and darktable prefers `xmp:Label` to its own list
+//! (`_exif_decode_xmp_data` in `src/common/exif.cc`). In a sidecar darktable
+//! wrote, no list means no label, and a new label joins darktable's list:
+//! darktable never rewrites an `xmp:Label`, so one added there would outlast
+//! every label the photo gets in darktable later.
 
-use crate::sidecar::{PhotoFlag, PhotoReview, SidecarError};
+use super::labels::{self, LabelNames, RecordedLabel};
+use crate::sidecar::{ColorLabel, PhotoFlag, PhotoReview, SidecarError};
 use crate::xmp::{
     apply_edits, attribute_insertion_point, attribute_span, attribute_value_span, parse_document,
     split_bom, Element, Packet, TextError, XmlError,
 };
+use quick_xml::escape::escape;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
@@ -67,26 +79,64 @@ const PICK_LABEL: Property = Property {
     prefix: "digiKam",
     name: "PickLabel",
 };
+const LABEL: Property = Property {
+    namespace: "http://ns.adobe.com/xap/1.0/",
+    prefix: "xmp",
+    name: "Label",
+};
+const DIGIKAM_LABEL: Property = Property {
+    namespace: "http://www.digikam.org/ns/1.0/",
+    prefix: "digiKam",
+    name: "ColorLabel",
+};
+const DARKTABLE_LABELS: Property = Property {
+    namespace: "http://darktable.sf.net/",
+    prefix: "darktable",
+    name: "colorlabels",
+};
+/// Only in sidecars darktable wrote, which it tells them by too.
+const DARKTABLE_VERSION: Property = Property {
+    namespace: "http://darktable.sf.net/",
+    prefix: "darktable",
+    name: "xmp_version",
+};
 
 /// The review an XMP file records: each field is `None` where the file has
 /// no property for it. Serialized in the media library's folder caches.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct XmpReview {
     rating: Option<u8>,
     flag: Option<PhotoFlag>,
+    label: Option<RecordedLabel>,
 }
 
 impl XmpReview {
     /// Whether the file records neither a rating nor a flag.
-    pub(super) fn is_empty(self) -> bool {
+    pub(super) fn is_unrated(&self) -> bool {
         self.rating.is_none() && self.flag.is_none()
     }
 
-    /// `base` with each field this file records replaced by its value.
-    pub fn over(self, base: PhotoReview) -> PhotoReview {
+    /// Whether the file records nothing of a review.
+    pub(super) fn is_empty(&self) -> bool {
+        self.is_unrated() && self.label.is_none()
+    }
+
+    /// This review with the label `earlier` records, if it records one.
+    pub(super) fn with_label_of(mut self, earlier: Self) -> Self {
+        self.label = earlier.label.or(self.label);
+        self
+    }
+
+    /// `base` with each field this file records replaced by its value, a
+    /// label's name read by `names`.
+    pub(super) fn over(&self, base: PhotoReview, names: &LabelNames) -> PhotoReview {
         PhotoReview {
             rating: self.rating.unwrap_or(base.rating),
             flag: self.flag.unwrap_or(base.flag),
+            label: self
+                .label
+                .as_ref()
+                .map_or(base.label, |label| label.label(names)),
         }
     }
 }
@@ -104,14 +154,32 @@ pub(super) fn read_review(bytes: &[u8]) -> Result<XmpReview, SidecarError> {
     Ok(XmpReview {
         rating: rating.map(|rating| u8::try_from(rating).unwrap_or(0)),
         flag,
+        label: recorded_label(&packet),
     })
 }
 
-/// `bytes`, an XMP document, storing `review`; `None` when it already does.
-/// Fails without changing anything on a document CalibRaw cannot read.
+fn recorded_label(packet: &Packet<'_>) -> Option<RecordedLabel> {
+    first_value(packet, DIGIKAM_LABEL)
+        .and_then(labels::from_digikam)
+        .map(RecordedLabel::Color)
+        .or_else(|| first_value(packet, LABEL).map(RecordedLabel::named))
+        .or_else(|| {
+            first_value(packet, DARKTABLE_LABELS)
+                .and_then(labels::from_darktable)
+                .map(RecordedLabel::Color)
+        })
+        .or_else(|| {
+            first_value(packet, DARKTABLE_VERSION).map(|_| RecordedLabel::Color(ColorLabel::None))
+        })
+}
+
+/// `bytes`, an XMP document, storing `review` with its label called as in
+/// `names`; `None` when it already does. Fails without changing anything on a
+/// document CalibRaw cannot read.
 pub(super) fn write_review(
     bytes: &[u8],
     review: PhotoReview,
+    names: &LabelNames,
 ) -> Result<Option<Vec<u8>>, SidecarError> {
     let (bom, text) = split_bom(bytes).map_err(text_error)?;
     let root = parse_document(text).map_err(xml_error)?;
@@ -128,13 +196,15 @@ pub(super) fn write_review(
         .unwrap_or_else(|| packet.first_description());
     let mut edits = Vec::new();
     let mut added = Vec::new();
-    for change in changes(review) {
+    let mut added_list = None;
+    let label = label_changes(&packet, review.label, names);
+    for change in changes(review).into_iter().chain(label) {
         let occurrences = occurrences(&packet, change.property());
         if occurrences.is_empty() {
-            if let Change::Set(value) = change {
-                if value.added_where_missing() {
-                    added.push(value);
-                }
+            match change {
+                Change::Set(value @ Stored::DarktableLabels(_)) => added_list = Some(value),
+                Change::Set(value) if value.added_where_missing() => added.push(value),
+                Change::Set(_) | Change::Remove(_) => {}
             }
             continue;
         }
@@ -160,21 +230,52 @@ pub(super) fn write_review(
         let attributes = added_attributes(&added, |namespace| packet.prefix_in(holder, namespace));
         edits.push((at..at, attributes));
     }
+    // After the attributes, which a start tag without content takes at the
+    // same place.
+    if let Some(value) = added_list {
+        edits.extend(added_element(&packet, value));
+    }
     Ok((!edits.is_empty()).then(|| apply_edits(bom, text, edits)))
 }
 
-/// A new XMP sidecar holding only `review`.
-pub(super) fn new_sidecar(review: PhotoReview) -> String {
+/// The edit that adds `value` as the first child of the description darktable
+/// wrote its version on.
+fn added_element(packet: &Packet<'_>, value: Stored<'_>) -> Option<(Range<usize>, String)> {
+    let found = occurrences(packet, DARKTABLE_VERSION);
+    let description = found.first()?.description();
+    let property = value.property();
+    let prefix = packet.prefix_in(description, property.namespace)?;
+    let name = format!("{prefix}:{}", property.name);
+    let element = format!("\n   <{name}>{}</{name}>", value.text());
+    let tag = description.start_tag();
+    Some(match description.content() {
+        Some(content) => (content.start..content.start, element),
+        // `<rdf:Description …/>` gets content and an end tag.
+        None => (
+            tag.end - "/>".len()..tag.end,
+            format!(">{element}\n  </{}>", description.name()),
+        ),
+    })
+}
+
+/// A new XMP sidecar holding only `review`, with its label called as in
+/// `names`.
+pub(super) fn new_sidecar(review: PhotoReview, names: &LabelNames) -> String {
     format!(
         "{NEW_SIDECAR_HEAD}{}{NEW_SIDECAR_TAIL}",
-        added_attributes(&new_values(review), |_| None)
+        added_attributes(&new_values(review, names), |_| None)
     )
 }
 
 /// The values a file without review properties gets for `review`.
-fn new_values(review: PhotoReview) -> Vec<Stored> {
+fn new_values(review: PhotoReview, names: &LabelNames) -> Vec<Stored<'_>> {
     changes(review)
         .into_iter()
+        .chain(
+            names
+                .name(review.label)
+                .map(|name| Change::Set(Stored::Label(name))),
+        )
         .filter_map(|change| match change {
             Change::Set(value) if value.added_where_missing() => Some(value),
             Change::Set(_) | Change::Remove(_) => None,
@@ -185,7 +286,7 @@ fn new_values(review: PhotoReview) -> Vec<Stored> {
 /// The attributes that add `values` to a description: a declaration of each
 /// namespace `bound` gives no prefix, with CalibRaw's prefix, then the
 /// properties.
-fn added_attributes<'a>(values: &[Stored], bound: impl Fn(&str) -> Option<&'a str>) -> String {
+fn added_attributes<'a>(values: &[Stored<'_>], bound: impl Fn(&str) -> Option<&'a str>) -> String {
     let mut declarations = String::new();
     let mut properties = String::new();
     let mut declared: Vec<&str> = Vec::new();
@@ -224,13 +325,15 @@ const DIGITAL_SOURCE_TYPE: Property = Property {
 const COMPOSITE_WITH_TRAINED_ALGORITHMIC_MEDIA: &str =
     "http://cv.iptc.org/newscodes/digitalsourcetype/compositeWithTrainedAlgorithmicMedia";
 
-/// The XMP packet an exported file embeds: `review` when given and the photo
-/// is rated or flagged, and the AI-edit mark when `ai_edited`
-/// (`pipeline::is_ai_edited`). `None` when it would hold neither.
-pub fn export_packet(review: Option<PhotoReview>, ai_edited: bool) -> Option<String> {
+/// [`super::export_packet`] with the label called as in `names`.
+pub(super) fn export_packet(
+    review: Option<PhotoReview>,
+    ai_edited: bool,
+    names: &LabelNames,
+) -> Option<String> {
     let mut attributes = review
         .filter(|review| *review != PhotoReview::default())
-        .map(|review| added_attributes(&new_values(review), |_| None))
+        .map(|review| added_attributes(&new_values(review, names), |_| None))
         .unwrap_or_default();
     if ai_edited {
         let Property {
@@ -298,23 +401,32 @@ fn parse_number(raw: &str) -> Option<f32> {
 
 /// A property value CalibRaw stores.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Stored {
+enum Stored<'a> {
     Rating(i8),
     Pick(PhotoFlag),
     Good(bool),
     PickLabel(PhotoFlag),
+    /// The label's name.
+    Label(&'a str),
+    DigikamLabel(ColorLabel),
+    /// The only item of darktable's list, by its number there.
+    DarktableLabels(usize),
 }
 
-impl Stored {
+impl Stored<'_> {
     fn property(self) -> Property {
         match self {
             Self::Rating(_) => RATING,
             Self::Pick(_) => PICK,
             Self::Good(_) => GOOD,
             Self::PickLabel(_) => PICK_LABEL,
+            Self::Label(_) => LABEL,
+            Self::DigikamLabel(_) => DIGIKAM_LABEL,
+            Self::DarktableLabels(_) => DARKTABLE_LABELS,
         }
     }
 
+    /// The value as the file's source holds it, with entities escaped.
     fn text(self) -> String {
         match self {
             Self::Rating(rating) => rating.to_string(),
@@ -331,6 +443,15 @@ impl Stored {
                 PhotoFlag::Picked => "3",
             }
             .to_owned(),
+            Self::Label(name) => {
+                // XML 1.0 has no way to write most control characters.
+                let name: String = name.chars().filter(|c| !c.is_control()).collect();
+                escape(name.as_str()).into_owned()
+            }
+            Self::DigikamLabel(label) => labels::digikam_number(label).to_string(),
+            Self::DarktableLabels(number) => {
+                format!("<rdf:Seq><rdf:li>{number}</rdf:li></rdf:Seq>")
+            }
         }
     }
 
@@ -342,23 +463,29 @@ impl Stored {
             Self::Pick(flag) => pick_flag(raw) == Some(flag),
             Self::Good(good) => parse_boolean(raw) == Some(good),
             Self::PickLabel(flag) => pick_label_flag(raw) == Some(flag),
+            Self::Label(name) => raw.trim() == name,
+            Self::DigikamLabel(label) => labels::from_digikam(raw) == Some(label),
+            Self::DarktableLabels(number) => raw.trim() == number.to_string(),
         }
     }
 
-    /// Whether a file without the property gets it. digiKam's label is only
-    /// kept current where digiKam wrote it.
+    /// Whether a file without the property gets it, as an attribute. digiKam's
+    /// labels are only kept current where digiKam wrote them.
     fn added_where_missing(self) -> bool {
-        !matches!(self, Self::PickLabel(_))
+        matches!(
+            self,
+            Self::Rating(_) | Self::Pick(_) | Self::Good(_) | Self::Label(_)
+        )
     }
 }
 
 #[derive(Clone, Copy)]
-enum Change {
-    Set(Stored),
+enum Change<'a> {
+    Set(Stored<'a>),
     Remove(Property),
 }
 
-impl Change {
+impl Change<'_> {
     fn property(self) -> Property {
         match self {
             Self::Set(value) => value.property(),
@@ -367,8 +494,44 @@ impl Change {
     }
 }
 
-/// What storing `review` sets and removes.
-fn changes(review: PhotoReview) -> [Change; 4] {
+/// What storing `label` in `packet` sets and removes: nothing where it is
+/// what the packet records, so a name CalibRaw does not know, or a color it
+/// does not have, stays until the photo gets a label here.
+fn label_changes<'a>(
+    packet: &Packet<'_>,
+    label: ColorLabel,
+    names: &'a LabelNames,
+) -> Vec<Change<'a>> {
+    let recorded = recorded_label(packet).map_or(ColorLabel::None, |found| found.label(names));
+    if recorded == label {
+        return Vec::new();
+    }
+    let mut changes = vec![Change::Set(Stored::DigikamLabel(label))];
+    let name = first_value(packet, LABEL);
+    match (names.name(label), labels::darktable_number(label)) {
+        (Some(new_name), Some(number)) => {
+            let by_darktable = [DARKTABLE_VERSION, DARKTABLE_LABELS]
+                .into_iter()
+                .any(|property| first_value(packet, property).is_some());
+            if by_darktable {
+                changes.push(Change::Set(Stored::DarktableLabels(number)));
+            }
+            if !by_darktable || name.is_some() {
+                changes.push(Change::Set(Stored::Label(new_name)));
+            }
+        }
+        _ => {
+            changes.push(Change::Remove(DARKTABLE_LABELS));
+            if name.is_some_and(|name| names.label(name).is_some()) {
+                changes.push(Change::Remove(LABEL));
+            }
+        }
+    }
+    changes
+}
+
+/// What storing `review`'s rating and flag sets and removes.
+fn changes(review: PhotoReview) -> [Change<'static>; 4] {
     let rating = if review.flag == PhotoFlag::Rejected && review.rating == 0 {
         REJECTED_RATING
     } else {
@@ -411,16 +574,21 @@ impl<'a> Occurrence<'a> {
         }
     }
 
+    /// The value, the first one of a list.
     fn value(&self) -> &'a str {
         match self {
             Self::Attribute { value, .. } => value,
-            Self::Element { element, .. } => element.text().trim(),
+            Self::Element { element, .. } => element
+                .seq_texts()
+                .first()
+                .copied()
+                .unwrap_or_else(|| element.text().trim()),
         }
     }
 
     /// The edit that makes this occurrence hold `change`; `None` when it
     /// already does.
-    fn edit(&self, text: &str, change: Change) -> Option<(Range<usize>, String)> {
+    fn edit(&self, text: &str, change: Change<'_>) -> Option<(Range<usize>, String)> {
         match (self, change) {
             (_, Change::Set(value)) if value.matches(self.value()) => None,
             (

@@ -425,6 +425,7 @@ pub(super) fn thumbnail_tile(
         );
     }
 
+    paint_label_strip(&painter, tile_rect, radius, entry.review().label);
     let mut badges = BadgeSlots::new(tile_rect);
     // Selecting shows the check on every tile, so no badge hides under it.
     if selected.is_some() {

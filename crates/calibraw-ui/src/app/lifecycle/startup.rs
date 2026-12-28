@@ -38,11 +38,12 @@ impl CalibRawApp {
             crate::sidecar::xmp_review::XmpReviewSettings {
                 sync: performance.xmp_review_sync,
                 sidecar_name: performance.xmp_sidecar_name,
+                label_names: performance.xmp_label_names.clone(),
             }
         } else {
             crate::sidecar::xmp_review::XmpReviewSettings::default()
         };
-        crate::sidecar::xmp_review::set_xmp_review_settings(xmp_review);
+        crate::sidecar::xmp_review::set_xmp_review_settings(xmp_review.clone());
         let discord_presence = DiscordPresence::new(performance.discord_rich_presence);
         let last_library_folder = performance.last_library_folder.clone();
         let last_library_selected_folder = performance.last_library_selected_folder.clone();
@@ -511,6 +512,7 @@ impl CalibRawApp {
                 shortcut_recording: None,
                 shortcut_feedback: None,
                 settings_dialog: None,
+                label_name_drafts: Default::default(),
                 numeric_keyboard: false,
                 review_feedback: None,
                 performance_stats: Default::default(),

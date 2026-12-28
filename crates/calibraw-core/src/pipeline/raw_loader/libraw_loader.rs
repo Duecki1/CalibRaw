@@ -365,6 +365,8 @@ pub(super) fn load_raw_display_metadata(path: &Path) -> Result<super::RawDisplay
 fn display_metadata_from_context(ctx: &LibRawContext) -> Result<super::RawDisplayMetadata> {
     let sizes = &ctx.data().rawdata.sizes;
     let other = &ctx.data().other;
+    let iparams = &ctx.data().rawdata.iparams;
+    let lens = &ctx.data().lens;
     let width = u32::from(sizes.width);
     let height = u32::from(sizes.height);
     anyhow::ensure!(
@@ -376,7 +378,7 @@ fn display_metadata_from_context(ctx: &LibRawContext) -> Result<super::RawDispla
         5 | 6 => [height, width],
         _ => [width, height],
     };
-    Ok(super::RawDisplayMetadata {
+    let mut metadata = super::RawDisplayMetadata {
         aperture: finite_positive_or_zero(other.aperture),
         dimensions,
         iso_speed: finite_positive_or_zero(other.iso_speed),
@@ -387,7 +389,18 @@ fn display_metadata_from_context(ctx: &LibRawContext) -> Result<super::RawDispla
         // on every platform, as `LoadedRaw.capture_metadata` does.
         #[allow(clippy::unnecessary_cast)] // Width-normalising cast, not a numeric conversion.
         taken_seconds: taken_seconds(other.timestamp as i64),
-    })
+        camera_make: c_array_to_string(&iparams.make),
+        camera_model: c_array_to_string(&iparams.model),
+        lens_make: c_array_to_string(&lens.LensMake),
+        lens_model: c_array_to_string(&lens.Lens),
+    };
+    let makernote_lens = super::makernote_lens::from_libraw_id(
+        &metadata.camera_make,
+        lens.makernotes.LensID,
+        metadata.focal_length,
+    );
+    super::makernote_lens::record_display(&mut metadata, makernote_lens);
+    Ok(metadata)
 }
 
 fn open_libraw(path: &Path) -> Result<LibRawContext> {
