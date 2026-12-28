@@ -6,38 +6,25 @@
           "effect": "Relight",
           "settings": {
             "relight": {
-              "ambient": 50.0,
-              "amount": 70.0,
-              "shadows_enabled": true,
-              "source": [
-                70.0,
-                40.0
-              ],
               "additional": [
                 {
                   "amount": 60.0,
-                  "source": [
-                    25.0,
-                    55.0
-                  ],
+                  "color": [0.6,0.75,1.0],
                   "depth": 20.0,
-                  "color": [
-                    0.6,
-                    0.75,
-                    1.0
-                  ]
+                  "source": [25.0,55.0]
                 },
                 {
                   "amount": 40.0,
-                  "source": [
-                    50.0,
-                    15.0
-                  ],
                   "depth": -60.0,
+                  "shadows_enabled": true,
                   "size": 60.0,
-                  "shadows_enabled": true
+                  "source": [50.0,15.0]
                 }
-              ]
+              ],
+              "ambient": 50.0,
+              "amount": 70.0,
+              "shadows_enabled": true,
+              "source": [70.0,40.0]
             }
           }
         }

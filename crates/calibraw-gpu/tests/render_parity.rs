@@ -33,12 +33,14 @@ use calibraw_gpu::pipeline::{
     build_proxy, export_mask_pngs, spawn_tiled_export, CameraColorModel, CameraProfileChoice,
     CameraProfileMode, CameraWhiteBalanceModel, CfaKind, CompactPixelMap, ExportBitDepth,
     ExportEvent, ExportFiles, ExportFormat, ExportMetadata, ExportSettings, ExportTarget,
-    LinearSampleFormat, LoadedRaw, MaskPngJob, OutputColorSpace, ProfileColor, ProxySpec,
-    RasterClipping, SourceCorrections, TileSpec, TiledExportJob, ToneCurve,
+    GpuProgramPrewarm, LinearSampleFormat, LoadedRaw, LocalAdjustments, MaskPngJob,
+    OutputColorSpace, ProfileColor, ProxySpec, RasterClipping, SourceCorrections, TileSpec,
+    TiledExportJob, ToneCurve,
 };
 use calibraw_gpu::{request_headless_device, wgpu, HeadlessAdapter, HeadlessDeviceRequest};
 use image::{ImageBuffer, Rgb, RgbImage};
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{atomic::AtomicBool, Arc};
@@ -66,6 +68,20 @@ fn rendered_cases_match_their_goldens() {
         texture_dimension: wgpu::Limits::default().max_texture_dimension_2d,
     })
     .unwrap_or_else(|error| panic!("render parity needs a GPU adapter: {error}"));
+
+    let program_prewarm = Arc::new(GpuProgramPrewarm::on_demand(Some(
+        output.join("pipeline-cache"),
+    )));
+    let defaults = CaseDefaults::build();
+    let mut cached_inputs: HashMap<String, Input> = HashMap::new();
+    let mut cached_input = |name: &str| -> Input {
+        if let Some(found) = cached_inputs.get(name) {
+            return found.clone();
+        }
+        let built = input(name);
+        cached_inputs.insert(name.to_owned(), built.clone());
+        built
+    };
 
     let mut failures = Vec::new();
     for case in cases(&root) {
@@ -100,7 +116,7 @@ fn rendered_cases_match_their_goldens() {
             renders.push((rendered, case.with_extension("png")));
         } else if let Some(input_name) = input_name.strip_prefix("masks-") {
             let stem = case.file_stem().unwrap().to_string_lossy();
-            let edits = edits(&case);
+            let edits = edits(&case, &defaults);
             let files: Vec<_> = (1..=edits.masks.masks.len())
                 .map(|number| {
                     let file = format!("-mask-{number:02}.png");
@@ -111,19 +127,21 @@ fn rendered_cases_match_their_goldens() {
                 })
                 .collect();
             let targets: Vec<_> = files.iter().map(|(rendered, _)| rendered.clone()).collect();
-            export_masks(input(input_name), edits, &targets);
+            export_masks(cached_input(input_name), edits, &targets);
             renders.extend(files);
         } else {
             let rendered = output.join(format!("{name}.png"));
-            let edits = edits(&case);
+            let edits = edits(&case, &defaults);
             render(
                 &gpu.device,
                 &gpu.queue,
-                with_camera_profile(input(&input_name), &edits),
+                &program_prewarm,
+                with_camera_profile(cached_input(&input_name), &edits),
                 edits,
                 TileSpec::default(),
                 &rendered,
             );
+            let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
             renders.push((rendered, case.with_extension("png")));
         }
         for (rendered, golden) in renders {
@@ -182,13 +200,63 @@ fn cases(root: &Path) -> Vec<PathBuf> {
     cases
 }
 
-/// The case's sidecar, its missing fields taken from a default edit.
-fn edits(case: &Path) -> EditState {
-    let mut document: Value =
-        serde_json::from_slice(&sidecar::encode(sidecar::default_edit_state()).unwrap()).unwrap();
+struct CaseDefaults {
+    document: Value,
+    mask: Value,
+    component: Value,
+}
+
+impl CaseDefaults {
+    fn build() -> Self {
+        let document =
+            serde_json::from_slice(&sidecar::encode(sidecar::default_edit_state()).unwrap())
+                .unwrap();
+        let mask = json!({
+            "adjustments": LocalAdjustments::default(),
+            "adjustments_enabled": true,
+            "components": [],
+            // Matches LocalMask::effect (retires with that legacy field in v2.0.0).
+            "effect": "Adjustment",
+            "enabled": true,
+            "invert": false,
+            "name": "Mask",
+            "opacity": 1.0,
+        });
+        let component = json!({
+            "combine": "Add",
+            "enabled": true,
+            "invert": false,
+            "name": "Component",
+        });
+        Self {
+            document,
+            mask,
+            component,
+        }
+    }
+}
+
+/// The case's sidecar, its missing fields (including omitted mask and
+/// component defaults) taken from a default edit.
+fn edits(case: &Path, defaults: &CaseDefaults) -> EditState {
+    let mut document = defaults.document.clone();
     let changes: Value = serde_json::from_slice(&fs::read(case).unwrap())
         .unwrap_or_else(|error| panic!("{}: {error}", case.display()));
     merge(&mut document, changes);
+    if let Some(Value::Array(masks)) = document.pointer_mut("/edits/masks/masks") {
+        for mask in masks {
+            let mut merged = defaults.mask.clone();
+            merge(&mut merged, mask.take());
+            if let Some(Value::Array(components)) = merged.get_mut("components") {
+                for component in components {
+                    let mut merged_component = defaults.component.clone();
+                    merge(&mut merged_component, component.take());
+                    *component = merged_component;
+                }
+            }
+            *mask = merged;
+        }
+    }
     sidecar::decode(&serde_json::to_vec(&document).unwrap())
         .unwrap_or_else(|error| panic!("{}: {error}", case.display()))
         .edits
@@ -207,6 +275,7 @@ fn merge(base: &mut Value, changes: Value) {
 }
 
 /// A case's synthetic photo ([`input`]).
+#[derive(Clone)]
 struct Input {
     raw: LoadedRaw,
     /// Developed at half its size, reduced as a preview's proxy is (a mosaic
@@ -535,6 +604,7 @@ fn hash(x: u32, y: u32) -> f32 {
 fn render(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
+    program_prewarm: &Arc<GpuProgramPrewarm>,
     input: Input,
     edits: EditState,
     tile_spec: TileSpec,
@@ -578,7 +648,7 @@ fn render(
             },
             metadata: ExportMetadata::default(),
             cancellation: Arc::new(AtomicBool::new(false)),
-            program_prewarm: None,
+            program_prewarm: Some(Arc::clone(program_prewarm)),
         },
     );
     loop {

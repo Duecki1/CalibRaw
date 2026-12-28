@@ -3,10 +3,10 @@
     "exposure": {
       "film": {
         "negative": {
-          "stock": "black_and_white",
-          "base": [0.9, 0.9, 0.9],
-          "exponents": [1.6666666, 1.6666666, 1.6666666],
-          "print_exposure": -4.5
+          "base": [0.9,0.9,0.9],
+          "exponents": [1.6666666,1.6666666,1.6666666],
+          "print_exposure": -4.5,
+          "stock": "black_and_white"
         }
       }
     }

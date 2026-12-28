@@ -1,8 +1,8 @@
 {
-  "schema_version": 9,
   "edits": {
     "exposure": {
       "sharpen_amount": 0
     }
-  }
+  },
+  "schema_version": 9
 }

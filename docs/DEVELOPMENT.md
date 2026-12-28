@@ -359,7 +359,9 @@ images and JSON like code.
 
 `crates/calibraw-gpu/tests/render_parity.rs` exports every case in
 `data/render-parity/<input>/` and compares it with the PNG beside it. A case
-is a sidecar that lists only the fields it changes; `<input>` is one of the
+is a sidecar that lists only the fields it changes (omitted fields of the
+document, each mask in `edits.masks.masks`, and each component in
+`components` take their defaults); `<input>` is one of the
 synthetic photos `scene`, `linear` (the scene as a clipped LinearRaw DNG
 holds it), `bayer`, `xtrans` and `mono` (the scene's luminance on a sensor
 without colour filters); a mosaic with `-hot`
@@ -389,8 +391,16 @@ JSON and bless.
 Lightroom XMP preset, XMP rating, flag and color label (`data/formats/review/`:
 sidecars of other apps and images with an embedded packet) and edit file (`data/formats/edit/`:
 `.calibraw-edit` packages, a bare `.calibraw` sidecar and that of a virtual
-copy) in `data/formats/` the way the app does, writes it again and compares the result with `<name>.expected.json`. A layout change or new import
-mapping gets a fixture here: an old-layout or real-world file.
+copy) in `data/formats/` the way the app does, writes it again and compares the
+result with `<name>.expected.json`. Sidecar and preset JSON inputs may carry
+`"$base": "<stem>"` to patch a permanent sibling fixture (`"$delete"` drops a
+key from the base object); fixtures loaded directly by other tests (such as
+`ui_review_tests.rs`) stay standalone. Canonical default layouts are pinned
+verbatim in `data/formats/_defaults.expected.json`, and each sidecar, preset,
+XMP and edit `.expected.json` stores the lossless diff against those defaults
+(`"$absent"` marks an omitted default key), verified by round-tripping on every
+run. A layout change or new import mapping gets a fixture here: an old-layout
+or real-world file.
 
 ```sh
 cargo test --locked -p calibraw-gpu --test render_parity

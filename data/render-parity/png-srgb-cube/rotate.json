@@ -1,6 +1,10 @@
 {
   "edits": {
-    "exposure": { "sharpen_amount": 0 },
-    "geometry": { "quarter_turns": 1 }
+    "exposure": {
+      "sharpen_amount": 0
+    },
+    "geometry": {
+      "quarter_turns": 1
+    }
   }
 }

@@ -6,7 +6,10 @@
     },
     "lens": {
       "enabled": true,
-      "manual": {"distortion": 60.0, "vignetting": 35.0}
+      "manual": {
+        "distortion": 60.0,
+        "vignetting": 35.0
+      }
     }
   }
 }

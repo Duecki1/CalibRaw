@@ -8,11 +8,8 @@
             "relight": {
               "ambient": 60.0,
               "amount": 80.0,
-              "source": [
-                50.0,
-                42.0
-              ],
-              "depth": 60.0
+              "depth": 60.0,
+              "source": [50.0,42.0]
             }
           }
         }

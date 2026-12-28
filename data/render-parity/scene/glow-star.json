@@ -6,14 +6,14 @@
           "effect": "StyledGlow",
           "settings": {
             "styled_glow": {
-              "style": "Star",
               "amount": 100.0,
-              "range": 60.0,
-              "spread": 60.0,
-              "warmth": 20.0,
               "direction": 10.0,
+              "points": "Six",
+              "range": 60.0,
               "softness": 30.0,
-              "points": "Six"
+              "spread": 60.0,
+              "style": "Star",
+              "warmth": 20.0
             }
           }
         }

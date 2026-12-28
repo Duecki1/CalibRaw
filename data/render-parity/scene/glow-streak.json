@@ -6,13 +6,13 @@
           "effect": "StyledGlow",
           "settings": {
             "styled_glow": {
-              "style": "Streak",
               "amount": 100.0,
-              "range": 60.0,
-              "spread": 60.0,
-              "warmth": 20.0,
               "direction": -15.0,
-              "softness": 70.0
+              "range": 60.0,
+              "softness": 70.0,
+              "spread": 60.0,
+              "style": "Streak",
+              "warmth": 20.0
             }
           }
         }

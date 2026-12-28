@@ -8,8 +8,8 @@
             "fog": {
               "amount": 70.0,
               "density": 60.0,
-              "start_depth": 0.0,
-              "softness": 30.0
+              "softness": 30.0,
+              "start_depth": 0.0
             }
           }
         }

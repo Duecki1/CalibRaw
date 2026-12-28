@@ -6,122 +6,70 @@
           "effect": "Relight",
           "settings": {
             "relight": {
-              "ambient": 35.0,
-              "amount": 45.0,
-              "source": [
-                60.0,
-                35.0
-              ],
-              "light_depth": -10.0,
-              "size": 25.0,
-              "shadows_enabled": true,
               "additional": [
                 {
                   "amount": 50.0,
-                  "source": [
-                    20,
-                    30
-                  ],
+                  "color": [1,0.7,0.5],
                   "light_depth": -40,
+                  "shadows_enabled": true,
                   "size": 20,
-                  "shadows_enabled": true,
-                  "color": [
-                    1,
-                    0.7,
-                    0.5
-                  ]
+                  "source": [20,30]
                 },
                 {
                   "amount": 50.0,
-                  "source": [
-                    80,
-                    25
-                  ],
+                  "color": [0.6,0.75,1],
                   "light_depth": -20,
+                  "shadows_enabled": true,
                   "size": 35,
-                  "shadows_enabled": true,
-                  "color": [
-                    0.6,
-                    0.75,
-                    1
-                  ]
+                  "source": [80,25]
                 },
                 {
                   "amount": 50.0,
-                  "source": [
-                    50,
-                    70
-                  ],
+                  "color": [1,1,0.8],
                   "light_depth": 30,
+                  "shadows_enabled": true,
                   "size": 10,
-                  "shadows_enabled": true,
-                  "color": [
-                    1,
-                    1,
-                    0.8
-                  ]
+                  "source": [50,70]
                 },
                 {
                   "amount": 50.0,
-                  "source": [
-                    10,
-                    60
-                  ],
+                  "color": [1,0.5,0.6],
                   "light_depth": 10,
+                  "shadows_enabled": true,
                   "size": 50,
-                  "shadows_enabled": true,
-                  "color": [
-                    1,
-                    0.5,
-                    0.6
-                  ]
+                  "source": [10,60]
                 },
                 {
                   "amount": 50.0,
-                  "source": [
-                    90,
-                    60
-                  ],
+                  "color": [0.6,1,0.7],
                   "light_depth": 50,
+                  "shadows_enabled": true,
                   "size": 25,
-                  "shadows_enabled": true,
-                  "color": [
-                    0.6,
-                    1,
-                    0.7
-                  ]
+                  "source": [90,60]
                 },
                 {
                   "amount": 50.0,
-                  "source": [
-                    35,
-                    15
-                  ],
+                  "color": [1,0.9,0.9],
                   "light_depth": -60,
-                  "size": 15,
                   "shadows_enabled": true,
-                  "color": [
-                    1,
-                    0.9,
-                    0.9
-                  ]
+                  "size": 15,
+                  "source": [35,15]
                 },
                 {
                   "amount": 50.0,
-                  "source": [
-                    65,
-                    80
-                  ],
+                  "color": [0.8,0.7,1],
                   "light_depth": 0,
-                  "size": 40,
                   "shadows_enabled": true,
-                  "color": [
-                    0.8,
-                    0.7,
-                    1
-                  ]
+                  "size": 40,
+                  "source": [65,80]
                 }
-              ]
+              ],
+              "ambient": 35.0,
+              "amount": 45.0,
+              "light_depth": -10.0,
+              "shadows_enabled": true,
+              "size": 25.0,
+              "source": [60.0,35.0]
             }
           }
         }

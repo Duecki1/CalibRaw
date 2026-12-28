@@ -1,10 +1,10 @@
 {
-  "schema_version": 12,
   "edits": {
     "exposure": {
-      "sharpen_amount": 0,
       "highlights": -100,
+      "sharpen_amount": 0,
       "whites": -100
     }
-  }
+  },
+  "schema_version": 12
 }

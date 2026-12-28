@@ -6,9 +6,9 @@
           "effect": "ColorFringe",
           "settings": {
             "color_fringe": {
-              "style": "Lens",
               "amount": 100.0,
-              "prism": 0.0
+              "prism": 0.0,
+              "style": "Lens"
             }
           }
         }
