@@ -25,7 +25,7 @@ use moduwu_design::ScreenLayout;
 
 pub(crate) struct Sidebar;
 
-mod adjustment_cards;
+pub(in crate::ui) mod adjustment_cards;
 mod histogram;
 mod mask_effects;
 
@@ -110,7 +110,7 @@ mod masks;
 mod navigation;
 mod photo_rows;
 mod portrait_fill;
-mod single_open_cards;
+pub(in crate::ui) mod single_open_cards;
 mod watermark;
 
 pub(crate) use context_bar::ContextBar;

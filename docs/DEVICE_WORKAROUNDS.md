@@ -52,6 +52,8 @@ These are not run-time checks. The code is written so the bug cannot trigger any
 | `crates/calibraw-gpu/src/pipeline/gpu/wait.rs` | Android PowerVR BXM (Redmi) | One long blocking wait | The driver returns from a maximum-timeout wait before the work is done, so waits are polled in 100 ms slices |
 | Parallel row reads in `crates/calibraw-gpu/src/pipeline/gpu/readback.rs` | Mali-G710 (Pixel 7 Pro) | One core reading mapped GPU memory | The memory may be uncached, and one core reads only a few hundred MB/s |
 
+The fallback of `render_geometry_output` in `crates/calibraw-gpu/src/pipeline/export/geometry_output.rs` is a run-time check, but for every device: where `output_finish.wgsl` finds a pixel that is NaN or infinite, the CPU finishes the export. An Adreno 610 (HONOR ELN-W09, Android 13, driver of 2022-02-18, compiler EV031.32.02.17) failed sRGB exports with a crop that way, while the same photo exported as Rec.2020, which the CPU finishes ([#245](https://github.com/Duecki1/CalibRaw/issues/245)). What its compiler gets wrong is not known.
+
 ## 4. Sizing that came from a device
 
 - `CHUNK_TARGET` (100 ms) in `work.rs` is a twentieth of Adreno's two-second limit.

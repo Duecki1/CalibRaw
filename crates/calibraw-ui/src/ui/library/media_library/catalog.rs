@@ -55,17 +55,15 @@ pub(in crate::ui::library) fn catalog_media_folder(
                 })
         };
         let listed_sidecar = document.sidecar;
-        let listed_xmp = document.xmp_sidecars;
+        // XMP describes the photo file, not the edits of a virtual copy.
+        let listed_xmp = document.xmp_sidecars.filter(|_| document.copy.is_none());
         let mut asset = LibraryAsset::from_android_document(document);
         let file_name = OsString::from(&asset.display_name);
         let stamp = photo_stamp(&asset.metadata);
         let cache = deferred.cache_mut(slot);
         match cache.get(&file_name, stamp) {
             Some(metadata) => {
-                apply_display_metadata(
-                    &mut asset.metadata,
-                    media_library_display_metadata(metadata),
-                );
+                apply_display_metadata(&mut asset, &metadata);
             }
             None => {
                 deferred.defer(asset.id.clone(), slot, file_name.clone(), Some(stamp));
@@ -75,7 +73,10 @@ pub(in crate::ui::library) fn catalog_media_folder(
             ListedSidecar::Unlisted => PhotoSidecar::Unlisted,
             ListedSidecar::Absent => PhotoSidecar::Absent,
             ListedSidecar::Present(stamp) => {
-                match deferred.cache_mut(slot).sidecar(&file_name, stamp) {
+                match deferred
+                    .cache_mut(slot)
+                    .sidecar(&file_name, asset.virtual_copy(), stamp)
+                {
                     Some(summary) => {
                         asset.metadata.edited = summary.edited;
                         PhotoSidecar::Summarized(summary)
@@ -99,7 +100,7 @@ pub(in crate::ui::library) fn catalog_media_folder(
         if let Some(review) = known_review(&sidecar, &xmp) {
             asset.metadata.review = review;
         }
-        deferred.set_listed(asset.id.clone(), slot, file_name, sidecar, xmp);
+        deferred.set_listed(&asset, slot, file_name, sidecar, xmp);
         assets.push(asset);
     }
     // Drops the entries of removed photos now; the workers save what they read.

@@ -9,6 +9,7 @@
 //! then replaced, so neither version is lost. The copy is an ordinary sidecar
 //! that can be imported onto its photo.
 
+use super::virtual_copy::without_copy_marker;
 use super::*;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -75,15 +76,16 @@ pub fn conflict_copy_suffix(bytes: &[u8]) -> String {
 }
 
 /// The name of the photo the sidecar called `file_name` belongs to; a kept
-/// copy belongs to the photo it was kept for.
+/// copy and a virtual copy belong to the photo they were made for.
 pub(super) fn photo_name_of_sidecar(file_name: &str) -> &str {
     let name = file_name.strip_suffix(SIDECAR_SUFFIX).unwrap_or(file_name);
-    match name.rsplit_once(CONFLICT_MARKER) {
+    let name = match name.rsplit_once(CONFLICT_MARKER) {
         Some((photo, digits))
             if digits.len() == 16 && digits.bytes().all(|digit| digit.is_ascii_hexdigit()) =>
         {
             photo
         }
         _ => name,
-    }
+    };
+    without_copy_marker(name)
 }

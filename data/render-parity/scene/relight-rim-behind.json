@@ -8,13 +8,10 @@
             "relight": {
               "ambient": 50.0,
               "amount": 80.0,
-              "source": [
-                42.0,
-                50.0
-              ],
               "light_depth": 100.0,
+              "shadows_enabled": true,
               "size": 30.0,
-              "shadows_enabled": true
+              "source": [42.0,50.0]
             }
           }
         }

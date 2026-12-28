@@ -208,6 +208,14 @@ them. Both denoise cases run directly on sensor data. The file header documents 
 
 ### AI quality ratings
 
+A feature's quality setting decides its models wherever the feature is used;
+no tool picks a quality of its own. An object selection runs the Object
+quality's models in a mask, the subject refinement and Remove alike
+(`CalibRawApp::object_models`). A quality applies to results made from then on.
+Changing the Subject, Sky or Scene depth quality also stops the open photo's
+older results from being reused (`MaskState::note_quality_changed`), while a
+photo opened later shares the results its edit holds, whatever their quality.
+
 Desktop Remove defaults to Big-LaMa. FLUX 512 and 1024 share the five files in
 `flux-remove-1/` under the model root. Each pass generates at its crop's
 size, up to 512px or 1024px. On CPU, the four transformer steps can take
@@ -351,7 +359,9 @@ images and JSON like code.
 
 `crates/calibraw-gpu/tests/render_parity.rs` exports every case in
 `data/render-parity/<input>/` and compares it with the PNG beside it. A case
-is a sidecar that lists only the fields it changes; `<input>` is one of the
+is a sidecar that lists only the fields it changes (omitted fields of the
+document, each mask in `edits.masks.masks`, and each component in
+`components` take their defaults); `<input>` is one of the
 synthetic photos `scene`, `linear` (the scene as a clipped LinearRaw DNG
 holds it), `bayer`, `xtrans` and `mono` (the scene's luminance on a sensor
 without colour filters); a mosaic with `-hot`
@@ -378,11 +388,19 @@ tone or colour does not. A new effect or adjustment gets a case here: add the
 JSON and bless.
 
 `crates/calibraw-core/tests/formats.rs` reads every sidecar, preset,
-Lightroom XMP preset and XMP rating (`data/formats/review/`: sidecars of other
-apps and images with an embedded packet) and edit file (`data/formats/edit/`:
-`.calibraw-edit` packages and a bare `.calibraw` sidecar) in `data/formats/`
-the way the app does, writes it again and compares the result with `<name>.expected.json`. A layout change or new import
-mapping gets a fixture here: an old-layout or real-world file.
+Lightroom XMP preset, XMP rating, flag and color label (`data/formats/review/`:
+sidecars of other apps and images with an embedded packet) and edit file (`data/formats/edit/`:
+`.calibraw-edit` packages, a bare `.calibraw` sidecar and that of a virtual
+copy) in `data/formats/` the way the app does, writes it again and compares the
+result with `<name>.expected.json`. Sidecar and preset JSON inputs may carry
+`"$base": "<stem>"` to patch a permanent sibling fixture (`"$delete"` drops a
+key from the base object); fixtures loaded directly by other tests (such as
+`ui_review_tests.rs`) stay standalone. Canonical default layouts are pinned
+verbatim in `data/formats/_defaults.expected.json`, and each sidecar, preset,
+XMP and edit `.expected.json` stores the lossless diff against those defaults
+(`"$absent"` marks an omitted default key), verified by round-tripping on every
+run. A layout change or new import mapping gets a fixture here: an old-layout
+or real-world file.
 
 ```sh
 cargo test --locked -p calibraw-gpu --test render_parity
@@ -691,9 +709,15 @@ canvases, mask cards, and colour controls in their existing components.
   `CalibRawApp::report_error(ErrorKind, message)` (`app/error_dialogs.rs`). It
   queues the shared error dialog, keeps the message in the status line and logs
   it, so no failure is visible only in the logs. Add an `ErrorKind` when no
-  existing title fits. `ui.notice` alone is for successes, cancellations and
-  precondition hints such as "Open a photo first". Only errors that offer
-  recovery actions, such as the sidecar save failure, keep their own dialog.
+  existing title fits. Only errors that offer recovery actions, such as the
+  sidecar save failure, keep their own dialog.
+- Tell what an action did where nothing else shows it, such as an export, and
+  why it did nothing, such as "Open a photo first", with
+  `CalibRawApp::announce`, or `LibraryState::report` in the Library. Both show
+  the message over every tab for a few seconds (`ui/announcements.rs`).
+  `ui.notice` and `library.status` alone reach only an Android task's
+  notification: they are for progress, cancellations and results in plain
+  view.
 - Route user tab navigation through `activate_tab`, and sidebar/tool changes
   through `AppAction`. Background document loading and batch operations contain
   documented exceptions: interactive tab activation can cancel their AI work.
@@ -714,19 +738,23 @@ canvases, mask cards, and colour controls in their existing components.
   with Subtract over Intersect at its right, follows the open mask's components and
   scrolls with them; nothing is pinned. The sheet has
   no fixed stops: a drag
-  leaves it at any height, kept for every tool (`SheetSize::Custom`), and a
+  leaves it at any height, kept for every tool (`SheetSize::Custom`; phones
+  and tablets forget it when the app ends), and a
   release near the tab's automatic height, where the handle brightens, or a
   long press on the handle returns it to sizing itself (`SheetSize::Auto`,
   the default). Each tab and
   section has its own automatic height: at least Edit's (the section header
   and three slider rows, which every tool reaches, adding the height of the
   context tabs it lacks), and higher
-  where a block must show whole, which the section marks with
-  `sheet_reveal::reveal_to` (Grading's wheel, a curve in the panel, Color's
-  white balance, the mixer, Crop's Straighten, the Retouch brush, Export's
-  file). An added effect's or a mask component's card shows its first three
+  where more should show, which the section marks with
+  `sheet_reveal::reveal_to` (Color's white balance, the mixer, the Retouch
+  brush). An added effect's or a mask component's card shows its first three
   sliders and the other controls above them (`sheet_reveal::count_sliders`;
-  the slider widgets report themselves). The sheet springs between them,
+  the slider widgets report themselves). Both stop at 38 % of the screen
+  (`REVEAL_MAX_SHARE`), which leaves a landscape photo clear, and the rest
+  scrolls. Only what is no use in part rises further, marked with
+  `sheet_reveal::reveal_whole`: Grading's wheel, a curve in the panel, Crop's
+  Straighten and Export's file. The sheet springs between them,
   measured from the bottom of the screen, as the bars below it change height
   with the tool (`SheetMotion`). The photo never moves with the tool: it stays
   placed above the sheet Edit has at that size, and a taller sheet covers its
@@ -778,6 +806,9 @@ canvases, mask cards, and colour controls in their existing components.
   Welcome, Preview & performance, Editing and Privacy. A new question
   becomes a `SetupSection` in one of them and adds neither a step nor a
   dialog at start-up. A step with nothing to ask on a platform is left out.
+  Where Privacy asks about GitHub update checks, its footer answers that
+  question instead of showing Next: Allow automatic checks, Not now or Back.
+  Any other question on the page, such as Discord, keeps its own switch above.
   Android 13 and later has a fifth, Notifications: it names the tasks that
   notify, and Android's permission prompt follows it as setup closes. Someone
   who finished setup before sees it once by itself. Update its list when
@@ -958,9 +989,12 @@ sharpened, watermarked and encoded there (`pipeline/gpu/output_finish.rs`,
 packed RGBA. GPU `exp`, `log2` and `pow` differ from the CPU's by a few ULP, so a
 sample can differ from the CPU path by one 8-bit level, or a few 16-bit levels.
 A finishing pipeline that cannot be created falls back to the CPU and records
-why. Other output spaces, float masters and exports without geometry finish on
-the CPU: ordered batches of 32 rows across CPU cores, each pixel retaining the
-serial calculation order. Rows are finished on their own thread while the GPU
+why, and one that finds a pixel that is NaN or infinite leaves the rows from its
+band on to the CPU. The diagnostics then say how many values of the rows it read
+were not finite: none in all rows means the pass is at fault, and later exports
+skip it until the app restarts. Other output spaces, float masters and exports without
+geometry finish on the CPU: ordered batches of 32 rows across CPU cores, each
+pixel retaining the serial calculation order. Rows are finished on their own thread while the GPU
 renders the next band of tiles, or resamples the next band of output; without
 geometry this holds a second band of tiles when the memory allowance has room
 for it. A single JPEG
@@ -1189,7 +1223,7 @@ when off. Turn it on with `CALIBRAW_GPU_STAGE_TIMING=1` on the desktop, or by
 launching Android with the extra
 `--ez de.duecki.calibraw.GPU_STAGE_TIMING true`.
 
-While a control or a mask is dragged, a slow GPU shows a half-size preview that the full one replaces on release, fitted or zoomed in (`interactive_preview.rs`); a mask drag rasterizes only the layers it changes, at the reduced graph's mask atlas. The editor chooses by timing the batches of the preview that is shown. The Settings toggle "Fall back to lower quality when the GPU is too slow" (`interactive_preview_fallback`, on by default on Android, off on desktop) allows this path at all; on the desktop `CALIBRAW_INTERACTIVE_PREVIEW=always`, `auto` or `off` overrides the setting to compare the paths. After every control drag the diagnostics line `Control drag: …` (`Control drag (zoomed in): …` when zoomed) logs how many GPU batches each preview ran and their median times, which is how to compare the two paths on a device.
+While a control or a mask is dragged, a slow GPU shows a half-size preview that the full one replaces on release, fitted or zoomed in (`interactive_preview.rs`); a mask drag rasterizes only the layers it changes, at the reduced graph's mask atlas. The editor chooses by timing the batches of the preview that is shown. The Settings toggle "Allow lower quality while dragging" (`interactive_preview_fallback`, on by default on Android, off on desktop) allows this path at all; on the desktop `CALIBRAW_INTERACTIVE_PREVIEW=always`, `auto` or `off` overrides the setting to compare the paths. After every control drag the diagnostics line `Control drag: …` (`Control drag (zoomed in): …` when zoomed) logs how many GPU batches each preview ran and their median times, which is how to compare the two paths on a device.
 
 A part of a frame that takes the UI thread longer than 250 ms logs
 `UI thread held for 0.42s by the previews` (`app/frame_watch.rs`), in every
@@ -1282,8 +1316,8 @@ is absent or invalid. Its artifact is named
 ### Storage
 
 Imports use Android's document picker and are copied to
-`Android/media/de.duecki.calibraw/.library`; matching `.calibraw` sidecars remain next
-to each RAW. Legacy layouts are migrated only after a successful copy.
+`Android/media/de.duecki.calibraw/.library`; matching `.calibraw` sidecars, also those of
+virtual copies, remain next to each RAW. Legacy layouts are migrated only after a successful copy.
 
 Settings › Export folder says where exports, Share, carousels, library batches
 and edit replays go:

@@ -1,3 +1,8 @@
 {
-  "edits": { "exposure": { "scene_rendering": "hue_preserving", "sharpen_amount": 0 } }
+  "edits": {
+    "exposure": {
+      "scene_rendering": "hue_preserving",
+      "sharpen_amount": 0
+    }
+  }
 }

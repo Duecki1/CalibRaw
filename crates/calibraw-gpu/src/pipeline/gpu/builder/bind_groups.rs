@@ -35,6 +35,7 @@ pub(in crate::pipeline::gpu) struct BindGroups {
     pub(in crate::pipeline::gpu) bg_tone_horizontal: wgpu::BindGroup,
     pub(in crate::pipeline::gpu) bg_tone_vertical: wgpu::BindGroup,
     pub(in crate::pipeline::gpu) bg_tone_reduce: wgpu::BindGroup,
+    pub(in crate::pipeline::gpu) bg_mask_denoise: [wgpu::BindGroup; MASK_DENOISE_LEVELS],
     pub(in crate::pipeline::gpu) bg_adjust_tone: wgpu::BindGroup,
     pub(in crate::pipeline::gpu) bg_adjust_local_tone: wgpu::BindGroup,
     pub(in crate::pipeline::gpu) bg_detail_pyramid: [wgpu::BindGroup; DETAIL_PYRAMID_LEVELS],
@@ -51,7 +52,8 @@ pub(in crate::pipeline::gpu) struct BindGroups {
     pub(in crate::pipeline::gpu) bg_pixelate_blocks_after_blur: wgpu::BindGroup,
 }
 
-/// The detail pyramid and Pixelate share scratch after demosaicing. On
+/// Mask denoise, the detail pyramid and Pixelate share scratch after
+/// demosaicing, each done with it before the next starts. On
 /// X-Trans, highlight work A can hold the cached AI source for the next
 /// RAW dispatch. Markesteijn's completed state has the same extent and
 /// format and is dead by the time the output stage starts.
@@ -630,6 +632,26 @@ pub(in crate::pipeline::gpu) fn create_bind_groups(
     let bg_adjust_local_tone =
         make_adjust_tone_bind_group("bg local scene tone edits", tex2_view, tex1_view);
 
+    // Level 0 reads the scene; the levels a render runs are even in number, so
+    // the last lands in the output scratch.
+    let bg_mask_denoise = std::array::from_fn(|level| {
+        let (write_view, read_view) =
+            ping_pong(level, highlight_work_b_view, output_scratch(surfaces));
+        create_bind_group(
+            device,
+            &format!("bg mask denoise level {level}"),
+            &layouts.bgl_mask_denoise,
+            &[
+                buffer_binding(0, camera_uniforms_buffer),
+                texture_binding(10, write_view),
+                texture_binding(11, if level == 0 { scene_view } else { read_view }),
+                texture_binding(27, mask_view),
+                sampler_binding(28, mask_sampler),
+                buffer_binding(33, mask_data_buffer),
+            ],
+        )
+    });
+
     // Level 0 reads the adjustment base and writes the output scratch.
     // Both level counts are odd, so the last level also lands there.
     let detail_pyramid_view = output_scratch(surfaces);
@@ -795,6 +817,7 @@ pub(in crate::pipeline::gpu) fn create_bind_groups(
         bg_tone_horizontal,
         bg_tone_vertical,
         bg_tone_reduce,
+        bg_mask_denoise,
         bg_adjust_tone,
         bg_adjust_local_tone,
         bg_detail_pyramid,
@@ -856,6 +879,7 @@ pub(in crate::pipeline::gpu) fn input_binding_sources(
         black: surfaces.black_view.clone(),
         tone_guide: surfaces.tone_guide_a_view.clone(),
         scene: surfaces.scene_view.clone(),
+        denoised_scene: output_scratch(surfaces).clone(),
         tex1: surfaces.tex1_view.clone(),
         tex2: surfaces.tex2_view.clone(),
         display_linear: surfaces.display_linear_view.clone(),

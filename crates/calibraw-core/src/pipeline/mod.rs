@@ -45,7 +45,7 @@ pub use source_corrections::SourceCorrections;
 pub mod source_format;
 mod tiff_loader;
 pub(crate) use tiff_loader::is_tiff_path;
-pub use tiff_loader::DEVELOP_TIFF_SOFTWARE;
+pub use tiff_loader::EXPORT_SOFTWARE;
 pub(crate) use tiff_loader::{dng_decodes_as_in_1_6, tiff_stored_upright};
 pub mod white_balance_presets;
 
@@ -87,7 +87,7 @@ pub use lensfun::{
 };
 pub use mask_region::{mask_region_texture_extent, mask_source_region_uv};
 pub use masks::{
-    effect_lanes, effect_params, effect_places, ellipse_outline_points, export_mask_atlas_edge,
+    effect_lanes, effect_params, effect_places, export_mask_atlas_edge,
     export_mask_atlas_edge_limit, lightness_to_luminance, luminance_range_weight,
     luminance_to_lightness, mask_atlas_edge, object_prompt_coverage, path_outline_points,
     rasterize_brush_dabs, Area, BlurEffectSettings, BokehShape, BrushDab, BrushMode,
@@ -125,8 +125,9 @@ pub use processing::{
     ProcessingStage, ProxySpec, TilePlan, TileSpec, ToneGuide, CAPTURE_SHARPEN_SUPPORT,
     CA_WINDOW_RADIUS, CHROMATIC_ABERRATION_SUPPORT, COLOR_DENOISE_SCALE_REACH, COLOR_MIXER_SUPPORT,
     DETAIL_CLARITY_SUPPORT, DETAIL_TEXTURE_SUPPORT, EXPORT_TILE_HALO, GLOW_SUPPORT,
-    HAZE_BOX_SUPPORT, HAZE_GUIDE_SUPPORT, MAX_RESOLUTION_SCALE, MIN_EXPORT_TILE_HALO,
-    TONE_GUIDE_CELL_SIZE, TONE_GUIDE_RADIUS_CELLS, TONE_GUIDE_SUPPORT,
+    HAZE_BOX_SUPPORT, HAZE_GUIDE_SUPPORT, MASK_DENOISE_LEVEL_REACH, MASK_DENOISE_SUPPORT,
+    MAX_RESOLUTION_SCALE, MIN_EXPORT_TILE_HALO, TONE_GUIDE_CELL_SIZE, TONE_GUIDE_RADIUS_CELLS,
+    TONE_GUIDE_SUPPORT,
 };
 pub use raw_loader::{
     decodes_as_raster, is_supported_raw_path, is_unsupported_raw_error,
@@ -145,16 +146,15 @@ pub use raw_loader::{
     take_dcp_profile_limit_notice,
 };
 pub use remove::{
-    adaptive_remove_dilation, canonical_remove_scene_to_pipeline_scene,
-    composite_patch_into_linear_region, composite_remove_edits_into_linear_region, is_ai_edited,
+    adaptive_remove_dilation, canonical_remove_scene_to_pipeline_scene, is_ai_edited,
     pipeline_scene_to_canonical_remove_scene, pipeline_scene_to_working_rec2020,
     plan_remove_passes, rasterize_remove_brush, remove_model_srgb_to_canonical_scene,
     remove_model_view_gain, remove_scene_to_model_srgb, remove_scene_white_balance,
     working_rec2020_to_canonical_remove_scene, NativeRect, RemoveArea, RemoveBrushPoint,
     RemoveBrushStroke, RemoveEditState, RemoveMask, RemovePass, RemovePatch, RemoveSelection,
-    RemoveStroke, RetouchAlignment, RetouchStroke, RetouchTool, BIG_LAMA_INPUT_EDGE,
+    RemoveStroke, RemoveTarget, RetouchAlignment, RetouchStroke, RetouchTool, BIG_LAMA_INPUT_EDGE,
     REMOVE_AREA_KINDS, REMOVE_MAX_PATCHES_PER_STROKE, REMOVE_MAX_POINTS_PER_STROKE,
-    REMOVE_MAX_STROKES,
+    REMOVE_MAX_STROKES, REMOVE_SEAM_BAND,
 };
 pub use sigmoid::{SceneRendering, SigmoidColorProcessing, SigmoidParams};
 pub use source_format::{

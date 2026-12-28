@@ -208,7 +208,7 @@ impl Library {
             if show_library_empty_state(
                 ui,
                 tr("No matching photos"),
-                tr("Change the filename, rating, flag or edit filters to show more photos."),
+                tr("Change the filename or the filters to show more photos."),
                 Some((None, tr("Clear search & filters"))),
             )
             .is_some_and(|response| response.clicked())
@@ -254,13 +254,10 @@ impl Library {
             }
         }
         if let Some(asset) = open_asset {
-            match &asset.locator {
-                LibraryLocator::Desktop(path) => app.open_path(path.clone(), frame),
-                LibraryLocator::Android { uri } => {
-                    app.library.clear_selection();
-                    app.open_android_library_document(uri, &asset.display_name);
-                }
+            if caps.has_media_library() {
+                app.library.clear_selection();
             }
+            app.open_photo(asset.locator, frame);
             // Unless something kept the photo from opening.
             if app.ui.active_tab == AppTab::Develop {
                 photo_flight::launch(ui.ctx(), opened_tile);
@@ -410,12 +407,13 @@ fn show_bottom_bar(
 fn show_sort_filter_button(ui: &mut Ui, app: &mut CalibRawApp) {
     let mut sort = app.library.sort_order();
     let mut view = app.library.view();
-    let mut filter = app.library.photo_filter;
+    let mut filter = app.library.photo_filter.clone();
     let mut stack = app.library.stacks_raw_companions();
     sort_filter_popup(
         ui,
         &mut sort,
         &mut filter,
+        &|equipment| app.library.equipment_names(equipment),
         &mut stack,
         SortFilterButton::Icon(&mut view),
     );
@@ -599,12 +597,13 @@ fn show_header_controls(
     if has_location && !narrow {
         let mut sort = app.library.sort_order();
         let mut view = app.library.view();
-        let mut filter = app.library.photo_filter;
+        let mut filter = app.library.photo_filter.clone();
         let mut stack = app.library.stacks_raw_companions();
         sort_filter_popup(
             ui,
             &mut sort,
             &mut filter,
+            &|equipment| app.library.equipment_names(equipment),
             &mut stack,
             SortFilterButton::Labelled,
         );

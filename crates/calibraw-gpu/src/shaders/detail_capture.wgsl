@@ -239,6 +239,30 @@ fn sharpen_effect_halo_ev(settings: CaptureSharpening) -> f32 {
     return settings.amount * SHARPEN_EFFECT_HALO_EV;
 }
 
+// A mask's Sharpness above zero (1 at 100): the Sharpen effect with that
+// Amount and its default Radius, Detail and Masking.
+fn mask_sharpness(sharpness: f32) -> CaptureSharpening {
+    return capture_sharpening(vec4<f32>(100.0 * min(sharpness, 1.0), 1.0, 25.0, 0.0));
+}
+
+// Radius in reference pixels of the blur a mask's Sharpness below zero softens
+// towards.
+const MASK_SOFTENING_RADIUS: f32 = 2.0;
+
+// A mask's Sharpness below zero: takes `amount` (1 at -100) of the detail in
+// log2 luminance out of `rgb`, down to the edge-aware blur that sharpening
+// measures its detail against, so strong edges stay. The colour ratios are kept.
+fn apply_mask_softening(pos: vec2<i32>, rgb: vec3<f32>, amount: f32) -> vec3<f32> {
+    let center_ev = Common::log_luminance(adjustment_base_at(pos));
+    let base_ev = capture_sharpen_blur_ev(
+        pos,
+        center_ev,
+        MASK_SOFTENING_RADIUS * capture_detail_scale(),
+        1,
+    );
+    return rgb * exp2(amount * (base_ev - center_ev));
+}
+
 // Applies a summed `sharpen_effect_ev` gain to `rgb` at `pos`. Overshoot past
 // the 3x3 neighbourhood's luminance range of the adjustment base is
 // compressed smoothly towards `halo_ev`. Negative channels are clipped to zero.

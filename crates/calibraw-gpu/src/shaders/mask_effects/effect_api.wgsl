@@ -168,11 +168,6 @@ fn effect_short_edge() -> f32 {
     );
 }
 
-// Shorter-edge units per full-image pixel.
-fn scene_pixel_extent() -> f32 {
-    return 1.0 / effect_short_edge();
-}
-
 // The developed output's size in pixels: the frame after crop, rotation and
 // perspective correction.
 fn effect_output_size() -> vec2<f32> {
@@ -275,11 +270,6 @@ fn effect_ambient() -> f32 {
     return scene_ambient_level();
 }
 
-// Whether any effect places a light in the scene (Relight, Light Rays).
-fn effect_scene_lights_present() -> bool {
-    return scene_lights_present();
-}
-
 // --- Noise ---
 
 // Integer hash finalizer shared by the procedural effects: mixes `seed` and
@@ -289,23 +279,6 @@ fn mask_effect_hash_unit(seed: u32) -> f32 {
     h = (h ^ (h >> 13u)) * 3266489917u;
     h = h ^ (h >> 16u);
     return f32(h & 0x00ffffffu) / 16777215.0;
-}
-
-// Four uniform values for a cell of a procedural pattern (pcg2d).
-fn effect_cell_random(cell: vec2<i32>, salt: u32) -> vec4<f32> {
-    var v = bitcast<vec2<u32>>(cell) * 1664525u + vec2<u32>(1013904223u, salt);
-    v.x = v.x + v.y * 1664525u;
-    v.y = v.y + v.x * 1664525u;
-    v = v ^ (v >> vec2<u32>(16u));
-    v.x = v.x + v.y * 1664525u;
-    v.y = v.y + v.x * 1664525u;
-    v = v ^ (v >> vec2<u32>(16u));
-    return vec4<f32>(
-        f32(v.x & 0xffffu),
-        f32(v.x >> 16u),
-        f32(v.y & 0xffffu),
-        f32(v.y >> 16u),
-    ) / 65535.0;
 }
 
 fn effect_hash(position: vec2<f32>) -> f32 {

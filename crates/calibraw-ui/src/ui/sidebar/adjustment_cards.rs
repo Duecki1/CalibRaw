@@ -242,7 +242,7 @@ fn card_explainer(title: &'static str, name: &'static str) -> Option<Explainer> 
 /// opens it; with `single_open` it takes part, under that key, in closing the
 /// other sections when one opens ([`single_open_cards`]). Returns whether the
 /// section is open.
-pub(super) fn foldable_section(
+pub(in crate::ui) fn foldable_section(
     ui: &mut Ui,
     default_open: bool,
     reveal: bool,

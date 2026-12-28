@@ -35,6 +35,8 @@ pub(crate) struct PlatformCaps {
     /// Ratings can be read from and saved to XMP: the photo's own and the
     /// XMP sidecars other photo apps keep beside it.
     pub(crate) xmp_reviews: bool,
+    /// A photo can have virtual copies ([`crate::sidecar::VirtualCopy`]).
+    pub(crate) virtual_copies: bool,
     /// An edit can be saved as an edit file anywhere the person chooses and
     /// imported from one (`app::edit_package`).
     pub(crate) edit_files: bool,
@@ -113,6 +115,7 @@ impl PlatformCaps {
         lut_folder: true,
         edited_thumbnails: true,
         xmp_reviews: true,
+        virtual_copies: true,
         edit_files: true,
         preset_import: true,
         picker_slides: false,
@@ -131,6 +134,7 @@ impl PlatformCaps {
         lut_folder: true,
         edited_thumbnails: true,
         xmp_reviews: true,
+        virtual_copies: true,
         edit_files: true,
         preset_import: true,
         picker_slides: true,
@@ -150,6 +154,7 @@ impl PlatformCaps {
         lut_folder: false,
         edited_thumbnails: false,
         xmp_reviews: false,
+        virtual_copies: false,
         edit_files: false,
         preset_import: false,
         picker_slides: false,

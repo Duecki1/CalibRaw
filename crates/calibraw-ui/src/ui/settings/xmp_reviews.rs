@@ -1,26 +1,24 @@
-//! The rows that choose how ratings use XMP files, where the platform offers
-//! them (`PlatformCaps::xmp_reviews`).
+//! The rows that choose how ratings, flags and color labels use XMP files,
+//! where the platform offers them (`PlatformCaps::xmp_reviews`), and the
+//! dialog that names the labels.
 
-use super::Settings;
-use crate::app::CalibRawApp;
+use super::{Setting, Settings};
+use crate::app::{CalibRawApp, SettingsDialog};
 use crate::i18n::tr;
-use crate::sidecar::xmp_review::{XmpReviewSync, XmpSidecarName};
-use eframe::egui::Ui;
+use crate::sidecar::xmp_review::{LabelNames, XmpReviewSync, XmpSidecarName};
+use crate::sidecar::ColorLabel;
+use crate::ui::library::color_label_name;
+use eframe::egui::{self, Ui};
 
 const FIELD_WIDTH: f32 = 220.0;
 
 impl Settings {
-    pub(super) fn show_xmp_reviews(ui: &mut Ui, app: &mut CalibRawApp) {
-        moduwu_design::strong_with_help(
-            ui,
-            tr("Ratings in XMP files"),
-            tr("Shares star ratings and pick and reject flags with apps such as Lightroom, darktable and digiKam through the XMP files beside your photos."),
-        );
-        let mut settings = app.preferences.xmp_review;
+    pub(super) fn show_xmp_reviews(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
+        let mut settings = app.preferences.xmp_review.clone();
         moduwu_design::form_combo_with_help(
             ui,
-            tr("Use XMP"),
-            "settings-xmp-review-sync",
+            tr(setting.label),
+            setting.key,
             sync_label(settings.sync),
             FIELD_WIDTH,
             sync_description(settings.sync),
@@ -55,8 +53,77 @@ impl Settings {
                 },
             );
         }
+        // Exports carry the names too, whatever the choice above.
+        moduwu_design::form_row_with_help(
+            ui,
+            tr("Color label names"),
+            FIELD_WIDTH,
+            label_names_help(),
+            |ui, _| {
+                if moduwu_design::secondary_button(ui, tr("Manage…")).clicked() {
+                    app.ui.label_name_drafts = ColorLabel::COLORS
+                        .map(|label| settings.label_names.custom(label).to_owned());
+                    app.ui.settings_dialog = Some(SettingsDialog::LabelNames);
+                }
+            },
+        );
         app.set_xmp_review_settings(settings);
     }
+
+    /// The dialog that names the color labels. The names apply together, as
+    /// each change reads the library's XMP files again.
+    pub(super) fn show_label_names_dialog(ctx: &egui::Context, app: &mut CalibRawApp) {
+        if app.ui.settings_dialog != Some(SettingsDialog::LabelNames) {
+            return;
+        }
+        let mut choice = moduwu_design::DialogAction::None;
+        moduwu_design::Dialog::new("settings-label-names", tr("Color label names"))
+            .show_with_footer(
+                ctx,
+                |ui| {
+                    ui.add(egui::Label::new(label_names_help()).wrap());
+                    let drafts = &mut app.ui.label_name_drafts;
+                    for (label, draft) in ColorLabel::COLORS.into_iter().zip(drafts) {
+                        ui.label(color_label_name(label));
+                        let english = label.english_name().unwrap_or_default();
+                        let id = ("settings-label-name", english);
+                        moduwu_design::dialog_text_field(ui, draft, id, english);
+                    }
+                },
+                |ui| {
+                    choice = moduwu_design::dialog_confirmation_actions(
+                        ui,
+                        tr("Cancel"),
+                        tr("Apply"),
+                        true,
+                        false,
+                        moduwu_design::DialogKeyboard::CONFIRM_ON_ENTER,
+                    );
+                },
+            );
+        match choice {
+            moduwu_design::DialogAction::None => return,
+            moduwu_design::DialogAction::Cancel => {}
+            moduwu_design::DialogAction::Confirm => {
+                let mut label_names = LabelNames::default();
+                for (label, draft) in ColorLabel::COLORS
+                    .into_iter()
+                    .zip(&app.ui.label_name_drafts)
+                {
+                    label_names.set_custom(label, draft);
+                }
+                app.set_xmp_review_settings(crate::sidecar::xmp_review::XmpReviewSettings {
+                    label_names,
+                    ..app.preferences.xmp_review.clone()
+                });
+            }
+        }
+        app.ui.settings_dialog = None;
+    }
+}
+
+fn label_names_help() -> &'static str {
+    tr("Lightroom saves a color label under its name, in its own language or as you renamed it. Enter the names your other apps use; an empty field stands for the English name.")
 }
 
 fn sync_label(sync: XmpReviewSync) -> &'static str {

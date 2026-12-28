@@ -79,6 +79,8 @@ pub(super) struct FullImageMapResources {
 pub(super) enum InputBoundPass {
     /// The scene preparation, which applies Dehaze from the haze map.
     ScenePreparation,
+    /// The same, reading the scene as mask denoise (mask_denoise.wgsl) left it.
+    ScenePreparationDenoised,
     /// The creative effects, reading the first work texture and writing the
     /// second.
     EffectsFromTex1,
@@ -108,6 +110,7 @@ pub(super) enum InputBoundPass {
 /// Bind groups of every [`InputBoundPass`].
 struct InputBindGroups {
     scene_preparation: wgpu::BindGroup,
+    scene_preparation_denoised: wgpu::BindGroup,
     effects_from_tex1: wgpu::BindGroup,
     effects_from_tex2: wgpu::BindGroup,
     view: wgpu::BindGroup,
@@ -125,6 +128,7 @@ impl InputBindGroups {
     fn get(&self, pass: InputBoundPass) -> &wgpu::BindGroup {
         match pass {
             InputBoundPass::ScenePreparation => &self.scene_preparation,
+            InputBoundPass::ScenePreparationDenoised => &self.scene_preparation_denoised,
             InputBoundPass::EffectsFromTex1 => &self.effects_from_tex1,
             InputBoundPass::EffectsFromTex2 => &self.effects_from_tex2,
             InputBoundPass::View => &self.view,
@@ -162,6 +166,8 @@ pub(super) struct InputBindingSources {
     pub(super) black: wgpu::TextureView,
     pub(super) tone_guide: wgpu::TextureView,
     pub(super) scene: wgpu::TextureView,
+    /// Where the last mask denoise level leaves the scene.
+    pub(super) denoised_scene: wgpu::TextureView,
     pub(super) tex1: wgpu::TextureView,
     pub(super) tex2: wgpu::TextureView,
     pub(super) display_linear: wgpu::TextureView,
@@ -687,27 +693,29 @@ impl InputBindingSources {
                 scene_working_image: inputs.scene_bake.working,
             },
         );
-        let scene_preparation = create_bind_group(
-            device,
-            "bg adjustment preparation",
-            &self.scene_preparation_layout,
-            &[
-                buffer_binding(0, &self.camera_uniforms),
-                texture_binding(1, &self.raw),
-                texture_binding(2, &self.color),
-                texture_binding(19, &self.black),
-                texture_binding(11, &self.scene),
-                texture_binding(21, &self.tex1),
-                buffer_binding(16, &self.tone_stats),
-                texture_binding(17, &self.tone_guide),
-                buffer_binding(20, &self.profile),
-                texture_binding(27, &self.mask),
-                sampler_binding(28, &self.mask_sampler),
-                buffer_binding(33, &self.mask_data),
-                buffer_binding(54, &haze.airlight),
-                texture_binding(60, &haze.map_view),
-            ],
-        );
+        let scene_preparation = |label: &str, scene: &wgpu::TextureView| {
+            create_bind_group(
+                device,
+                label,
+                &self.scene_preparation_layout,
+                &[
+                    buffer_binding(0, &self.camera_uniforms),
+                    texture_binding(1, &self.raw),
+                    texture_binding(2, &self.color),
+                    texture_binding(19, &self.black),
+                    texture_binding(11, scene),
+                    texture_binding(21, &self.tex1),
+                    buffer_binding(16, &self.tone_stats),
+                    texture_binding(17, &self.tone_guide),
+                    buffer_binding(20, &self.profile),
+                    texture_binding(27, &self.mask),
+                    sampler_binding(28, &self.mask_sampler),
+                    buffer_binding(33, &self.mask_data),
+                    buffer_binding(54, &haze.airlight),
+                    texture_binding(60, &haze.map_view),
+                ],
+            )
+        };
         // Every pass of effects binds the same scene, so an effect may read any
         // of it whichever pass it runs in.
         let effects = |label: &str, input: &wgpu::TextureView, output: &wgpu::TextureView| {
@@ -926,7 +934,11 @@ impl InputBindingSources {
             ),
         ];
         InputBindGroups {
-            scene_preparation,
+            scene_preparation: scene_preparation("bg adjustment preparation", &self.scene),
+            scene_preparation_denoised: scene_preparation(
+                "bg adjustment preparation after mask denoise",
+                &self.denoised_scene,
+            ),
             effects_from_tex1: effects("bg scene effects from tex1", &self.tex1, &self.tex2),
             effects_from_tex2: effects("bg scene effects from tex2", &self.tex2, &self.tex1),
             view: view("bg scene look view and output", &self.tex2),

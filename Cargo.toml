@@ -95,7 +95,7 @@ rayon = "1.10"
 rawler = "=0.8.0"
 ring = "0.17.14"
 serde = { version = "1.0", features = ["derive", "rc"] }
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["raw_value"] }
 semver = "1.0"
 sys-locale = "0.3.2"
 skrifa = { version = "0.44", default-features = false, features = ["std"] }
@@ -150,4 +150,18 @@ codegen-units = 1
 panic = "unwind"
 
 [profile.dev]
+# Keep workspace incremental builds fast while retaining file:line backtraces
+# and debug assertions (which the UI review relies on for egui checks).
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+# Optimize third-party crates once (naga, naga_oil, wgpu, image, png, rawler,
+# egui) and omit their DWARF tables so dev/test binaries stay small and link fast.
+opt-level = 2
+debug = 0
+
+[profile.dev.package.calibraw-core]
+# CPU pixel loops (proxy build, hot-pixel repair, mask rasterization) run in
+# render parity and UI review.
 opt-level = 1

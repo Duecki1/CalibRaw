@@ -179,7 +179,7 @@ impl LibraryState {
             scanning: false,
             catalog_ready: false,
             status,
-            develop_adjustment_feedback: None,
+            reported: Vec::new(),
             usage_clock: 0,
             thumbnail_workers,
             automatic_thumbnail_workers,
@@ -204,7 +204,7 @@ impl LibraryState {
             folder_clipboard: None,
             folder_name_dialog: None,
             folder_delete_confirmation: None,
-            delete_originals_confirmation: None,
+            delete_confirmation: None,
             permanent_delete_confirmation: None,
             raw_name_dialog: None,
             export_dialog: None,
@@ -220,6 +220,17 @@ impl LibraryState {
 
     pub(crate) fn set_status(&mut self, status: impl Into<String>) {
         self.status = status.into();
+    }
+
+    /// Sets the status to what an action did, or why it did nothing, and has
+    /// it shown over every tab.
+    pub(super) fn report(&mut self, status: impl Into<String>) {
+        self.status = status.into();
+        self.reported.push(self.status.clone());
+    }
+
+    pub(crate) fn take_reported(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.reported)
     }
 
     pub(crate) fn has_copied_adjustments(&self) -> bool {
@@ -250,6 +261,11 @@ impl LibraryState {
         });
     }
 
+    /// Whether a dialog asks which adjustments to copy, or how to paste them.
+    pub(crate) fn asks_about_adjustments(&self) -> bool {
+        self.adjustment_copy_dialog.is_some() || self.adjustment_paste_dialog.is_some()
+    }
+
     pub(crate) fn asset_transfer_in_progress(&self) -> bool {
         self.asset_transfer_receiver.is_some()
     }
@@ -260,7 +276,7 @@ impl LibraryState {
     }
 
     pub(crate) fn transient_dialog_open(&self) -> bool {
-        let common = self.delete_originals_confirmation.is_some()
+        let common = self.delete_confirmation.is_some()
             || self.permanent_delete_confirmation.is_some()
             || self.raw_name_dialog.is_some()
             || self.export_dialog.is_some()
@@ -305,13 +321,22 @@ impl LibraryState {
             .enumerate()
             .filter_map(|(index, entry)| {
                 (library_filename_matches(&entry.asset.display_name, &terms)
-                    && self
-                        .photo_filter
-                        .matches(entry.review(), entry.asset.metadata.edited)
+                    && self.photo_filter.matches(&entry.asset.metadata)
                     && !self.hides_raw_companion(&entry.asset.id))
                 .then_some(index)
             })
             .collect()
+    }
+
+    /// The cameras or lenses the photos name, for their filter to offer;
+    /// `None` when some name none.
+    pub(super) fn equipment_names(&self, equipment: Equipment) -> BTreeSet<Option<String>> {
+        let names: BTreeSet<_> = self
+            .entries
+            .iter()
+            .map(|entry| equipment.of(&entry.asset.metadata))
+            .collect();
+        names.into_iter().cloned().collect()
     }
 
     /// The photo before or after `asset` in the library grid's order, which

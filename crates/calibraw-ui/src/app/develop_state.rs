@@ -2,16 +2,14 @@
 
 use super::*;
 use crate::i18n::tr;
-use crate::sidecar::{LensEditState, LensSource};
+use crate::sidecar::{LensEditState, LensSource, SidecarTarget};
 
-type DevelopThumbnailResult = (PathBuf, Result<Option<RawThumbnail>, String>);
+type DevelopThumbnailResult = Result<Option<RawThumbnail>, String>;
 
 #[derive(Default)]
 pub(crate) struct DevelopLoadingThumbnailState {
-    /// The folder photo the thumbnail shows.
-    pub(crate) path: Option<PathBuf>,
-    /// The media-library photo the thumbnail shows.
-    pub(crate) source_uri: Option<String>,
+    /// The photo the thumbnail shows.
+    pub(crate) photo: Option<SidecarTarget>,
     pub(crate) texture: Option<egui::TextureHandle>,
     pub(crate) texture_size: Option<[u32; 2]>,
     pub(crate) receiver: Option<mpsc::Receiver<DevelopThumbnailResult>>,
@@ -377,6 +375,7 @@ pub(crate) enum MaskSection {
     ToneCurve,
     Color,
     ColorGrading,
+    Detail,
     Effects,
     ColorMixer,
 }
@@ -784,7 +783,7 @@ pub(crate) struct RunningLoad {
     receiver: mpsc::Receiver<LoadEvent>,
     cancelled: Arc<AtomicBool>,
     /// The document being opened.
-    target: crate::sidecar::SidecarTarget,
+    target: SidecarTarget,
     /// Opened for a batch export or a library AI-mask refresh, which wait
     /// for it, so a user's open does not replace it.
     background: bool,
@@ -794,7 +793,7 @@ impl RunningLoad {
     /// The load and the flag its worker checks.
     pub(super) fn new(
         receiver: mpsc::Receiver<LoadEvent>,
-        target: crate::sidecar::SidecarTarget,
+        target: SidecarTarget,
         background: bool,
     ) -> (Self, Arc<AtomicBool>) {
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -811,16 +810,8 @@ impl RunningLoad {
         self.receiver.try_recv()
     }
 
-    pub(crate) fn target(&self) -> &crate::sidecar::SidecarTarget {
+    pub(crate) fn target(&self) -> &SidecarTarget {
         &self.target
-    }
-
-    /// The folder photo being opened; `None` for a media-library photo.
-    pub(crate) fn desktop_path(&self) -> Option<&Path> {
-        match &self.target {
-            crate::sidecar::SidecarTarget::Desktop { raw_path } => Some(raw_path),
-            crate::sidecar::SidecarTarget::Android { .. } => None,
-        }
     }
 
     pub(super) fn background(&self) -> bool {
@@ -881,6 +872,9 @@ pub(crate) const fn maximum_raw_cache_limit() -> usize {
 }
 
 pub(crate) struct DevelopState {
+    /// The file the open photo can be read from later, which for a
+    /// media-library photo is at most a copy. Which photo is open is
+    /// [`PersistenceState::sidecar_target`].
     pub(crate) current_path: Option<PathBuf>,
     pub(crate) review: crate::sidecar::PhotoReview,
     pub(crate) original_raw: Option<Arc<LoadedRaw>>,
@@ -906,8 +900,11 @@ pub(crate) struct DevelopState {
     /// neither CalibRaw nor the linked LUT folder has it (`luts.rs`).
     pub(crate) look_lut_table: Option<Arc<crate::luts::CubeLut>>,
     /// Camera match: off, or on with the look fitted to this photo's own
-    /// embedded preview or waiting for it (`camera_match.rs`).
+    /// embedded preview or an image chosen for it, or waiting for the fit
+    /// (`camera_match.rs`).
     pub(crate) camera_match: crate::pipeline::camera_look::CameraMatch,
+    /// The Custom image tab of the open photo's Camera match card.
+    pub(crate) custom_match: crate::app::camera_match::CustomMatch,
     /// The open photo's embedded preview, kept when its file is not readable
     /// later (an Android import), so a Camera match by hand can compare
     /// with it.
@@ -982,6 +979,9 @@ pub(crate) struct DevelopUiState {
     /// Unfold and scroll to the Color Mixer card when the sidebar next draws
     /// it.
     pub(crate) reveal_color_mixer_card: bool,
+    /// Unfold and scroll to the Camera match card, which a fit by hand added,
+    /// when the sidebar next draws it.
+    pub(crate) reveal_camera_match_card: bool,
     pub(crate) manual_lens_dialog: Option<ManualLensDialog>,
     pub(crate) mask_section: MaskSection,
     pub(crate) effect_component: Option<crate::pipeline::MaskEffect>,
@@ -990,7 +990,8 @@ pub(crate) struct DevelopUiState {
     /// The light or ray source each effect card with several shows, and
     /// whose canvas handle is active.
     pub(crate) effect_instances: crate::app::SelectedInstances,
-    /// The Text or Image file being picked or read.
+    /// The Text or Image file, or the image to match the photo to, being
+    /// picked or read.
     pub(crate) effect_graphics: crate::app::EffectGraphicsState,
     /// The edit file being exported or imported.
     pub(crate) edit_packages: crate::app::EditPackageState,

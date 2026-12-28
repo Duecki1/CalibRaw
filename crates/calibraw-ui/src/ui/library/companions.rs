@@ -9,7 +9,8 @@ use crate::pipeline::{is_camera_raw_path, RenderedImageFormat};
 /// an export or screenshot the photographer made, so it is never stacked.
 const IN_CAMERA_FORMATS: [RenderedImageFormat; 1] = [RenderedImageFormat::Jpeg];
 
-/// In-camera JPEG copies that share a folder and base name with a RAW.
+/// In-camera JPEG copies that share a folder and base name with a RAW. The
+/// photo files pair up; a virtual copy is a photo of its own, never hidden.
 #[derive(Debug, Default)]
 pub(super) struct RawCompanions {
     companions: HashSet<LibraryAssetId>,
@@ -20,7 +21,10 @@ impl RawCompanions {
     pub(super) fn index<'a>(assets: impl IntoIterator<Item = &'a LibraryAsset>) -> Self {
         let mut raws = HashMap::new();
         let mut rendered = Vec::new();
-        for asset in assets {
+        for asset in assets
+            .into_iter()
+            .filter(|asset| asset.virtual_copy().is_none())
+        {
             let name = Path::new(&asset.display_name);
             if let Some(format) = RenderedImageFormat::from_path(name) {
                 if IN_CAMERA_FORMATS.contains(&format) {
@@ -84,6 +88,18 @@ pub(crate) fn paint_format_badge(ui: &Ui, badges: &mut BadgeSlots, label: &str) 
     if let Some(slot) = badges.place(Corner::TopRight, text.size().x + 10.0) {
         let badge = paint_badge_box(painter, slot);
         painter.galley(badge.center() - text.size() * 0.5, text, Color32::WHITE);
+    }
+}
+
+/// Stands for virtual copies on their thumbnails and in menus.
+pub(super) const VIRTUAL_COPY_ICON: &str = egui_phosphor::bold::CARDS;
+
+/// Marks a virtual copy in a thumbnail's top-right corner with its number,
+/// unless the tile has no room for it.
+pub(crate) fn paint_copy_badge(ui: &Ui, badges: &mut BadgeSlots, copy: Option<VirtualCopy>) {
+    if let Some(copy) = copy {
+        let label = format!("{VIRTUAL_COPY_ICON} {}", copy.number());
+        paint_format_badge(ui, badges, &label);
     }
 }
 

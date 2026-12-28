@@ -1,4 +1,4 @@
-//! Ratings and flags in XMP, the metadata other photo apps read and write,
+//! Ratings, flags and color labels in XMP, the metadata other photo apps read and write,
 //! kept alongside the review in a photo's CalibRaw sidecar.
 //!
 //! [`XmpReviewSync`] decides how the two relate. CalibRaw's sidecar keeps the
@@ -12,10 +12,12 @@
 //! through the platform's storage, which calibraw-ffi implements it with.
 
 mod embedded;
+mod labels;
 mod mapping;
 
-use super::{atomic_write, xmp_sidecar_path_for_raw, PhotoReview, SidecarError};
-pub use mapping::{export_packet, XmpReview};
+use super::{atomic_write, xmp_sidecar_path_for_raw, PhotoFile, PhotoReview, SidecarError};
+pub use labels::LabelNames;
+pub use mapping::XmpReview;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::Read;
@@ -27,7 +29,7 @@ use std::sync::{PoisonError, RwLock};
 /// change both together.
 const MAX_XMP_BYTES: u64 = 64 * 1024 * 1024;
 
-/// How CalibRaw uses the ratings in XMP files.
+/// How CalibRaw uses the ratings, flags and color labels in XMP files.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum XmpReviewSync {
@@ -89,16 +91,19 @@ impl XmpSidecarName {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct XmpReviewSettings {
     pub sync: XmpReviewSync,
     /// The name looked for first, and given to a new sidecar.
     pub sidecar_name: XmpSidecarName,
+    /// What the color labels are called, in exports too.
+    pub label_names: LabelNames,
 }
 
 static SETTINGS: RwLock<XmpReviewSettings> = RwLock::new(XmpReviewSettings {
     sync: XmpReviewSync::Off,
     sidecar_name: XmpSidecarName::WithExtension,
+    label_names: LabelNames::english(),
 });
 
 /// Applies `settings` to every desktop sidecar read and saved from now on.
@@ -109,7 +114,34 @@ pub fn set_xmp_review_settings(settings: XmpReviewSettings) {
 
 /// The settings [`set_xmp_review_settings`] applied last.
 pub fn xmp_review_settings() -> XmpReviewSettings {
-    *SETTINGS.read().unwrap_or_else(PoisonError::into_inner)
+    SETTINGS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// How [`xmp_review_settings`] reads and saves, without the label names.
+fn sync_settings() -> (XmpReviewSync, XmpSidecarName) {
+    let settings = SETTINGS.read().unwrap_or_else(PoisonError::into_inner);
+    (settings.sync, settings.sidecar_name)
+}
+
+/// Runs `with` on the label names in use. It must not reach storage: the UI
+/// thread takes this lock too.
+fn with_label_names<T>(with: impl FnOnce(&LabelNames) -> T) -> T {
+    with(
+        &SETTINGS
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .label_names,
+    )
+}
+
+/// The XMP packet an exported file embeds: `review` when given and the photo
+/// is rated, flagged or labelled, and the AI-edit mark when `ai_edited`
+/// (`pipeline::is_ai_edited`). `None` when it would hold neither.
+pub fn export_packet(review: Option<PhotoReview>, ai_edited: bool) -> Option<String> {
+    with_label_names(|names| mapping::export_packet(review, ai_edited, names))
 }
 
 /// Where a photo's XMP is kept: the sidecars beside it, by name, and the
@@ -154,10 +186,14 @@ impl XmpFiles for DesktopXmpFiles<'_> {
     }
 }
 
-/// The review of the photo at `raw_path`, from the review in its CalibRaw
-/// sidecar (`None` when it has no sidecar) and, as the settings say, its XMP.
-pub fn resolve_photo_review(raw_path: &Path, sidecar_review: Option<PhotoReview>) -> PhotoReview {
-    resolve_review(&DesktopXmpFiles(raw_path), sidecar_review)
+/// The review of `photo`, from the review in its CalibRaw sidecar (`None` when
+/// it has no sidecar) and, as the settings say, its XMP, which records none
+/// for a virtual copy.
+pub fn resolve_photo_review(photo: &PhotoFile, sidecar_review: Option<PhotoReview>) -> PhotoReview {
+    if photo.copy().is_some() {
+        return sidecar_review.unwrap_or_default();
+    }
+    resolve_review(&DesktopXmpFiles(photo.path()), sidecar_review)
 }
 
 /// [`resolve_photo_review`] for a photo whose XMP `files` reaches.
@@ -176,32 +212,42 @@ pub fn resolve_review_from(
     sidecar_review: Option<PhotoReview>,
     recorded: impl FnOnce(XmpSidecarName) -> Option<XmpReview>,
 ) -> Option<PhotoReview> {
-    let settings = xmp_review_settings();
+    let (sync, sidecar_name) = sync_settings();
     let base = sidecar_review.unwrap_or_default();
-    if !settings.sync.reads(sidecar_review.is_some()) {
+    if !sync.reads(sidecar_review.is_some()) {
         return Some(base);
     }
-    recorded(settings.sidecar_name).map(|recorded| recorded.over(base))
+    let recorded = recorded(sidecar_name)?;
+    Some(with_label_names(|names| recorded.over(base, names)))
 }
 
 /// The review the photo's XMP records: from the first of its XMP sidecars
-/// that records one, `preferred` name first, else from the packet embedded in
-/// the photo file. An unreadable file is logged and passed over.
+/// that records a rating or flag, `preferred` name first, else from the packet
+/// embedded in the photo file. A label found on the way there wins over a
+/// later one. An unreadable file is logged and passed over.
 pub fn read_xmp_review(files: &dyn XmpFiles, preferred: XmpSidecarName) -> XmpReview {
+    // At most a label, from the sidecars read so far.
+    let mut found = XmpReview::default();
     for name in sidecar_names(preferred) {
         match files
             .read_sidecar(name)
             .and_then(|bytes| bytes.map(|bytes| mapping::read_review(&bytes)).transpose())
         {
-            Ok(Some(review)) if !review.is_empty() => return review,
-            Ok(_) => {}
+            Ok(Some(review)) => {
+                let rated = !review.is_unrated();
+                found = review.with_label_of(found);
+                if rated {
+                    return found;
+                }
+            }
+            Ok(None) => {}
             Err(error) => log::warn!(
                 "could not read the rating in {}: {error}",
                 files.sidecar_location(name)
             ),
         }
     }
-    match files.embedded_packet() {
+    let embedded = match files.embedded_packet() {
         Ok(Some(bytes)) => mapping::read_review(&bytes).unwrap_or_else(|error| {
             log::warn!(
                 "could not read the rating in {}: {error}",
@@ -217,15 +263,19 @@ pub fn read_xmp_review(files: &dyn XmpFiles, preferred: XmpSidecarName) -> XmpRe
             );
             XmpReview::default()
         }
-    }
+    };
+    embedded.with_label_of(found)
 }
 
-/// [`save_review`] for the photo at a desktop path.
+/// [`save_review`] for a photo at a desktop path; nothing for a virtual copy.
 pub(super) fn save_photo_xmp_review(
-    raw_path: &Path,
+    photo: &PhotoFile,
     review: PhotoReview,
 ) -> Result<(), SidecarError> {
-    save_review(&DesktopXmpFiles(raw_path), review)
+    if photo.copy().is_some() {
+        return Ok(());
+    }
+    save_review(&DesktopXmpFiles(photo.path()), review)
 }
 
 /// Saves `review` to the photo's XMP sidecar when the settings write XMP,
@@ -234,11 +284,14 @@ pub(super) fn save_photo_xmp_review(
 /// with the preferred name. Every other byte of an existing sidecar is kept;
 /// one CalibRaw cannot read is left alone and reported.
 pub fn save_review(files: &dyn XmpFiles, review: PhotoReview) -> Result<(), SidecarError> {
-    let settings = xmp_review_settings();
-    if !settings.sync.writes() {
+    let XmpReviewSettings {
+        sync,
+        sidecar_name: preferred,
+        label_names,
+    } = xmp_review_settings();
+    if !sync.writes() {
         return Ok(());
     }
-    let preferred = settings.sidecar_name;
     let mut existing = Vec::new();
     for name in sidecar_names(preferred) {
         if let Some(bytes) = files
@@ -257,10 +310,13 @@ pub fn save_review(files: &dyn XmpFiles, review: PhotoReview) -> Result<(), Side
     let (name, bytes) = match target.map(|index| &existing[index]) {
         Some((name, bytes)) => (
             *name,
-            mapping::write_review(bytes, review)
+            mapping::write_review(bytes, review, &label_names)
                 .map_err(|error| in_file(&files.sidecar_location(*name), error))?,
         ),
-        None => (preferred, Some(mapping::new_sidecar(review).into_bytes())),
+        None => (
+            preferred,
+            Some(mapping::new_sidecar(review, &label_names).into_bytes()),
+        ),
     };
     match bytes {
         Some(bytes) => files

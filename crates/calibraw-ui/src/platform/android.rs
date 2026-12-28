@@ -11,8 +11,9 @@ use super::{GamepadButton, GamepadInput, GamepadStick, PlatformCaps};
 use crate::pipeline::RawThumbnail;
 use crate::sidecar::xmp_review::{XmpReview, XmpSidecarName};
 use crate::sidecar::{
-    EditState, KnownEdits, LoadedSidecar, PhotoCompanion, PhotoReview, SavedSidecar, SidecarError,
-    SidecarMetadata, SidecarStart, SidecarSummary,
+    EditState, LibraryPhoto, LoadedSidecar, OpenPhoto, PhotoCompanion, PhotoReview,
+    ReplacedSidecar, SavedSidecar, SidecarError, SidecarMetadata, SidecarStart, SidecarSummary,
+    VirtualCopy,
 };
 use calibraw_core::display_metadata_cache::XmpSidecarStamps;
 use calibraw_core::luts::LutFolderSource;
@@ -561,6 +562,7 @@ impl Platform for AndroidPlatform {
             documents
                 .into_iter()
                 .map(|document| LibraryDocument {
+                    copy: document.copy,
                     uri: document.uri,
                     display_name: document.display_name,
                     display_path: document.display_path,
@@ -674,36 +676,49 @@ impl Platform for AndroidPlatform {
         calibraw_ffi::delete_library_document(&self.app, raw_uri, display_name)
     }
 
-    fn load_sidecar(
+    fn create_virtual_copy(&self, source: &LibraryPhoto) -> Result<LibraryPhoto, String> {
+        calibraw_ffi::create_virtual_copy(&self.app, source)
+    }
+
+    fn delete_virtual_copy(
         &self,
         raw_uri: &str,
         display_name: &str,
-    ) -> Result<Option<LoadedSidecar>, SidecarError> {
-        calibraw_ffi::load_android(&self.app, raw_uri, display_name)
+        copy: VirtualCopy,
+    ) -> Result<(), String> {
+        let photo = LibraryPhoto {
+            raw_uri: raw_uri.to_owned(),
+            display_name: display_name.to_owned(),
+            copy: Some(copy),
+        };
+        calibraw_ffi::remove_raw_sidecar(&self.app, &photo)
+    }
+
+    fn load_sidecar(&self, photo: &LibraryPhoto) -> Result<Option<LoadedSidecar>, SidecarError> {
+        calibraw_ffi::load_android(&self.app, photo)
     }
 
     fn load_sidecar_metadata(
         &self,
-        raw_uri: &str,
-        display_name: &str,
+        photo: &LibraryPhoto,
     ) -> Result<Option<SidecarMetadata>, SidecarError> {
-        calibraw_ffi::load_android_sidecar_metadata(&self.app, raw_uri, display_name)
+        calibraw_ffi::load_android_sidecar_metadata(&self.app, photo)
+    }
+
+    fn load_replaced_sidecar(
+        &self,
+        photo: &LibraryPhoto,
+    ) -> Result<Option<ReplacedSidecar>, SidecarError> {
+        calibraw_ffi::load_android_replaced_sidecar(&self.app, photo)
     }
 
     fn resolve_photo_review(
         &self,
-        raw_uri: &str,
-        display_name: &str,
+        photo: &LibraryPhoto,
         sidecar_review: Option<PhotoReview>,
-        photo: Option<&Path>,
+        file: Option<&Path>,
     ) -> PhotoReview {
-        calibraw_ffi::resolve_android_review(
-            &self.app,
-            raw_uri,
-            display_name,
-            sidecar_review,
-            photo,
-        )
+        calibraw_ffi::resolve_android_review(&self.app, photo, sidecar_review, file)
     }
 
     fn read_xmp_review(
@@ -718,119 +733,93 @@ impl Platform for AndroidPlatform {
 
     fn save_xmp_review(
         &self,
-        raw_uri: &str,
-        display_name: &str,
+        photo: &LibraryPhoto,
         review: PhotoReview,
     ) -> Result<(), SidecarError> {
-        calibraw_ffi::save_android_xmp_review(&self.app, raw_uri, display_name, review)
+        calibraw_ffi::save_android_xmp_review(&self.app, photo, review)
     }
 
     fn save_sidecar(
         &self,
-        raw_uri: &str,
-        display_name: &str,
+        photo: &LibraryPhoto,
         edits: EditState,
     ) -> Result<SavedSidecar, SidecarError> {
-        calibraw_ffi::save_android(&self.app, raw_uri, display_name, edits)
+        calibraw_ffi::save_android(&self.app, photo, edits)
     }
 
     fn save_sidecar_with_review_and_editing_time(
         &self,
-        raw_uri: &str,
-        display_name: &str,
+        photo: &LibraryPhoto,
         edits: EditState,
         review: PhotoReview,
         editing_time_ms: u64,
         start: SidecarStart,
-        known: Option<&KnownEdits>,
+        open: Option<&OpenPhoto>,
     ) -> Result<SavedSidecar, SidecarError> {
         calibraw_ffi::save_android_with_review_and_editing_time(
             &self.app,
-            raw_uri,
-            display_name,
+            photo,
             edits,
             review,
             editing_time_ms,
             start,
-            known,
+            open,
         )
     }
 
     fn reset_adjustments(
         &self,
-        raw_uri: &str,
-        display_name: &str,
+        photo: &LibraryPhoto,
         editing_time_ms: Option<u64>,
         camera_match: bool,
     ) -> Result<(), String> {
-        calibraw_ffi::reset_android_adjustments(
-            &self.app,
-            raw_uri,
-            display_name,
-            editing_time_ms,
-            camera_match,
-        )
+        calibraw_ffi::reset_android_adjustments(&self.app, photo, editing_time_ms, camera_match)
     }
 
     fn restore_edits(
         &self,
-        raw_uri: &str,
-        display_name: &str,
+        photo: &LibraryPhoto,
         edits: EditState,
         start: SidecarStart,
         editing_time_ms: Option<u64>,
     ) -> Result<(), String> {
-        calibraw_ffi::restore_android_edits(
-            &self.app,
-            raw_uri,
-            display_name,
-            edits,
-            start,
-            editing_time_ms,
-        )
+        calibraw_ffi::restore_android_edits(&self.app, photo, edits, start, editing_time_ms)
     }
 
-    fn materialize_raw_sidecar(
-        &self,
-        raw_uri: &str,
-        display_name: &str,
-    ) -> Result<Option<PathBuf>, String> {
-        calibraw_ffi::materialize_raw_sidecar(&self.app, raw_uri, display_name)
+    fn materialize_raw_sidecar(&self, photo: &LibraryPhoto) -> Result<Option<PathBuf>, String> {
+        calibraw_ffi::materialize_raw_sidecar(&self.app, photo)
     }
 
-    fn ai_denoise_result_path(&self, raw_uri: &str, display_name: &str) -> Result<PathBuf, String> {
-        calibraw_ffi::ai_denoise_result_path(&self.app, raw_uri, display_name)
+    fn ai_denoise_result_path(&self, photo: &LibraryPhoto) -> Result<PathBuf, String> {
+        calibraw_ffi::ai_denoise_result_path(&self.app, photo)
     }
 
-    fn people_analysis_path(&self, raw_uri: &str, display_name: &str) -> Result<PathBuf, String> {
-        calibraw_ffi::people_analysis_path(&self.app, raw_uri, display_name)
+    fn people_analysis_path(&self, photo: &LibraryPhoto) -> Result<PathBuf, String> {
+        calibraw_ffi::people_analysis_path(&self.app, photo)
     }
 
     fn fetch_photo_companion(
         &self,
-        raw_uri: &str,
-        display_name: &str,
+        photo: &LibraryPhoto,
         companion: PhotoCompanion,
     ) -> Result<(), String> {
-        calibraw_ffi::fetch_photo_companion(&self.app, raw_uri, display_name, companion)
+        calibraw_ffi::fetch_photo_companion(&self.app, photo, companion)
     }
 
     fn publish_photo_companion(
         &self,
-        raw_uri: &str,
-        display_name: &str,
+        photo: &LibraryPhoto,
         companion: PhotoCompanion,
     ) -> Result<(), String> {
-        calibraw_ffi::publish_photo_companion(&self.app, raw_uri, display_name, companion)
+        calibraw_ffi::publish_photo_companion(&self.app, photo, companion)
     }
 
     fn photo_companion_exists(
         &self,
-        raw_uri: &str,
-        display_name: &str,
+        photo: &LibraryPhoto,
         companion: PhotoCompanion,
     ) -> Result<bool, String> {
-        calibraw_ffi::photo_companion_exists(&self.app, raw_uri, display_name, companion)
+        calibraw_ffi::photo_companion_exists(&self.app, photo, companion)
     }
 
     fn library_folder_cache_path(&self, linked_folder: &str, folder: &str) -> Option<PathBuf> {
@@ -889,16 +878,15 @@ impl Platform for AndroidPlatform {
         calibraw_ffi::sidecar_write_count()
     }
 
-    fn sidecar_written_since(&self, raw_uri: &str, count: u64) -> bool {
-        calibraw_ffi::sidecar_written_since(raw_uri, count)
+    fn sidecar_written_since(&self, photo: &LibraryPhoto, count: u64) -> bool {
+        calibraw_ffi::sidecar_written_since(photo, count)
     }
 
     fn load_sidecar_summary(
         &self,
-        raw_uri: &str,
-        display_name: &str,
+        photo: &LibraryPhoto,
     ) -> Result<Option<SidecarSummary>, SidecarError> {
-        calibraw_ffi::load_android_sidecar_summary(&self.app, raw_uri, display_name)
+        calibraw_ffi::load_android_sidecar_summary(&self.app, photo)
     }
 
     fn read_library_photo(
@@ -912,23 +900,20 @@ impl Platform for AndroidPlatform {
 
     fn load_sidecar_for_render(
         &self,
-        raw_uri: &str,
-        display_name: &str,
+        photo: &LibraryPhoto,
     ) -> Result<Option<(LoadedSidecar, u64)>, SidecarError> {
-        calibraw_ffi::load_android_sidecar_for_render(&self.app, raw_uri, display_name)
+        calibraw_ffi::load_android_sidecar_for_render(&self.app, photo)
     }
 
     fn save_rendered_developed_thumbnail(
         &self,
-        raw_uri: &str,
-        display_name: &str,
+        photo: &LibraryPhoto,
         thumbnail: &RawThumbnail,
         render_fingerprint: u64,
     ) -> Result<bool, String> {
         calibraw_ffi::save_rendered_developed_thumbnail(
             &self.app,
-            raw_uri,
-            display_name,
+            photo,
             thumbnail,
             render_fingerprint,
         )
@@ -936,15 +921,13 @@ impl Platform for AndroidPlatform {
 
     fn load_current_developed_thumbnail(
         &self,
-        raw_uri: &str,
-        display_name: &str,
+        photo: &LibraryPhoto,
         render_fingerprint: u64,
         maximum_edge: u32,
     ) -> Result<Option<RawThumbnail>, String> {
         calibraw_ffi::load_current_developed_thumbnail(
             &self.app,
-            raw_uri,
-            display_name,
+            photo,
             render_fingerprint,
             maximum_edge,
         )
@@ -952,28 +935,26 @@ impl Platform for AndroidPlatform {
 
     fn load_developed_thumbnail_cache(
         &self,
-        raw_uri: &str,
-        display_name: &str,
+        photo: &LibraryPhoto,
         maximum_edge: u32,
     ) -> Result<Option<RawThumbnail>, String> {
-        calibraw_ffi::load_developed_thumbnail_cache(&self.app, raw_uri, display_name, maximum_edge)
+        calibraw_ffi::load_developed_thumbnail_cache(&self.app, photo, maximum_edge)
     }
 
     fn save_developed_thumbnail_cache(
         &self,
-        raw_uri: &str,
-        display_name: &str,
+        photo: &LibraryPhoto,
         thumbnail: &RawThumbnail,
     ) -> Result<(), String> {
-        calibraw_ffi::save_developed_thumbnail_cache(&self.app, raw_uri, display_name, thumbnail)
+        calibraw_ffi::save_developed_thumbnail_cache(&self.app, photo, thumbnail)
     }
 
     fn copy_library_developed_thumbnail_cache(
         &self,
-        source_uri: &str,
+        source: &LibraryPhoto,
         destination_uri: &str,
     ) -> Result<(), String> {
-        calibraw_ffi::copy_library_developed_thumbnail_cache(&self.app, source_uri, destination_uri)
+        calibraw_ffi::copy_library_developed_thumbnail_cache(&self.app, source, destination_uri)
     }
 
     fn clear_thumbnail_cache(&self) -> Result<(), String> {

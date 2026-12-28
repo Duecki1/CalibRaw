@@ -109,6 +109,9 @@ pub(super) enum ForegroundOperationContext {
     Object {
         target: ObjectJobTarget,
         inference_started: bool,
+        /// Whether an AI update makes the mask again, which keeps its prompt also when
+        /// the job ends without one.
+        for_update: bool,
     },
     /// The people components the job makes masks for, in the order of its
     /// targets.
@@ -213,7 +216,8 @@ pub(crate) struct AiState {
     pub(crate) subject_mask_quality: calibraw_ai::models::subject::SubjectMaskQuality,
     pub(crate) people_mask_quality: calibraw_ai::models::people::PeopleMaskQuality,
     pub(crate) sky_mask_quality: calibraw_ai::models::sky::SkyMaskQuality,
-    /// Object masks made from now on; Remove's parts always use Low.
+    /// Object selections made from now on: masks, subject refinement areas
+    /// and Remove's parts.
     pub(crate) object_mask_quality: calibraw_ai::models::object::ObjectMaskQuality,
     pub(crate) ai_denoise_quality: calibraw_ai::models::denoise::AiDenoiseQuality,
     pub(crate) ai_remove_quality: calibraw_ai::models::remove::RemoveQuality,
@@ -248,6 +252,8 @@ pub(crate) struct AiState {
     /// migration: remove in v1.9.0, with `registry::previous` in calibraw-ai.
     pub(crate) previous_models: calibraw_ai::AiFeatureSet,
     pub(crate) object_pending_target: Option<ObjectTarget>,
+    /// Objects painted while the selection of another one ran, which come after it.
+    pub(crate) objects_waiting: Vec<ObjectTarget>,
     pub(crate) object_cache: Option<(ObjectTarget, ObjectInferenceCache)>,
     pub(crate) people: PeopleState,
     pub(crate) denoise_resume_pending: bool,

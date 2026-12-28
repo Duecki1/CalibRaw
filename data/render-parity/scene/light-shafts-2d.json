@@ -6,24 +6,18 @@
           "effect": "LightShafts",
           "settings": {
             "light_shafts": {
-              "mode": "Flat",
-              "amount": 80.0,
-              "source": [
-                70.0,
-                20.0
-              ],
-              "warmth": 40.0,
               "additional": [
                 {
                   "amount": 60.0,
                   "length": 80.0,
-                  "source": [
-                    -20.0,
-                    110.0
-                  ],
+                  "source": [-20.0,110.0],
                   "warmth": -40.0
                 }
-              ]
+              ],
+              "amount": 80.0,
+              "mode": "Flat",
+              "source": [70.0,20.0],
+              "warmth": 40.0
             }
           }
         }

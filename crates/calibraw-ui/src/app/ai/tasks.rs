@@ -65,7 +65,7 @@ impl ForegroundOperationKind {
             Self::Ai(AiFeature::Denoise) => tr("Applying AI denoise"),
             Self::LensCorrection => tr("Applying lens correction"),
             Self::AutoGeometry(kind) => kind.title(),
-            Self::CameraMatch => tr("Matching the camera's look"),
+            Self::CameraMatch => tr("Applying Camera match"),
         }
     }
 
@@ -83,7 +83,7 @@ impl ForegroundOperationKind {
             // Not that the photo changed: it may be level or upright already.
             Self::AutoGeometry(AutoGeometry::Straighten) => tr("Straightening finished"),
             Self::AutoGeometry(AutoGeometry::Perspective) => tr("Perspective correction finished"),
-            Self::CameraMatch => tr("Camera look matched"),
+            Self::CameraMatch => tr("Camera match applied"),
         }
     }
 }
@@ -314,11 +314,8 @@ impl CalibRawApp {
             self.start_generated_mask_worker(model, downloads);
         } else if feature == AiFeature::People {
             self.start_people_worker(downloads);
-        } else if self.ai.object_pending_target.is_some() {
-            let models = self.object_models();
-            if let Some(target) = self.ai.object_pending_target.take() {
-                self.start_object_worker(target, models, downloads);
-            }
+        } else if let Some(target) = self.ai.object_pending_target.take() {
+            self.start_object_worker(target, self.object_models(), downloads);
         }
     }
 
@@ -328,7 +325,12 @@ impl CalibRawApp {
             self.ai.consent = None;
         }
         match feature {
-            AiFeature::Object => self.ai.object_pending_target = None,
+            AiFeature::Object => {
+                self.drop_waiting_objects();
+                if let Some(target) = self.ai.object_pending_target.take() {
+                    self.drop_unanswered_object_prompt(target);
+                }
+            }
             AiFeature::People => self.ai.people.pending.clear(),
             AiFeature::Remove => {
                 self.inpaint.pending_remove = None;
@@ -369,7 +371,10 @@ impl CalibRawApp {
             ]
             .into_iter()
             .collect(),
-            SidebarTab::Inpainting => AiFeatureSet::EMPTY.with(AiFeature::Remove),
+            // Remove's Object tool runs the object models on every stroke.
+            SidebarTab::Inpainting => AiFeatureSet::EMPTY
+                .with(AiFeature::Remove)
+                .with(AiFeature::Object),
             SidebarTab::Adjustments
             | SidebarTab::Presets
             | SidebarTab::Crop

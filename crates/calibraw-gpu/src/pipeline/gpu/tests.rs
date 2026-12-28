@@ -1,6 +1,7 @@
 use super::{
-    effect_programs::EffectSet, processing_work_format, shader_manager::ShaderManager, shaders,
-    work_shader_source, GpuParams, PipelineOptions, ProcessingQuality, RawGpuPipeline,
+    effect_programs::EffectSet, layout_contract_tests::composed_production_modules,
+    processing_work_format, shader_manager::ShaderManager, shaders, work_shader_source, GpuParams,
+    GpuProgramPrewarm, PipelineOptions, ProcessingQuality, RawGpuPipeline,
     COLOR_DENOISE_ENTRY_POINTS, DETAIL_PYRAMID_LEVELS,
 };
 use crate::pipeline::{
@@ -8,49 +9,33 @@ use crate::pipeline::{
     CameraWhiteBalanceModel, CfaKind, CompactPixelMap, ExposureParams, LinearSampleFormat,
     LoadedRaw, MaskEffect, MaskStack, ProfileColor, ProxySpec, RasterClipping, SensorSaturation,
 };
+use rayon::prelude::*;
 
-/// Composes `shader` the way production does for `quality` with the effects
-/// of `effects` and validates it.
-fn validate_shader(shader: shaders::EntryShader, quality: ProcessingQuality, effects: EffectSet) {
-    let format = processing_work_format(quality);
-    let mut manager = ShaderManager::new(format, shader.sensor.unwrap_or(CfaKind::Bayer)).unwrap();
-    let module_text = shader.source.module_text();
-    let text = if shader.work_format {
-        work_shader_source(&module_text, format).unwrap()
-    } else {
-        std::borrow::Cow::Borrowed(module_text.as_ref())
-    };
-    let module = manager
-        .compose_naga_module(
-            text.as_ref(),
-            shader.source.file_name,
-            effects.shader_defs(),
-        )
-        .unwrap_or_else(|error| {
-            panic!(
-                "{} did not compose with effects {:#x}: {error:#}",
-                shader.label,
-                effects.bits()
-            )
-        });
+/// Validates a composed WGSL module with Naga and, when `CALIBRAW_SPIRV_VAL`
+/// is set, emits and validates Vulkan SPIR-V for every entry point.
+fn validate_module(
+    label: &str,
+    file_name: &str,
+    quality: ProcessingQuality,
+    effects: EffectSet,
+    module: &naga::Module,
+) {
     let info = naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::all(),
     )
-    .validate(&module)
+    .validate(module)
     .unwrap_or_else(|error| {
         panic!(
-            "{} did not validate with effects {:#x}: {error}",
-            shader.label,
+            "{label} did not validate with effects {:#x}: {error}",
             effects.bits()
         )
     });
     if let Some(validator) = std::env::var_os("CALIBRAW_SPIRV_VAL") {
         for entry in &module.entry_points {
-            validate_vulkan_entry(&validator, &module, &info, entry).unwrap_or_else(|error| {
+            validate_vulkan_entry(&validator, module, &info, entry).unwrap_or_else(|error| {
                 panic!(
-                    "{} / {} ({quality:?}, effects {:#x}): {error:#}",
-                    shader.source.file_name,
+                    "{file_name} / {} ({quality:?}, effects {:#x}): {error:#}",
                     entry.name,
                     effects.bits()
                 )
@@ -135,32 +120,77 @@ fn run_spirv_val(validator: &std::ffi::OsStr, target: &str, words: &[u32]) -> an
     Ok(())
 }
 
+fn validate_production_quality(quality: ProcessingQuality) {
+    let composed = composed_production_modules();
+    let matching: Vec<_> = composed
+        .entries
+        .iter()
+        .zip(composed.meta.iter())
+        .filter(|(_, (entry_quality, _))| *entry_quality == quality)
+        .collect();
+    assert_eq!(
+        matching.len(),
+        shaders::ALL_ENTRY_SHADERS.len(),
+        "composed_production_modules must cover every entry shader for {quality:?}"
+    );
+    matching
+        .into_par_iter()
+        .for_each(|((label, module), (_, file_name))| {
+            validate_module(label, file_name, quality, EffectSet::all(), module);
+        });
+}
+
 #[test]
 fn compute_shaders_validate() {
-    for shader in shaders::ALL_ENTRY_SHADERS {
-        validate_shader(shader, ProcessingQuality::Preview, EffectSet::all());
-    }
+    validate_production_quality(ProcessingQuality::Preview);
     // The programs compiled per effect set (`effect_programs`): no effect,
     // and each effect alone.
-    validate_shader(
-        shaders::CREATIVE_EFFECTS_ENTRY,
-        ProcessingQuality::Preview,
-        EffectSet::from_effects([]),
+    let shader = shaders::CREATIVE_EFFECTS_ENTRY;
+    let format = processing_work_format(ProcessingQuality::Preview);
+    let cfa_kind = shader.sensor.unwrap_or(CfaKind::Bayer);
+    let module_text = shader.source.module_text();
+    let text = if shader.work_format {
+        work_shader_source(&module_text, format).unwrap()
+    } else {
+        std::borrow::Cow::Borrowed(module_text.as_ref())
+    };
+    let mut effect_sets = Vec::with_capacity(1 + MaskEffect::ALL.len());
+    effect_sets.push(EffectSet::from_effects([]));
+    effect_sets.extend(
+        MaskEffect::ALL
+            .into_iter()
+            .map(|effect| EffectSet::from_effects([effect])),
     );
-    for effect in MaskEffect::ALL {
-        validate_shader(
-            shaders::CREATIVE_EFFECTS_ENTRY,
-            ProcessingQuality::Preview,
-            EffectSet::from_effects([effect]),
-        );
-    }
+    effect_sets.into_par_iter().for_each_init(
+        || ShaderManager::new(format, cfa_kind).unwrap(),
+        |manager, effects| {
+            let module = manager
+                .compose_naga_module(
+                    text.as_ref(),
+                    shader.source.file_name,
+                    effects.shader_defs(),
+                )
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "{} did not compose with effects {:#x}: {error:#}",
+                        shader.label,
+                        effects.bits()
+                    )
+                });
+            validate_module(
+                shader.label,
+                shader.source.file_name,
+                ProcessingQuality::Preview,
+                effects,
+                &module,
+            );
+        },
+    );
 }
 
 #[test]
 fn high_quality_shaders_validate() {
-    for shader in shaders::ALL_ENTRY_SHADERS {
-        validate_shader(shader, ProcessingQuality::High, EffectSet::all());
-    }
+    validate_production_quality(ProcessingQuality::High);
 }
 
 fn tone_consistency_scene(width: u32, height: u32) -> LoadedRaw {
@@ -345,6 +375,7 @@ fn assert_planned_programs(pipeline: &RawGpuPipeline) {
             indices.raster_highlight_pass_index,
             "raster_highlight_reconstruct",
         ),
+        (indices.mask_denoise_start_index, "mask_denoise_step_1"),
     ] {
         assert_eq!(entry(index), expected, "pass {index}");
     }
@@ -465,6 +496,7 @@ fn pipelines_build_and_render_for_every_sensor_layout_and_quality() -> anyhow::R
     let binned_monochrome = build_proxy(&monochrome, binned);
     let camera_raster_proxy = build_proxy(&camera_raster, binned);
     assert!(camera_raster_proxy.averaged_clipping().is_some());
+    let prewarm = GpuProgramPrewarm::default();
     for raw in [
         &bayer,
         &xtrans,
@@ -479,8 +511,14 @@ fn pipelines_build_and_render_for_every_sensor_layout_and_quality() -> anyhow::R
         let source = (raw.cfa_kind, raw.pixel_layout());
         let params = GpuParams::new(&ExposureParams::default(), &MaskStack::default(), raw);
         for quality in [ProcessingQuality::Preview, ProcessingQuality::High] {
-            let pipeline =
-                RawGpuPipeline::new(&device, &queue, raw, &params, PipelineOptions::new(quality))?;
+            let pipeline = RawGpuPipeline::new_reusing(
+                &device,
+                &queue,
+                raw,
+                &params,
+                PipelineOptions::new(quality),
+                Some(&prewarm),
+            )?;
             assert_planned_programs(&pipeline);
             pipeline.recompute(&queue, &device, &params);
             let rgba = pipeline
@@ -511,12 +549,13 @@ fn pipelines_build_and_render_for_every_sensor_layout_and_quality() -> anyhow::R
         ..ExposureParams::default()
     };
     let params = GpuParams::new(&exposure, &MaskStack::default(), &xtrans);
-    let pipeline = RawGpuPipeline::new(
+    let pipeline = RawGpuPipeline::new_reusing(
         &device,
         &queue,
         &xtrans,
         &params,
         PipelineOptions::new(ProcessingQuality::Preview),
+        Some(&prewarm),
     )?;
     pipeline.recompute(&queue, &device, &params);
     let first = pipeline.read_output_region_blocking(&device, &queue, 0, 0, EDGE, EDGE)?;
@@ -531,33 +570,16 @@ fn pipelines_build_and_render_for_every_sensor_layout_and_quality() -> anyhow::R
 
 pub(super) fn request_test_device_with_info(
 ) -> Option<(wgpu::Device, wgpu::Queue, wgpu::AdapterInfo)> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: crate::processing_backends(),
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::LowPower,
-        compatible_surface: None,
-        force_fallback_adapter: true,
-        apply_limit_buckets: false,
-    }))
-    .or_else(|_| {
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: None,
-            force_fallback_adapter: false,
-            apply_limit_buckets: false,
-        }))
+    let gpu = crate::request_headless_device(&crate::HeadlessDeviceRequest {
+        label: "calibraw gpu test",
+        adapter: crate::HeadlessAdapter::PreferredOrSoftware(
+            wgpu::PowerPreference::HighPerformance,
+        ),
+        texture_dimension: wgpu::Limits::default().max_texture_dimension_2d,
     })
     .ok()?;
-    let info = adapter.get_info();
-    eprintln!("TEST ADAPTER {info:?}");
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("calibraw tone crop consistency test"),
-        ..Default::default()
-    }))
-    .ok()?;
-    Some((device, queue, info))
+    eprintln!("TEST ADAPTER {:?}", gpu.adapter_info);
+    Some((gpu.device, gpu.queue, gpu.adapter_info))
 }
 
 pub(super) fn request_test_device() -> Option<(wgpu::Device, wgpu::Queue)> {

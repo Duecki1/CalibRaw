@@ -1,6 +1,7 @@
 use super::worker::megabytes_detail;
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::sidecar::SidecarTarget;
 use calibraw_ai::models::denoise::{AiDenoiseJob, AiDenoiseProgress};
 use calibraw_ai::{AiDownloads, AiFeature};
 use std::{
@@ -31,16 +32,13 @@ impl CalibRawApp {
     ) -> Option<PathBuf> {
         match target {
             // Folder storage keeps the result beside the RAW.
-            crate::sidecar::SidecarTarget::Desktop { raw_path } => self
+            SidecarTarget::Desktop(photo) => self
                 .caps()
                 .has_folders()
-                .then(|| crate::sidecar::ai_denoise_path_for_raw(raw_path)),
-            crate::sidecar::SidecarTarget::Android {
-                raw_uri,
-                display_name,
-            } => self
+                .then(|| crate::sidecar::ai_denoise_path_for_raw(photo)),
+            SidecarTarget::Android(photo) => self
                 .platform
-                .ai_denoise_result_path(raw_uri, display_name)
+                .ai_denoise_result_path(photo)
                 .map_err(|error| log::warn!("{error}"))
                 .ok(),
         }
@@ -88,14 +86,13 @@ impl CalibRawApp {
 
     pub(in crate::app) fn enable_ai_denoise(&mut self, origin: AiJobOrigin) {
         if self.foreground_operation_active() {
-            self.ui.notice =
-                Some(tr("Finish or cancel the current editing operation first.").to_owned());
+            self.announce(tr("Finish or cancel the current editing operation first.").to_owned());
             return;
         }
         if self.develop.loaded_raw.is_none() {
             self.develop.exposure.ai_denoise_enabled = false;
             self.develop.target_exposure.ai_denoise_enabled = false;
-            self.ui.notice = Some(tr("Open a photo before enabling AI denoise.").to_owned());
+            self.announce(tr("Open a photo before enabling AI denoise.").to_owned());
             self.egui_ctx.request_repaint();
             return;
         }
@@ -114,7 +111,7 @@ impl CalibRawApp {
             };
             self.develop.exposure.ai_denoise_enabled = false;
             self.develop.target_exposure.ai_denoise_enabled = false;
-            self.ui.notice = Some(notice.to_owned());
+            self.announce(notice.to_owned());
             self.egui_ctx.request_repaint();
             return;
         }
@@ -168,7 +165,7 @@ impl CalibRawApp {
             return;
         }
         let Some(raw) = self.develop.loaded_raw.as_ref().map(Arc::clone) else {
-            self.ui.notice = Some(tr("Open a photo before enabling AI denoise.").to_owned());
+            self.announce(tr("Open a photo before enabling AI denoise.").to_owned());
             return;
         };
         let saved_result_exists = restore.is_some();

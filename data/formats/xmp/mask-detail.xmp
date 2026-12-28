@@ -1,0 +1,34 @@
+<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP Core 7.0-c000">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+   crs:PresetType="Normal">
+   <crs:MaskGroupBasedCorrections>
+    <rdf:Seq>
+     <rdf:li>
+      <rdf:Description crs:What="Correction" crs:CorrectionName="Sharpened subject"
+       crs:LocalSharpness="0.29518"
+       crs:LocalLuminanceNoise="0.4">
+       <crs:CorrectionMasks>
+        <rdf:Seq>
+         <rdf:li crs:What="Mask/Image" crs:MaskName="Subject 1" crs:MaskSubType="1"/>
+        </rdf:Seq>
+       </crs:CorrectionMasks>
+      </rdf:Description>
+     </rdf:li>
+     <rdf:li>
+      <rdf:Description crs:What="Correction" crs:CorrectionName="Soft sky"
+       crs:LocalSharpness="-0.5"
+       crs:LocalLuminanceNoise="-0.3">
+       <crs:CorrectionMasks>
+        <rdf:Seq>
+         <rdf:li crs:What="Mask/Image" crs:MaskName="Sky 1" crs:MaskSubType="2"/>
+        </rdf:Seq>
+       </crs:CorrectionMasks>
+      </rdf:Description>
+     </rdf:li>
+    </rdf:Seq>
+   </crs:MaskGroupBasedCorrections>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>

@@ -16,8 +16,8 @@
 //! To remove: delete this file, [`ToneResponse::Luminance`] and the shader
 //! branches marked with this version (`tonemap.wgsl`,
 //! `scene_adjustments.wgsl`, `view_transform.wgsl`) with the flags that
-//! select them (`legacy_luminance_tone` and an adjustment's `adjust_3` in
-//! calibraw-gpu), and read a stored `"luminance"` as [`ToneResponse::Rgb`]
+//! select them (`legacy_luminance_tone` and the `LEGACY_LUMINANCE_*` bits of
+//! an adjustment's `metadata[3]` in calibraw-gpu), and read a stored `"luminance"` as [`ToneResponse::Rgb`]
 //! (`#[serde(alias)]`), so files that hold it still open.
 
 use crate::pipeline::{LocalAdjustments, ToneResponse};

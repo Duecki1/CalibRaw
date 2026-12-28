@@ -463,6 +463,7 @@ pub(crate) struct LoadedPreview {
     /// The Camera match the photo opened with: its saved one, or one fitted
     /// as it opened (`camera_match.rs`).
     pub(super) camera_match: crate::pipeline::camera_look::CameraMatch,
+    pub(super) custom_match: crate::app::camera_match::CustomMatch,
     /// The embedded preview, kept when the file is not readable later.
     pub(super) camera_preview: Option<Arc<crate::pipeline::RawThumbnail>>,
     pub(super) geometry: GeometryTransform,
@@ -472,6 +473,9 @@ pub(crate) struct LoadedPreview {
     /// The edits its sidecar held; `None` for a reload, whose edits still
     /// grow from what the open photo's saves wrote.
     pub(super) known_edits: Option<crate::sidecar::KnownEdits>,
+    /// The snapshots its sidecar held; `None` for a reload, which keeps the
+    /// open photo's.
+    pub(super) snapshots: Option<crate::sidecar::Snapshots>,
 }
 
 pub(crate) struct PreparedPreviewRebuild {

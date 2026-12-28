@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n::tr;
+use crate::ui::develop_viewport::SheetSize;
 
 impl CalibRawApp {
     /// A desktop app with default settings and no GPU, for tests.
@@ -37,11 +38,12 @@ impl CalibRawApp {
             crate::sidecar::xmp_review::XmpReviewSettings {
                 sync: performance.xmp_review_sync,
                 sidecar_name: performance.xmp_sidecar_name,
+                label_names: performance.xmp_label_names.clone(),
             }
         } else {
             crate::sidecar::xmp_review::XmpReviewSettings::default()
         };
-        crate::sidecar::xmp_review::set_xmp_review_settings(xmp_review);
+        crate::sidecar::xmp_review::set_xmp_review_settings(xmp_review.clone());
         let discord_presence = DiscordPresence::new(performance.discord_rich_presence);
         let last_library_folder = performance.last_library_folder.clone();
         let last_library_selected_folder = performance.last_library_selected_folder.clone();
@@ -117,6 +119,7 @@ impl CalibRawApp {
                 look_lut: None,
                 look_lut_table: None,
                 camera_match: crate::pipeline::camera_look::CameraMatch::Off,
+                custom_match: Default::default(),
                 camera_preview: None,
                 camera_match_requested: None,
                 target_look: None,
@@ -213,6 +216,7 @@ impl CalibRawApp {
                 adjustment_section: AdjustmentSection::default(),
                 reveal_lens_card: false,
                 reveal_color_mixer_card: false,
+                reveal_camera_match_card: false,
                 manual_lens_dialog: None,
                 mask_section: MaskSection::default(),
                 effect_component: None,
@@ -260,6 +264,7 @@ impl CalibRawApp {
                 subject_cache: None,
                 sky_cache: None,
                 depth_cache: None,
+                quality_changed: calibraw_ai::AiFeatureSet::EMPTY,
                 dirty_layers: [false; MAX_LOCAL_MASKS],
                 detail_dirty_layers: [false; MAX_LOCAL_MASKS],
                 navigation_dirty_layers: [false; MAX_LOCAL_MASKS],
@@ -293,6 +298,7 @@ impl CalibRawApp {
                 consent_answer: None,
                 previous_models: calibraw_ai::AiFeatureSet::EMPTY,
                 object_pending_target: None,
+                objects_waiting: Vec::new(),
                 object_cache: None,
                 people: PeopleState::default(),
                 denoise_resume_pending: false,
@@ -361,6 +367,7 @@ impl CalibRawApp {
                 history: edit_history,
                 document_start: DocumentStart::Settled(crate::sidecar::SidecarStart::Keep),
                 known_edits: crate::sidecar::KnownEdits::default(),
+                snapshots: SnapshotState::default(),
                 lens_restore_masks: None,
                 sidecar_target: None,
                 document_generation: 0,
@@ -406,6 +413,7 @@ impl CalibRawApp {
                 mask_list_corner: performance.mask_list_corner,
                 mask_overlay_tint: performance.mask_overlay_tint,
                 close_other_cards: performance.close_other_cards,
+                close_other_preset_groups: performance.close_other_preset_groups,
                 always_show_thumbnail_details: performance.always_show_thumbnail_details,
                 develop_card_order: performance.develop_card_order.clone(),
                 shortcuts: performance.keyboard_shortcuts.clone(),
@@ -443,7 +451,13 @@ impl CalibRawApp {
                 ui_density: performance.ui_density,
                 preview_backdrop: performance.preview_backdrop,
                 ui_scale: performance.ui_scale,
-                develop_sheet_size: performance.develop_sheet_size,
+                // Also drops the height an earlier version saved on Android.
+                // migration: remove in v2.0.0. Listed in `calibraw_core`'s `migrations`.
+                develop_sheet_size: if caps.is_mobile() {
+                    SheetSize::Auto
+                } else {
+                    performance.develop_sheet_size
+                },
                 compare_layout: performance.compare_layout,
                 compare_orientation: performance.compare_orientation,
                 crop_overlay: performance.crop_overlay,
@@ -485,6 +499,7 @@ impl CalibRawApp {
                 status: tr("Open a RAW, TIFF, JPEG or PNG photo to get started.").to_owned(),
                 adaptive_preview_backdrop: crate::ui::theme::CANVAS_BACKDROP,
                 notice: None,
+                announcements: Default::default(),
                 error_dialogs: ErrorDialogQueue::default(),
                 unsupported_file_dialog: None,
                 missing_lens_profile_prompt: None,
@@ -501,6 +516,7 @@ impl CalibRawApp {
                 shortcut_recording: None,
                 shortcut_feedback: None,
                 settings_dialog: None,
+                label_name_drafts: Default::default(),
                 numeric_keyboard: false,
                 review_feedback: None,
                 performance_stats: Default::default(),
@@ -529,6 +545,7 @@ impl CalibRawApp {
             foreground_operation: None,
             android: AndroidState {
                 picker_pending: false,
+                requested_photo: None,
                 library_open: None,
                 companion_publishes: Vec::new(),
                 pending_android_library_reload: None,

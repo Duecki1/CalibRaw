@@ -1,6 +1,7 @@
 use super::*;
 use crate::export_folders::PublishedExportLocation;
 use crate::i18n::{tr, tr_fmt};
+use crate::photo_label::photo_name;
 use crate::pipeline::{FilmSource, FilmStock};
 use egui_phosphor::bold;
 use moduwu_design::{ButtonKind, Icon, MenuItem};
@@ -27,6 +28,8 @@ pub(crate) enum LibraryAction {
     Cut(Vec<LibraryAsset>),
     PasteIntoAssetFolder(LibraryAsset),
     Duplicate(Vec<LibraryAsset>),
+    /// Adds a virtual copy of each photo, with the edits it shows.
+    CreateVirtualCopy(Vec<LibraryAsset>),
     Rename(LibraryAsset),
     RevealFile(LibraryAsset),
     ResetAdjustments(Vec<LibraryAsset>),
@@ -42,7 +45,7 @@ pub(super) fn library_actions_enabled(app: &CalibRawApp) -> bool {
 }
 
 /// The photo menu of the grid, the filmstrip and the selection bar: the
-/// rating and flag row, then the actions for `assets`. `anchor` is the photo
+/// rating, flag and label rows, then the actions for `assets`. `anchor` is the photo
 /// the menu was opened on, whose folder Paste here pastes into; the selection
 /// bar's menu has none.
 pub(crate) fn photo_actions_menu(
@@ -61,7 +64,7 @@ pub(crate) fn photo_actions_menu(
         ui,
         &single.map_or_else(
             || tr_fmt("{count} photos", &[("count", &assets.len())]),
-            |asset| asset.display_name.clone(),
+            |asset| photo_name(&asset.locator),
         ),
     );
     let review = ui
@@ -149,6 +152,19 @@ pub(crate) fn photo_actions_menu(
         action = Some(chosen);
     }
 
+    if app.caps().virtual_copies
+        && menu_row(
+            ui,
+            enabled,
+            MenuItem::new(tr("Create virtual copy")).icon(VIRTUAL_COPY_ICON),
+        )
+        .on_hover_text(tr(
+            "Another edit of the same photo, without copying its file",
+        ))
+        .clicked()
+    {
+        action = Some(LibraryAction::CreateVirtualCopy(assets.to_vec()));
+    }
     // Only Duplicate works on photos outside folders, so it needs no submenu.
     if app.caps().has_folders() {
         let file = ui.add_enabled_ui(enabled, |ui| {
@@ -399,13 +415,15 @@ pub(crate) fn apply_library_action(
             | LibraryAction::ApplyPreset(..)
             | LibraryAction::ResetAdjustments(..)
             | LibraryAction::SetFilm(..)
+            | LibraryAction::CreateVirtualCopy(..)
             | LibraryAction::Rename(..)
             | LibraryAction::Delete(..)
     );
     if library_job && app.caps().has_media_library() {
         // The worker needs to know which selected photo belongs to the editor.
         if app.android.picker_pending || app.develop.running_load.is_some() {
-            app.library.status = tr("Wait for the current photo to finish opening.").to_owned();
+            app.library
+                .report(tr("Wait for the current photo to finish opening."));
             return;
         }
     } else if !matches!(action, LibraryAction::Review(..)) {
@@ -428,8 +446,8 @@ pub(crate) fn apply_library_action(
             }
         }
         LibraryAction::EditIn(asset, target) => {
-            if let Some(path) = asset.desktop_path() {
-                app.edit_library_photo_in(frame, path.to_path_buf(), target);
+            if let SidecarTarget::Desktop(photo) = asset.locator {
+                app.edit_library_photo_in(frame, photo, target);
             }
         }
         LibraryAction::CopyAdjustments(asset) => copy_adjustments(app, asset, false, frame),
@@ -451,17 +469,16 @@ pub(crate) fn apply_library_action(
         }
         LibraryAction::PasteIntoAssetFolder(asset) => match duplicate_destination(&asset) {
             Ok(destination) => start_image_clipboard_paste(app, destination, ui.ctx()),
-            Err(error) => {
-                app.library.status = tr_fmt(
-                    "Could not determine paste folder: {error}",
-                    &[("error", &error)],
-                )
-            }
+            Err(error) => app.library.report(tr_fmt(
+                "Could not determine paste folder: {error}",
+                &[("error", &error)],
+            )),
         },
         LibraryAction::Duplicate(assets) => {
             app.library.clear_selection();
             start_duplicate_assets(app, &assets, ui.ctx());
         }
+        LibraryAction::CreateVirtualCopy(assets) => create_virtual_copies(app, assets),
         LibraryAction::Rename(asset) => {
             app.library.raw_name_dialog = Some(LibraryRawNameDialog {
                 name: asset.display_name.clone(),
@@ -480,7 +497,7 @@ pub(crate) fn apply_library_action(
         LibraryAction::ResetAdjustments(assets) => reset_adjustments(app, assets, frame),
         LibraryAction::Delete(assets) => {
             if !assets.is_empty() {
-                app.library.delete_originals_confirmation = Some(assets);
+                app.library.delete_confirmation = Some(app.library.confirm_delete(assets));
             }
         }
     }
@@ -504,6 +521,64 @@ fn apply_preset_menu(ui: &mut Ui, app: &CalibRawApp, enabled: bool) -> Option<Pa
     .inner
 }
 
+/// Adds a virtual copy of each of `assets` on a worker, once the edits of the
+/// open photo are saved.
+fn create_virtual_copies(app: &mut CalibRawApp, assets: Vec<LibraryAsset>) {
+    if assets
+        .iter()
+        .any(|asset| app.library_asset_is_current(asset))
+    {
+        app.save_open_photo();
+    }
+    let platform = Arc::clone(&app.library.platform);
+    app.start_library_job(
+        LibraryJob::VirtualCopy,
+        move || {
+            assets
+                .into_iter()
+                .map(|asset| {
+                    let created = match &asset.locator {
+                        SidecarTarget::Desktop(photo) => crate::sidecar::create_virtual_copy(photo)
+                            .map(|_| ())
+                            .map_err(|error| error.to_string()),
+                        SidecarTarget::Android(photo) => {
+                            platform.create_virtual_copy(photo).map(|_| ())
+                        }
+                    };
+                    (photo_name(&asset.locator), created)
+                })
+                .collect::<Vec<_>>()
+        },
+        |app, _, ctx, results| {
+            app.library.clear_selection();
+            app.library.refresh(ctx);
+            let total = results.len();
+            let failures = results
+                .iter()
+                .filter_map(|(name, created)| {
+                    let error = created.as_ref().err()?;
+                    Some(format!("{name}: {error}"))
+                })
+                .collect::<Vec<_>>();
+            app.library
+                .report(match (failures.as_slice(), &results[..]) {
+                    ([], [(name, _)]) => {
+                        tr_fmt("Created a virtual copy of {name}.", &[("name", name)])
+                    }
+                    ([], _) => tr_fmt("Created {count} virtual copies.", &[("count", &total)]),
+                    (failures, _) => tr_fmt(
+                        "Created {count} of {total} virtual copies. {details}",
+                        &[
+                            ("count", &(total - failures.len())),
+                            ("total", &total),
+                            ("details", &failures.join(" · ")),
+                        ],
+                    ),
+                });
+        },
+    );
+}
+
 fn delete_confirmed_library_assets(ui: &Ui, app: &mut CalibRawApp, assets: Vec<LibraryAsset>) {
     if app.caps().has_media_library() {
         delete_media_library_assets(app, assets);
@@ -512,12 +587,7 @@ fn delete_confirmed_library_assets(ui: &Ui, app: &mut CalibRawApp, assets: Vec<L
     let results = assets
         .into_iter()
         .map(|asset| {
-            let deleted = match asset.desktop_path().map(Path::to_path_buf) {
-                Some(path) => delete_desktop_asset(app, &path),
-                None => Err(DeleteAssetError::Failed(
-                    tr("Library asset is not available from desktop storage").to_owned(),
-                )),
-            };
+            let deleted = delete_desktop_asset(app, &asset);
             (asset, deleted)
         })
         .collect();
@@ -528,32 +598,40 @@ fn delete_confirmed_library_assets(ui: &Ui, app: &mut CalibRawApp, assets: Vec<L
 /// long as it needs. The open photo is closed first, and opened again if it
 /// could not be deleted.
 fn delete_media_library_assets(app: &mut CalibRawApp, assets: Vec<LibraryAsset>) {
-    let open = assets.iter().position(|asset| {
-        asset
-            .android_uri()
-            .is_some_and(|uri| app.close_android_document_for_library_job(uri, &asset.display_name))
-    });
-    let platform = std::sync::Arc::clone(&app.library.platform);
+    let open = assets
+        .iter()
+        .enumerate()
+        .find_map(|(index, asset)| Some((index, close_for_deletion(app, &asset.locator)?)));
+    let platform = Arc::clone(&app.library.platform);
     app.start_library_job(
         LibraryJob::Delete,
         move || {
             assets
                 .into_iter()
                 .map(|asset| {
-                    let deleted = platform
-                        .delete_library_document(
-                            asset.android_uri().unwrap_or_default(),
-                            &asset.display_name,
-                        )
-                        .map_err(DeleteAssetError::Failed);
+                    let deleted = match &asset.locator {
+                        SidecarTarget::Android(LibraryPhoto {
+                            raw_uri,
+                            display_name,
+                            copy: Some(copy),
+                        }) => platform.delete_virtual_copy(raw_uri, display_name, *copy),
+                        SidecarTarget::Android(photo) => {
+                            platform.delete_library_document(&photo.raw_uri, &photo.display_name)
+                        }
+                        SidecarTarget::Desktop(_) => {
+                            Err(tr("Library asset is not available from Android storage")
+                                .to_owned())
+                        }
+                    }
+                    .map_err(DeleteAssetError::Failed);
                     (asset, deleted)
                 })
                 .collect::<Vec<_>>()
         },
-        move |app, _, ctx, results| {
-            if let Some((asset, Err(_))) = open.and_then(|open| results.get(open)) {
-                if let Some(uri) = asset.android_uri() {
-                    app.open_android_library_document(uri, &asset.display_name);
+        move |app, frame, ctx, results| {
+            if let Some((index, photo)) = open {
+                if let Some((_, Err(_))) = results.get(index) {
+                    app.open_photo(photo, frame);
                 }
             }
             report_deleted_library_assets(app, ctx, results);
@@ -567,6 +645,9 @@ fn report_deleted_library_assets(
     results: Vec<(LibraryAsset, Result<(), DeleteAssetError>)>,
 ) {
     let total = results.len();
+    let only_copies = results
+        .iter()
+        .all(|(asset, _)| asset.virtual_copy().is_some());
     let mut deleted = 0usize;
     let mut failures = Vec::new();
     // Failures other than a trash refusal, which stay reported after the
@@ -577,27 +658,23 @@ fn report_deleted_library_assets(
         match result {
             Ok(()) => deleted += 1,
             Err(DeleteAssetError::NotRecycled(error)) => {
-                failures.push(format!("{}: {error}", asset.display_name));
+                failures.push(format!("{}: {error}", photo_name(&asset.locator)));
                 refused.push((asset, error));
             }
             Err(DeleteAssetError::Failed(error)) => {
-                let failure = format!("{}: {error}", asset.display_name);
+                let failure = format!("{}: {error}", photo_name(&asset.locator));
                 failures.push(failure.clone());
                 other_failures.push(failure);
             }
         }
     }
-    if !refused.is_empty() {
-        app.library.permanent_delete_confirmation = Some(LibraryPermanentDeleteConfirmation {
-            refused,
-            total,
-            recycled: deleted,
-            failures: other_failures,
-        });
-    }
     app.library.clear_selection();
     app.library.refresh(ctx);
-    app.library.status = match (failures.is_empty(), app.caps().has_folders(), deleted == 1) {
+    let status = match (failures.is_empty(), app.caps().has_folders(), deleted == 1) {
+        (true, _, true) if only_copies => tr("Deleted the virtual copy.").to_owned(),
+        (true, _, false) if only_copies => {
+            tr_fmt("Deleted {count} virtual copies.", &[("count", &deleted)])
+        }
         (true, true, true) => tr_fmt(
             "Moved {deleted} selected original to the {trash}",
             &[
@@ -629,6 +706,18 @@ fn report_deleted_library_assets(
             ],
         ),
     };
+    if refused.is_empty() {
+        app.library.report(status);
+    } else {
+        app.library.set_status(status.clone());
+        app.library.permanent_delete_confirmation = Some(LibraryPermanentDeleteConfirmation {
+            refused,
+            total,
+            recycled: deleted,
+            failures: other_failures,
+            outcome: status,
+        });
+    }
 }
 
 /// Deletes the photos the trash refused without it, after the person
@@ -643,16 +732,19 @@ fn delete_refused_library_assets_permanently(
         total,
         recycled,
         mut failures,
+        outcome: _,
     } = confirmation;
     let mut deleted = 0usize;
     for (asset, _) in &refused {
         match delete_library_asset_permanently(app, asset) {
             Ok(()) => deleted += 1,
-            Err(error) => failures.push(format!("{}: {error}", asset.display_name)),
+            Err(DeleteAssetError::NotRecycled(error) | DeleteAssetError::Failed(error)) => {
+                failures.push(format!("{}: {error}", photo_name(&asset.locator)));
+            }
         }
     }
     app.library.refresh(ui.ctx());
-    app.library.status = match (failures.is_empty(), recycled, deleted == 1) {
+    let status = match (failures.is_empty(), recycled, deleted == 1) {
         (true, 0, true) => tr_fmt(
             "Deleted {deleted} original permanently",
             &[("deleted", &deleted)],
@@ -678,6 +770,7 @@ fn delete_refused_library_assets_permanently(
             ],
         ),
     };
+    app.library.report(status);
 }
 
 fn set_library_clipboard(
@@ -689,7 +782,7 @@ fn set_library_clipboard(
     app.library.image_clipboard = Some(ImageClipboard { mode, assets });
     app.library.folder_clipboard = None;
     app.library.clear_selection();
-    app.library.status = match (mode == ImageClipboardMode::Copy, count == 1) {
+    let status = match (mode == ImageClipboardMode::Copy, count == 1) {
         (true, true) => tr_fmt(
             "Copied {count} photo. Choose Paste in a Library folder.",
             &[("count", &count)],
@@ -707,6 +800,7 @@ fn set_library_clipboard(
             &[("count", &count)],
         ),
     };
+    app.library.report(status);
 }
 
 /// A photo action with a button on the selection bar while the bar has
@@ -851,7 +945,7 @@ fn selection_bar_action_button(
 }
 
 /// The review the selected photos share, field by field; a field they
-/// differ in shows as unrated or unflagged.
+/// differ in shows as unrated, unflagged or without a label.
 fn shared_review(assets: &[LibraryAsset]) -> crate::sidecar::PhotoReview {
     let mut reviews = assets.iter().map(|asset| asset.metadata.review);
     let Some(first) = reviews.next() else {
@@ -867,6 +961,11 @@ fn shared_review(assets: &[LibraryAsset]) -> crate::sidecar::PhotoReview {
             shared.flag
         } else {
             crate::sidecar::PhotoFlag::Unflagged
+        },
+        label: if shared.label == review.label {
+            shared.label
+        } else {
+            crate::sidecar::ColorLabel::None
         },
     })
 }
@@ -1039,20 +1138,20 @@ pub(crate) fn show_library_action_overlays(
 ) {
     let delete_choice = app
         .library
-        .delete_originals_confirmation
+        .delete_confirmation
         .as_ref()
-        .and_then(|assets| {
-            show_delete_originals_confirmation(
+        .and_then(|confirmation| {
+            show_delete_confirmation(
                 ui,
-                assets,
+                confirmation,
                 app.caps(),
                 app.library.linked_folder_label(),
             )
         });
     if let Some(confirmed) = delete_choice {
-        if let Some(assets) = app.library.delete_originals_confirmation.take() {
+        if let Some(confirmation) = app.library.delete_confirmation.take() {
             if confirmed {
-                delete_confirmed_library_assets(ui, app, assets);
+                delete_confirmed_library_assets(ui, app, confirmation.assets);
             }
         }
     }
@@ -1066,6 +1165,9 @@ pub(crate) fn show_library_action_overlays(
         if let Some(confirmation) = app.library.permanent_delete_confirmation.take() {
             if confirmed {
                 delete_refused_library_assets_permanently(ui, app, confirmation);
+            } else if confirmation.recycled > 0 || !confirmation.failures.is_empty() {
+                // The dialog itself named the photos the trash refused.
+                app.library.report(confirmation.outcome);
             }
         }
     }
@@ -1088,7 +1190,7 @@ pub(crate) fn show_library_action_overlays(
                     "Copied adjustments from {display_name}",
                     &[("display_name", &dialog.asset.display_name)],
                 );
-                report_adjustment_status(app, ui.ctx(), status);
+                app.library.report(status);
             }
         }
         Some(moduwu_design::DialogAction::Cancel) => app.library.adjustment_copy_dialog = None,

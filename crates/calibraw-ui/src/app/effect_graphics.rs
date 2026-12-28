@@ -1,9 +1,12 @@
-//! The files the Text and Image effects draw: the image an Image instance
-//! shows and the fonts text can be set in.
+//! The files the Text and Image effects draw, the image an Image instance
+//! shows and the fonts text can be set in, and the image Camera match gives
+//! the photo the look of.
 //!
 //! The effect cards return an [`EffectGraphicRequest`]; the handlers here open
 //! the platform's picker, read the picked file on a worker and put the result
-//! into the instance that asked, if it still exists. A chosen image becomes
+//! into the instance that asked, if it still exists. The Camera match card
+//! asks the same way, and its image goes to the fit
+//! (`CalibRawApp::match_reference_image`). A chosen image becomes
 //! part of the edit (`GraphicImage` keeps its encoded file); an imported font
 //! is copied into the `fonts` folder beside the settings file, offered for
 //! every photo from then on, and loaded again at startup
@@ -11,6 +14,7 @@
 
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::pipeline::camera_look::ReferenceImage;
 use crate::pipeline::graphics::{fonts, FontInfo, GraphicImage, MAX_FONT_FILE_BYTES};
 use crate::pipeline::MaskEffect;
 
@@ -48,15 +52,33 @@ pub(crate) struct EffectGraphicRequest {
     pub(crate) pick: GraphicPick,
 }
 
+/// Who asked for a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GraphicTarget {
+    Effect(EffectGraphicRequest),
+    /// The Camera match card, for the image to match the photo to.
+    CameraMatch,
+}
+
+impl GraphicTarget {
+    fn kind(self) -> GraphicPickKind {
+        match self {
+            Self::Effect(request) => request.pick.kind,
+            Self::CameraMatch => GraphicPickKind::Image,
+        }
+    }
+}
+
 enum LoadedGraphic {
     Image(GraphicImage),
     Font(FontInfo),
+    Reference(ReferenceImage),
 }
 
 type GraphicLoad = Result<LoadedGraphic, String>;
 
 struct PendingGraphic {
-    request: EffectGraphicRequest,
+    target: GraphicTarget,
     document: u64,
     revision: u64,
 }
@@ -83,6 +105,16 @@ impl CalibRawApp {
 
     /// Opens the picker `request` asks for, unless another request is open.
     pub(crate) fn request_effect_graphic(&mut self, request: EffectGraphicRequest) {
+        self.open_graphic_picker(GraphicTarget::Effect(request));
+    }
+
+    /// Opens the picker of the image to match the photo to, unless another
+    /// request is open.
+    pub(crate) fn choose_reference_image(&mut self) {
+        self.open_graphic_picker(GraphicTarget::CameraMatch);
+    }
+
+    fn open_graphic_picker(&mut self, target: GraphicTarget) {
         let graphics = &self.develop_ui.effect_graphics;
         if graphics.picking.is_some() || graphics.loading.is_some() {
             return;
@@ -91,7 +123,7 @@ impl CalibRawApp {
             if self.ui.desktop_picker_receiver.is_some() {
                 return;
             }
-            let dialog = match request.pick.kind {
+            let dialog = match target.kind() {
                 GraphicPickKind::Image => crate::platform::FileDialog::new()
                     .add_filter(tr("Images"), &["png", "jpg", "jpeg", "tif", "tiff"]),
                 GraphicPickKind::Font => crate::platform::FileDialog::new()
@@ -102,7 +134,7 @@ impl CalibRawApp {
             }));
             Ok(())
         } else {
-            match request.pick.kind {
+            match target.kind() {
                 GraphicPickKind::Image => self.platform.open_effect_image(),
                 GraphicPickKind::Font => self.platform.open_font_file(),
             }
@@ -111,7 +143,7 @@ impl CalibRawApp {
             Ok(()) => {
                 self.commit_edit_history_now();
                 self.develop_ui.effect_graphics.picking = Some(PendingGraphic {
-                    request,
+                    target,
                     document: self.persistence.document_generation,
                     revision: self.edit_commit_revision(),
                 });
@@ -166,16 +198,21 @@ impl CalibRawApp {
             cleanup();
             return;
         };
-        let kind = pending.request.pick.kind;
+        let target = pending.target;
         let fonts_folder = self.fonts_folder();
         let load = move || {
-            let loaded = source().and_then(|path| match kind {
-                GraphicPickKind::Image => {
-                    super::watermark::read_image_file(&path).map(LoadedGraphic::Image)
-                }
-                GraphicPickKind::Font => {
-                    import_font_file(&path, fonts_folder.as_deref()).map(LoadedGraphic::Font)
-                }
+            let loaded = source().and_then(|path| match target {
+                GraphicTarget::CameraMatch => ReferenceImage::load(&path)
+                    .map(LoadedGraphic::Reference)
+                    .map_err(|error| format!("{error:#}")),
+                GraphicTarget::Effect(request) => match request.pick.kind {
+                    GraphicPickKind::Image => {
+                        super::watermark::read_image_file(&path).map(LoadedGraphic::Image)
+                    }
+                    GraphicPickKind::Font => {
+                        import_font_file(&path, fonts_folder.as_deref()).map(LoadedGraphic::Font)
+                    }
+                },
             });
             cleanup();
             loaded
@@ -183,7 +220,8 @@ impl CalibRawApp {
         self.develop_ui.effect_graphics.loading = Some(spawn_ui_worker(&self.egui_ctx, load));
     }
 
-    /// Puts a finished file into the instance that asked for it.
+    /// Puts a finished file into the instance that asked for it, or matches
+    /// the photo to it.
     pub(in crate::app) fn poll_effect_graphics(&mut self) {
         let graphics = &mut self.develop_ui.effect_graphics;
         let Some(receiver) = &graphics.loading else {
@@ -200,21 +238,26 @@ impl CalibRawApp {
         let Some(pending) = graphics.picking.take() else {
             return;
         };
+        if pending.document != self.persistence.document_generation {
+            return;
+        }
+        let target = pending.target;
         // The indices can point to different instances after editing the stack.
-        if pending.document != self.persistence.document_generation
-            || pending.revision != self.edit_commit_revision()
+        if matches!(target, GraphicTarget::Effect(_))
+            && pending.revision != self.edit_commit_revision()
         {
             return;
         }
-        let request = pending.request;
-        match result {
-            Ok(loaded) => {
+        match (result, target) {
+            (Ok(LoadedGraphic::Reference(image)), _) => self.match_reference_image(image),
+            (Ok(loaded), GraphicTarget::Effect(request)) => {
                 if self.place_effect_graphic(request, loaded) {
                     self.mark_mask_adjustments_dirty();
                 }
             }
-            Err(error) => {
-                let message = match request.pick.kind {
+            (Ok(_), GraphicTarget::CameraMatch) => {}
+            (Err(error), target) => {
+                let message = match target.kind() {
                     GraphicPickKind::Image => {
                         tr_fmt("Could not load the image: {error}", &[("error", &error)])
                     }
@@ -264,6 +307,7 @@ impl CalibRawApp {
                 }
                 _ => false,
             },
+            LoadedGraphic::Reference(_) => false,
         }
     }
 

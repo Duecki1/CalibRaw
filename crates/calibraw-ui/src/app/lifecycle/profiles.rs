@@ -1,6 +1,5 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
-use crate::pipeline::camera_look::CameraMatch;
 use crate::pipeline::ProfileToneCurve;
 
 impl CalibRawApp {
@@ -15,9 +14,9 @@ impl CalibRawApp {
         }
         self.develop.exposure.profile_tone_curve = choice;
         self.note_mask_source_changed();
-        if let Some(look) = self.develop.camera_match.look() {
-            let amount = look.amount();
-            self.install_camera_match(CameraMatch::Pending { amount });
+        if self.develop.camera_match.look().is_some() {
+            let state = self.develop.camera_match.clone().awaiting_refit();
+            self.install_camera_match(state);
         }
         self.mark_pipeline_dirty();
     }
@@ -77,7 +76,7 @@ impl CalibRawApp {
         self.preferences.last_camera_profile = None;
         self.clear_decoded_raws();
         self.persist_performance_settings();
-        self.ui.notice = Some(
+        self.announce(
             tr("Camera profile folder updated. Reopen the RAW to apply the new profile selection.")
                 .to_owned(),
         );
@@ -85,7 +84,7 @@ impl CalibRawApp {
 
     fn import_camera_profile_folder(&mut self) {
         if self.android.picker_pending {
-            self.ui.notice = Some(tr("Finish the current Android file picker first.").to_owned());
+            self.announce(tr("Finish the current Android file picker first.").to_owned());
             return;
         }
         match self.platform.open_camera_profile_folder() {
@@ -123,7 +122,7 @@ impl CalibRawApp {
                     }
                 }
             }
-            self.ui.notice = Some(
+            self.announce(
                 tr("Camera profile folder cleared. Reopen the RAW to apply the new profile selection.")
                     .to_owned(),
             );
@@ -141,7 +140,7 @@ impl CalibRawApp {
                 self.preferences.last_camera_profile = None;
                 self.clear_decoded_raws();
                 self.persist_performance_settings();
-                self.ui.notice = Some(tr_fmt(
+                self.announce(tr_fmt(
                     "Using DCP profiles from {folder}. Reopen the RAW to apply them.",
                     &[("folder", &folder.display())],
                 ));
@@ -152,7 +151,7 @@ impl CalibRawApp {
                 self.preferences.last_camera_profile = None;
                 self.clear_decoded_raws();
                 self.persist_performance_settings();
-                self.ui.notice = Some(
+                self.announce(
                     tr("No DCP profile folder was found in the standard locations.").to_owned(),
                 );
             }
@@ -166,10 +165,42 @@ impl CalibRawApp {
         self.preferences.camera_profile_mode = mode;
         self.clear_decoded_raws();
         self.persist_performance_settings();
-        self.ui.notice = Some(
+        self.announce(
             tr("RAW color profile mode changed. Reopen the RAW to apply the new profile selection.")
                 .to_owned(),
         );
+    }
+
+    /// Whether the open photo can be opened again with another camera profile
+    /// now; says what to wait for when it cannot.
+    pub(in crate::app) fn can_change_camera_profile(&mut self) -> bool {
+        if self.android_foreground_task_active() {
+            self.announce(
+                tr("Wait for the current foreground operation to finish before changing camera profile.")
+                    .to_owned(),
+            );
+            self.egui_ctx.request_repaint();
+            return false;
+        }
+        if self.develop.running_load.is_some() {
+            self.announce(
+                tr("Wait for the current RAW load to finish before changing camera profile.")
+                    .to_owned(),
+            );
+            return false;
+        }
+        true
+    }
+
+    /// Whether the open photo can use `choice`: a DCP is one of those found
+    /// for its camera.
+    pub(in crate::app) fn camera_profile_available(&self, choice: &CameraProfileChoice) -> bool {
+        !matches!(choice, CameraProfileChoice::Dcp(_))
+            || self.develop.loaded_raw.as_ref().is_some_and(|raw| {
+                raw.available_camera_profiles
+                    .iter()
+                    .any(|candidate| candidate.choice == *choice)
+            })
     }
 
     pub(crate) fn select_camera_profile_for_current(
@@ -177,39 +208,23 @@ impl CalibRawApp {
         selection: CameraProfileChoice,
         frame: &eframe::Frame,
     ) {
-        if self.android_foreground_task_active() {
-            self.ui.notice = Some(
-                tr("Wait for the current foreground operation to finish before changing camera profile.")
-                    .to_owned(),
-            );
-            self.egui_ctx.request_repaint();
-            return;
-        }
-        if self.develop.running_load.is_some() {
-            self.ui.notice = Some(
-                tr("Wait for the current RAW load to finish before changing camera profile.")
-                    .to_owned(),
-            );
+        if !self.can_change_camera_profile() {
             return;
         }
         if self.develop.selected_camera_profile == selection {
             return;
         }
         let Some(sidecar_target) = self.persistence.sidecar_target.clone() else {
-            self.ui.notice = Some(tr("Open a RAW before choosing a camera profile.").to_owned());
+            self.announce(tr("Open a RAW before choosing a camera profile.").to_owned());
             return;
         };
-        if let CameraProfileChoice::Dcp(_) = &selection {
-            let is_available = self.develop.loaded_raw.as_ref().is_some_and(|raw| {
-                raw.available_camera_profiles
-                    .iter()
-                    .any(|candidate| candidate.choice == selection)
-            });
-            if !is_available {
-                self.report_error(ErrorKind::CameraProfile, tr("That DCP is no longer available for the current camera. Refresh the profile folder and reopen the RAW.")
-                        .to_owned(),);
-                return;
-            }
+        if !self.camera_profile_available(&selection) {
+            self.report_error(
+                ErrorKind::CameraProfile,
+                tr("That DCP is no longer available for the current camera. Refresh the profile folder and reopen the RAW.")
+                    .to_owned(),
+            );
+            return;
         }
 
         self.keep_camera_profile_preview_for(&selection);
@@ -228,34 +243,28 @@ impl CalibRawApp {
             camera_profile: selection,
             edits: edit_override,
             view: self.preview.kept_view(),
+            custom_match: self.develop.custom_match.clone(),
         };
         if self.caps().has_folders() {
-            if let crate::sidecar::SidecarTarget::Desktop { raw_path } = sidecar_target {
-                self.reopen_desktop_with_camera_profile(raw_path, reload, frame);
+            if let SidecarTarget::Desktop(photo) = sidecar_target {
+                self.reopen_desktop_with_camera_profile(photo, reload, frame);
             }
         } else {
-            let (raw_uri, display_name) = match sidecar_target {
-                crate::sidecar::SidecarTarget::Android {
-                    raw_uri,
-                    display_name,
-                } => (raw_uri, display_name),
-                crate::sidecar::SidecarTarget::Desktop { .. } => {
-                    self.report_error(
-                        ErrorKind::CameraProfile,
-                        tr("The current Android RAW does not have a reloadable library target.")
-                            .to_owned(),
-                    );
-                    return;
-                }
+            let SidecarTarget::Android(photo) = sidecar_target else {
+                self.report_error(
+                    ErrorKind::CameraProfile,
+                    tr("The current Android RAW does not have a reloadable library target.")
+                        .to_owned(),
+                );
+                return;
             };
-            match self.platform.open_library_document(&raw_uri, &display_name) {
+            match self.request_library_document(&photo) {
                 Ok(()) => {
                     self.android.pending_android_profile_reload = Some(reload);
-                    self.android.picker_pending = true;
                     self.ui.notice = None;
                     self.ui.status = tr_fmt(
                         "Applying camera profile to {display_name}…",
-                        &[("display_name", &display_name)],
+                        &[("display_name", &photo.display_name)],
                     );
                 }
                 Err(error) => {

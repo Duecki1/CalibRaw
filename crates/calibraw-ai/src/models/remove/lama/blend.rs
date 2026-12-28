@@ -5,11 +5,12 @@
 use super::{
     dilate_square, ensure_not_cancelled, solve_heal_laplace, NativeSurroundings, RemoveMask,
 };
+use crate::pipeline::REMOVE_SEAM_BAND;
 use anyhow::Result;
 
 /// Native pixels. Pin the offset to zero in the interior. Work with a halo
 /// so the solver's tile edge is well beyond the width of the transition.
-const BAND: usize = 16;
+const BAND: usize = REMOVE_SEAM_BAND as usize;
 const HALO: u32 = 3 * BAND as u32;
 const TILE: u32 = 512;
 

@@ -3,11 +3,12 @@
 //! GPU preview. The UI-thread half lives in `documents.rs`.
 
 use super::*;
+use crate::app::camera_match::{CustomMatch, MatchSource, OpenPhotoFit};
 use crate::app::processing_export::lens_correction_label;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::camera_look::{CameraLook, CameraMatch};
 use crate::pipeline::{CardSwitch, FilmSettlement};
-use crate::sidecar::SidecarStart;
+use crate::sidecar::{PhotoFile, SidecarStart, SidecarTarget};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::RwLock;
 
@@ -21,7 +22,7 @@ pub(super) fn sidecar_migrated_notice() -> &'static str {
 pub(crate) struct DocumentSource {
     pub(crate) path: PathBuf,
     pub(crate) label: String,
-    pub(crate) sidecar_target: crate::sidecar::SidecarTarget,
+    pub(crate) sidecar_target: SidecarTarget,
     /// `path` is a private copy (an Android import) to delete once decoded.
     pub(crate) delete_after_decode: bool,
     /// Keeps a descriptor-backed `path` readable until decoding finishes.
@@ -29,12 +30,10 @@ pub(crate) struct DocumentSource {
 }
 
 impl DocumentSource {
-    pub(crate) fn desktop(path: PathBuf, label: String) -> Self {
+    pub(crate) fn desktop(photo: PhotoFile, label: String) -> Self {
         Self {
-            sidecar_target: crate::sidecar::SidecarTarget::Desktop {
-                raw_path: path.clone(),
-            },
-            path,
+            path: photo.path().to_owned(),
+            sidecar_target: SidecarTarget::Desktop(photo),
             label,
             delete_after_decode: false,
             raw_fd_guard: None,
@@ -60,6 +59,8 @@ pub(crate) struct ProfileReload {
     /// The view the reopened document is shown at; the UI thread keeps it
     /// and the decode worker ignores it.
     pub(crate) view: Option<KeptView>,
+    /// The Custom image tab of the Camera match card, which the photo keeps.
+    pub(crate) custom_match: CustomMatch,
 }
 
 pub(super) struct CameraProfileSettings {
@@ -201,19 +202,20 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         .map(|loaded| loaded.review);
     // The photo may take its review from XMP.
     let review = match &source.sidecar_target {
-        crate::sidecar::SidecarTarget::Desktop { raw_path } => {
-            crate::sidecar::xmp_review::resolve_photo_review(raw_path, sidecar_review)
+        SidecarTarget::Desktop(file) => {
+            crate::sidecar::xmp_review::resolve_photo_review(file, sidecar_review)
         }
-        crate::sidecar::SidecarTarget::Android {
-            raw_uri,
-            display_name,
-        } => {
-            platform.resolve_photo_review(raw_uri, display_name, sidecar_review, Some(&source.path))
+        SidecarTarget::Android(photo) => {
+            platform.resolve_photo_review(photo, sidecar_review, Some(&source.path))
         }
     };
-    let (reload_profile, reload_edits) = match profile_reload {
-        Some(reload) => (Some(reload.camera_profile), Some(reload.edits)),
-        None => (None, None),
+    let (reload_profile, reload_edits, mut custom_match) = match profile_reload {
+        Some(reload) => (
+            Some(reload.camera_profile),
+            Some(reload.edits),
+            reload.custom_match,
+        ),
+        None => (None, None, CustomMatch::default()),
     };
     let profile_request =
         CameraProfileRequest::resolve(reload_profile, &loaded_sidecar, &camera_profiles);
@@ -264,13 +266,23 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         || reload_edits
             .as_ref()
             .is_some_and(|edits| !edits.camera_match.is_off());
-    // The embedded preview is read while the file is: for a fit as the photo
-    // opens, and for one by hand later when the file will be gone.
+    let matches_image = match (&reload_edits, &loaded_sidecar) {
+        (Some(edits), _) => Some(edits),
+        (None, Ok(Some(loaded))) => Some(&loaded.edits),
+        (None, _) => None,
+    }
+    .is_some_and(|edits| edits.camera_match.reference_image().is_some());
+    // The embedded preview is read while the file is: for a fit to it as the
+    // photo opens, and for one by hand later when the file will be gone.
     let camera_preview = decoded
         .as_ref()
         .ok()
         .filter(|decoded| !decoded.original.is_display_referred_raster())
-        .filter(|_| automatic_camera_match || camera_match_refit || source_path.is_none())
+        .filter(|_| {
+            automatic_camera_match
+                || (camera_match_refit && !matches_image)
+                || source_path.is_none()
+        })
         .and_then(|_| crate::app::camera_match::read_camera_preview(&source.path));
     if let Some(copy) = source.disposable_copy() {
         remove_temporary_raw(copy);
@@ -289,6 +301,10 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             Ok(Some(loaded)) => loaded.stored,
             Ok(None) | Err(_) => crate::sidecar::StoredEdits::None,
         })
+    });
+    let snapshots = reload_edits.is_none().then(|| match &loaded_sidecar {
+        Ok(Some(loaded)) => loaded.snapshots.clone(),
+        Ok(None) | Err(_) => crate::sidecar::Snapshots::default(),
     });
     let sidecar_unreadable = loaded_sidecar
         .as_ref()
@@ -434,11 +450,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             && lens_correction.catalog.auto_match.is_none()
             && is_camera_raw_source(&original_raw, &label);
         stop_if_replaced()?;
-        if let crate::sidecar::SidecarTarget::Android {
-            raw_uri,
-            display_name,
-        } = &sidecar_target
-        {
+        if let SidecarTarget::Android(photo) = &sidecar_target {
             use crate::sidecar::PhotoCompanion;
             for (companion, needed) in [
                 (PhotoCompanion::AiDenoise, exposure.ai_denoise_enabled),
@@ -447,8 +459,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
                 if !needed {
                     continue;
                 }
-                if let Err(error) = platform.fetch_photo_companion(raw_uri, display_name, companion)
-                {
+                if let Err(error) = platform.fetch_photo_companion(photo, companion) {
                     append_notice(
                         &mut sidecar_warning,
                         &tr_fmt(
@@ -479,15 +490,17 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         if automatic_camera_match && starts_unedited {
             camera_match = CameraMatch::PENDING_DEFAULT;
         } else if camera_match_refit {
-            camera_match = camera_match
-                .component()
-                .map_or(CameraMatch::Off, |amount| CameraMatch::Pending { amount });
+            camera_match = camera_match.awaiting_refit();
         }
-        let camera_fit = camera_preview.as_ref().filter(|_| {
-            camera_match.is_pending()
-                && crate::app::camera_match::camera_match_applies(&full_raw, &exposure)
+        let match_source = MatchSource::of(camera_match.reference());
+        let compared = (camera_match.is_pending()
+            && crate::app::camera_match::camera_match_applies(&full_raw, &exposure))
+        .then(|| {
+            crate::app::camera_match::match_preview(camera_match.reference(), || {
+                camera_preview.clone()
+            })
         });
-        if camera_fit.is_some() {
+        if matches!(compared, Some(Ok(_))) {
             prepare_highlight_analysis(&full_raw, &exposure.source_reference());
         }
 
@@ -513,32 +526,41 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             masks.masks.len(),
         )?;
         stop_if_replaced()?;
-        let fitted = camera_fit.and_then(|preview| {
+        let fit = compared.map(|compared| {
+            let preview = match compared {
+                Ok(preview) => preview,
+                Err(message) => return OpenPhotoFit::NotMatched(message),
+            };
             let fit_started = Instant::now();
-            let fitted = crate::app::camera_match::automatic_look(
-                &label,
+            let fit = crate::app::camera_match::fit_outcome(
                 crate::app::camera_match::fit_on_pipeline(
                     &device,
                     &queue,
                     &pipeline,
                     &preview_raw,
                     &exposure,
-                    preview,
+                    &preview,
                 ),
+                match_source,
             );
             calibraw_core::diagnostics::record(format!(
                 "Camera match finished in {:.3}s",
                 fit_started.elapsed().as_secs_f64()
             ));
-            fitted
+            fit
         });
         // A photo without a look to match (no usable preview, a rendered
         // photo, a negative, a fit the guard rejects) is left without one; a
         // refit the guard rejects too, as the old profile's look no longer
         // matches.
-        camera_match = camera_match.resolved(fitted.as_ref());
+        let (settled_match, match_report) =
+            crate::app::camera_match::settle_opened_match(camera_match, fit, &mut custom_match);
+        camera_match = settled_match;
+        if let Some(report) = match_report {
+            append_notice(&mut sidecar_warning, &report);
+        }
         // The sidecar still says pending.
-        sidecar_needs_rewrite |= saved_pending_match;
+        sidecar_needs_rewrite |= saved_pending_match && !camera_match.is_pending();
         let look = rendered_look(creative_look, camera_match.look());
         stop_if_replaced()?;
         let mask_source = if needs_canonical_mask_source(&masks) {
@@ -623,11 +645,13 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             look_lut,
             look_lut_table,
             camera_match,
+            custom_match,
             camera_preview,
             geometry,
             starts_unedited,
             start,
             known_edits,
+            snapshots,
         })
     })();
 
@@ -658,17 +682,17 @@ pub(super) struct AheadOfOpen {
     pub(super) program_template: Option<RawGpuProgramTemplate>,
 }
 
-/// Runs the work opening the photo at `path` would wait for and the caches
+/// Runs the work opening `photo` would wait for and the caches
 /// keep: the decode, lens correction, highlight analysis and the GPU program
 /// its edits select. It follows [`run_document_load`] step by step, so the
 /// later open finds exactly what it asks for. `cancelled` is checked between
 /// steps.
 pub(super) fn prepare_ahead_of_open(
     context: &AheadOfOpen,
-    path: &Path,
+    photo: PhotoFile,
     cancelled: impl Fn() -> bool,
 ) -> anyhow::Result<()> {
-    let source = DocumentSource::desktop(path.to_owned(), String::new());
+    let source = DocumentSource::desktop(photo, String::new());
     let loaded_sidecar = load_sidecar_for_target(&source.sidecar_target, &*context.platform);
     let profile_request =
         CameraProfileRequest::resolve(None, &loaded_sidecar, &context.camera_profiles);
@@ -1492,7 +1516,7 @@ mod tests {
         let cancelled = AtomicBool::new(false);
         // A missing file: a decode that ran would fail to read it instead.
         let source = DocumentSource::desktop(
-            std::env::temp_dir().join("calibraw-replaced-open-missing.dng"),
+            PhotoFile::original(std::env::temp_dir().join("calibraw-replaced-open-missing.dng")),
             String::new(),
         );
         let request = DecodeRequest {

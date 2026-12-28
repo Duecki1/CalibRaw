@@ -1,5 +1,5 @@
 use super::adjustments::{
-    apply_local_adjustment_response, LocalAdjustmentTabs, LocalAdjustmentTarget,
+    apply_local_adjustment_response, LocalAdjustmentTabs, LocalAdjustmentTarget, PhotoColors,
 };
 use super::quick_controls::QuickControl;
 use super::*;
@@ -236,7 +236,8 @@ impl Sidebar {
         }
 
         // A sensor without colour filters has no colours to mix: its masks
-        // leave out the Color Mixer and keep Hue and Saturation disabled.
+        // leave out the Color Mixer and Color noise reduction and keep Hue,
+        // Vibrance and Saturation disabled.
         let monochrome_sensor = app
             .develop
             .loaded_raw
@@ -318,7 +319,10 @@ impl Sidebar {
         let previous_point_color_preview = point_color_preview(&app.develop_ui);
 
         {
-            let monochrome = app.develop.exposure.renders_monochrome() || monochrome_sensor;
+            let colors = PhotoColors {
+                renders_monochrome: app.develop.exposure.renders_monochrome() || monochrome_sensor,
+                monochrome_sensor,
+            };
             let mask = &mut app.masks.stack.masks[mask_index];
             let full_image_mask_before = mask.reads_full_image_mask();
             if mask.effect != MaskEffect::Adjustment {
@@ -372,6 +376,7 @@ impl Sidebar {
                         (MaskSection::ToneCurve, "Tone Curve", false),
                         (MaskSection::Color, "Color", false),
                         (MaskSection::ColorGrading, "Color Grading", false),
+                        (MaskSection::Detail, "Detail", false),
                         (MaskSection::Effects, "Effects", false),
                         (MaskSection::ColorMixer, "Color Mixer", false),
                     ] {
@@ -380,7 +385,7 @@ impl Sidebar {
                         }
                         let response = Self::show_local_adjustment_card(
                             ui,
-                            LocalAdjustmentTarget::of(mask_index, mask, monochrome),
+                            LocalAdjustmentTarget::of(mask_index, mask, colors),
                             section,
                             label,
                             default_open,
@@ -406,6 +411,7 @@ impl Sidebar {
                         MaskSection::ToneCurve => "Tone Curve",
                         MaskSection::Color => "Color",
                         MaskSection::ColorGrading => "Color Grading",
+                        MaskSection::Detail => "Detail",
                         MaskSection::Effects => "Effects",
                         MaskSection::ColorMixer => "Color Mixer",
                     };
@@ -443,7 +449,7 @@ impl Sidebar {
                         section => {
                             let response = Self::show_local_adjustment_card(
                                 ui,
-                                LocalAdjustmentTarget::of(mask_index, mask, monochrome),
+                                LocalAdjustmentTarget::of(mask_index, mask, colors),
                                 section,
                                 section_title,
                                 true,

@@ -209,35 +209,6 @@ fn presence_step(reference_pixels: f32, maximum: i32) -> i32 {
     );
 }
 
-fn bilateral_log_luminance(
-    pos: vec2<i32>,
-    radius: i32,
-    step: i32,
-    range_strength: f32,
-) -> f32 {
-    let center = Common::log_luminance(adjustment_base_at(pos));
-    let sigma = max(f32(radius) * 0.72, 0.85);
-    var sum = 0.0;
-    var sum_w = 0.0;
-
-    for (var dy = -3; dy <= 3; dy = dy + 1) {
-        for (var dx = -3; dx <= 3; dx = dx + 1) {
-            if abs(dx) > radius || abs(dy) > radius { continue; }
-            let sample_ev = Common::log_luminance(
-                adjustment_base_at(pos + vec2<i32>(dx * step, dy * step)),
-            );
-            let distance_squared = f32(dx * dx + dy * dy);
-            let spatial = exp(-0.5 * distance_squared / (sigma * sigma));
-            let delta = sample_ev - center;
-            let range = exp(-range_strength * delta * delta);
-            let weight = spatial * range;
-            sum = sum + sample_ev * weight;
-            sum_w = sum_w + weight;
-        }
-    }
-    return sum / max(sum_w, 1e-6);
-}
-
 fn local_curve_block(mask_index: u32, curve: u32, block: u32) -> vec4<f32> {
     if curve == 1u { return Common::mask_curves_red(mask_index, block); }
     if curve == 2u { return Common::mask_curves_green(mask_index, block); }
@@ -445,10 +416,12 @@ fn apply_local_scene_tone_nodes(pos: vec2<i32>, input_rgb: vec3<f32>) -> vec3<f3
 
 // The Detail card's legacy capture sharpening, which pack_effect_params leaves
 // at Amount 0 unless the edit keeps SharpenMethod::Legacy (migration: remove
-// in v2.0.0, with that branch), then every Sharpen effect slot. The
-// slots' gains, each weighted by its mask, are summed and limited once, so
-// overlapping slots cannot compound their halos. Without active sharpening
-// `rgb` is returned unchanged, negative channels included.
+// in v2.0.0, with that branch), then every Sharpen effect slot and the
+// Sharpness of every mask. The slots' gains, each weighted by its mask, are
+// summed and limited once, so overlapping slots cannot compound their halos;
+// the masks' Sharpness adds up before it sharpens (above zero) or softens
+// (below it). Without active sharpening `rgb` is returned unchanged, negative
+// channels included.
 fn apply_capture_sharpening_at(pos: vec2<i32>, input_rgb: vec3<f32>) -> vec3<f32> {
     var rgb = input_rgb;
     let global = DetailCapture::global_capture_sharpening();
@@ -459,13 +432,20 @@ fn apply_capture_sharpening_at(pos: vec2<i32>, input_rgb: vec3<f32>) -> vec3<f32
     var effect_ev = 0.0;
     var halo_ev = 0.0;
     var sharpened = false;
+    var sharpness = 0.0;
     let count = Common::mask_slot_count();
     for (var index = 0u; index < count; index = index + 1u) {
         let state = Common::mask_metadata(index);
-        if state.x == 0u || state.y == 0u
-            || Common::mask_effect_id(state) != DetailCapture::MASK_EFFECT_SHARPEN_ID {
+        if !Common::mask_slot_active(state) { continue; }
+        let effect = Common::mask_effect_id(state);
+        if effect == 0u {
+            let value = Common::mask_adjust_3_field(index).w;
+            if abs(value) > 1e-6 {
+                sharpness = sharpness + local_mask_weight(pos, index) * value / 100.0;
+            }
             continue;
         }
+        if effect != DetailCapture::MASK_EFFECT_SHARPEN_ID { continue; }
         let settings = DetailCapture::capture_sharpening(Common::mask_adjust_0_field(index));
         if settings.amount < 1e-6 { continue; }
         let weight = local_mask_weight(pos, index);
@@ -474,8 +454,19 @@ fn apply_capture_sharpening_at(pos: vec2<i32>, input_rgb: vec3<f32>) -> vec3<f32
         halo_ev = max(halo_ev, weight * DetailCapture::sharpen_effect_halo_ev(settings));
         sharpened = true;
     }
-    if !sharpened { return rgb; }
-    return DetailCapture::apply_sharpen_effect_ev(pos, rgb, effect_ev, halo_ev);
+    if sharpness > 1e-5 {
+        let settings = DetailCapture::mask_sharpness(sharpness);
+        effect_ev = effect_ev + DetailCapture::sharpen_effect_ev(pos, input_rgb, settings);
+        halo_ev = max(halo_ev, DetailCapture::sharpen_effect_halo_ev(settings));
+        sharpened = true;
+    }
+    if sharpened {
+        rgb = DetailCapture::apply_sharpen_effect_ev(pos, rgb, effect_ev, halo_ev);
+    }
+    if sharpness < -1e-5 {
+        rgb = DetailCapture::apply_mask_softening(pos, rgb, min(-sharpness, 1.0));
+    }
+    return rgb;
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -500,7 +491,7 @@ fn prepare_scene_node(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     // and colour edit, in the DNG SDK's order. Tone analysis and the haze grid
     // measure the profiled scene before it.
     rgb = Profile::apply_optional_profile_look(rgb);
-    textureStore(adjustment_base_out, pos, vec4<f32>(rgb, 1.0));
+    textureStore(adjustment_base_out, pos, vec4<f32>(Common::finite_light(rgb), 1.0));
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -512,7 +503,7 @@ fn apply_scene_tone_node(@builtin(global_invocation_id) dispatch_gid: vec3<u32>)
 
     rgb = apply_capture_sharpening_at(pos, rgb);
     rgb = Tonemap::apply_basic_tone(rgb, pos);
-    textureStore(local_effects_out, pos, vec4<f32>(rgb, 1.0));
+    textureStore(local_effects_out, pos, vec4<f32>(Common::finite_light(rgb), 1.0));
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -522,5 +513,5 @@ fn apply_local_scene_tone_node(@builtin(global_invocation_id) dispatch_gid: vec3
     let pos = vec2<i32>(i32(gid.x), i32(gid.y));
     var rgb = adjustment_base_at(pos);
     rgb = apply_local_scene_tone_nodes(pos, rgb);
-    textureStore(local_effects_out, pos, vec4<f32>(rgb, 1.0));
+    textureStore(local_effects_out, pos, vec4<f32>(Common::finite_light(rgb), 1.0));
 }

@@ -1,6 +1,8 @@
 //! Export, batch export and library AI-refresh jobs.
 
 use super::*;
+use crate::photo_label::{photo_label, version_name};
+use crate::sidecar::{LibraryPhoto, PhotoFile, SidecarTarget};
 use crate::ui::tile_map::TileMap;
 
 /// A preset and a LUT applied to every photo of a batch export on top of the
@@ -66,15 +68,18 @@ impl Default for ExportOverrideChoice {
 /// A photo in a folder that the batch export worker renders.
 #[derive(Clone, Debug)]
 pub(super) struct FileBatchExportJob {
-    pub(super) source: PathBuf,
+    pub(super) source: PhotoFile,
     pub(super) destination: LibraryExportDestination,
 }
 
 impl FileBatchExportJob {
-    pub(super) fn sidecar_target(&self) -> crate::sidecar::SidecarTarget {
-        crate::sidecar::SidecarTarget::Desktop {
-            raw_path: self.source.clone(),
-        }
+    pub(super) fn sidecar_target(&self) -> SidecarTarget {
+        SidecarTarget::Desktop(self.source.clone())
+    }
+
+    /// How messages name the photo.
+    pub(super) fn label(&self) -> String {
+        photo_label(&self.sidecar_target())
     }
 }
 
@@ -84,42 +89,14 @@ pub(super) enum LibraryBatchExportJob {
     /// Rendered by the batch worker straight from the file.
     File(FileBatchExportJob),
     /// Opened through the platform and exported from Develop, one at a time.
-    MediaLibrary(AndroidLibraryExportTarget),
+    MediaLibrary(LibraryPhoto),
 }
 
 impl LibraryBatchExportJob {
     pub(super) fn display_name(&self) -> String {
         match self {
-            Self::File(job) => job.source.display().to_string(),
-            Self::MediaLibrary(target) => target.display_name().to_owned(),
-        }
-    }
-}
-
-/// A library photo a batch job opens in Develop.
-#[derive(Clone, Debug)]
-pub(super) enum LibraryJobPhoto {
-    File(PathBuf),
-    MediaLibrary(AndroidLibraryExportTarget),
-}
-
-impl LibraryJobPhoto {
-    /// The path, or the media-library name.
-    pub(super) fn label(&self) -> String {
-        match self {
-            Self::File(path) => path.display().to_string(),
-            Self::MediaLibrary(target) => target.display_name.clone(),
-        }
-    }
-
-    /// The file name, or the media-library name.
-    pub(super) fn name(&self) -> String {
-        match self {
-            Self::File(path) => path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string()),
-            Self::MediaLibrary(target) => target.display_name.clone(),
+            Self::File(job) => job.label(),
+            Self::MediaLibrary(photo) => version_name(&photo.display_name, photo.copy),
         }
     }
 }
@@ -132,26 +109,6 @@ pub(crate) enum LibraryExportDestination {
     /// `{stem}.{extension}` in `folder`, numbered on when the name is taken.
     /// Nobody confirmed this name, so it never replaces an existing file.
     InFolder { folder: PathBuf, stem: String },
-}
-
-/// A media-library photo, by URI and display name.
-#[derive(Clone, Debug)]
-pub(crate) struct AndroidLibraryExportTarget {
-    pub(crate) uri: String,
-    pub(crate) display_name: String,
-}
-
-impl AndroidLibraryExportTarget {
-    pub(super) fn display_name(&self) -> &str {
-        &self.display_name
-    }
-
-    pub(super) fn sidecar_target(&self) -> crate::sidecar::SidecarTarget {
-        crate::sidecar::SidecarTarget::Android {
-            raw_uri: self.uri.clone(),
-            display_name: self.display_name.clone(),
-        }
-    }
 }
 
 /// Where a published export task's files go, fixed when the task starts so
@@ -189,7 +146,7 @@ pub(crate) enum ExportFolderRequest {
         document_generation: u64,
     },
     Batch {
-        targets: Vec<AndroidLibraryExportTarget>,
+        targets: Vec<LibraryPhoto>,
         settings: ExportSettings,
         format: ExportFormat,
         export_override: Box<ExportOverride>,
@@ -200,7 +157,7 @@ pub(crate) enum ExportFolderRequest {
 /// its AI denoise.
 #[derive(Clone, Debug)]
 pub(super) struct LibraryAiMaskRefreshJob {
-    pub(super) photo: LibraryJobPhoto,
+    pub(super) photo: SidecarTarget,
     pub(super) mask_targets: usize,
     /// AI denoise is on but its result is missing.
     pub(super) denoise: bool,

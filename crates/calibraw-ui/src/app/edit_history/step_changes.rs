@@ -5,6 +5,7 @@
 //! under its card or tool.
 use super::steps::{Change, EditPart, Label, ValueChange};
 use super::EditSnapshot;
+use crate::app::camera_match::MatchSource;
 use crate::pipeline::effect_params::{self, FloatParamSpec};
 use crate::pipeline::{
     AdjustmentGroup, CardSwitch, ColorGrading, EffectComponent, EffectControl, EffectSettings,
@@ -620,13 +621,27 @@ impl Changes {
             previous.camera_match.component(),
             next.camera_match.component(),
         ) {
-            (Some(before), Some(after)) => self.number(
-                camera,
-                keys(&[camera.name(), "Amount"]),
-                before,
-                after,
-                Format::hundredths(),
-            ),
+            (Some(before), Some(after)) => {
+                let references = [previous, next].map(|state| state.camera_match.reference());
+                if references[0] != references[1] {
+                    let [before, after] =
+                        references.map(|reference| Label::Key(MatchSource::of(reference).name()));
+                    // One image replaced by another has no value to tell them apart.
+                    let change = if before == after {
+                        Change::Changed
+                    } else {
+                        Change::Values(before, after)
+                    };
+                    self.push(camera, keys(&[camera.name()]), change);
+                }
+                self.number(
+                    camera,
+                    keys(&[camera.name(), "Amount"]),
+                    before,
+                    after,
+                    Format::hundredths(),
+                );
+            }
             (before, after) => {
                 self.switch(
                     camera,
@@ -868,7 +883,7 @@ impl Changes {
             return;
         }
         type Slider = (FloatParamSpec, fn(&LocalAdjustments) -> f32);
-        let sliders: [Slider; 14] = [
+        let sliders: [Slider; 15] = [
             (spec::EXPOSURE, |a| a.exposure),
             (spec::CONTRAST, |a| a.contrast),
             (spec::HIGHLIGHTS, |a| a.highlights),
@@ -879,6 +894,7 @@ impl Changes {
             (spec::TEMPERATURE, |a| a.temperature),
             (spec::TINT, |a| a.tint),
             (spec::HUE, |a| a.hue),
+            (spec::VIBRANCE, |a| a.vibrance),
             (spec::SATURATION, |a| a.saturation),
             (spec::TEXTURE, |a| a.texture),
             (spec::CLARITY, |a| a.clarity),
@@ -888,6 +904,27 @@ impl Changes {
             self.number(
                 part,
                 path(prefix, &[spec.label]),
+                value(before),
+                value(after),
+                Format::of(spec),
+            );
+        }
+        // Named by their section, as "Luminance" and "Color" alone are not.
+        let detail: [(&[&'static str], Slider); 3] = [
+            (
+                &["Noise reduction", "Luminance"],
+                (spec::LUMINANCE_DENOISE, |a| a.luminance_denoise),
+            ),
+            (
+                &["Noise reduction", "Color"],
+                (spec::COLOR_DENOISE, |a| a.color_denoise),
+            ),
+            (&["Sharpness"], (spec::SHARPNESS, |a| a.sharpness)),
+        ];
+        for (name, (spec, value)) in detail {
+            self.number(
+                part,
+                path(prefix, name),
                 value(before),
                 value(after),
                 Format::of(spec),

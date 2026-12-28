@@ -473,6 +473,10 @@ pub(crate) struct MaskState {
     pub(crate) subject_cache: Option<MaskImage>,
     pub(crate) sky_cache: Option<MaskImage>,
     pub(crate) depth_cache: Option<SceneDepth>,
+    /// The features of the generated masks whose quality setting changed
+    /// since the photo opened. The results its edit holds may be of another
+    /// quality, so they no longer fill the caches above.
+    pub(super) quality_changed: calibraw_ai::AiFeatureSet,
     pub(crate) dirty_layers: [bool; MAX_LOCAL_MASKS],
     pub(crate) detail_dirty_layers: [bool; MAX_LOCAL_MASKS],
     pub(crate) navigation_dirty_layers: [bool; MAX_LOCAL_MASKS],

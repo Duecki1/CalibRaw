@@ -12,7 +12,10 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.function.UnaryOperator;
 
@@ -116,10 +119,15 @@ final class FileLibraryStore implements LibraryStore {
         if (files == null) {
             return result;
         }
+        ArrayList<String> names = new ArrayList<>(files.length);
+        for (File file : files) {
+            names.add(file.getName());
+        }
+        Map<String, List<Integer>> virtualCopies = CompanionName.virtualCopies(names);
         PriorityQueue<RawLibraryCandidate> retained = selectRawLibraryCandidates(files, limit);
         for (RawLibraryCandidate candidate : retained) {
             File file = candidate.file;
-            result.add(new Document(
+            Document photo = new Document(
                     Uri.fromFile(file).toString(),
                     file.getName(),
                     file.getAbsolutePath(),
@@ -127,7 +135,16 @@ final class FileLibraryStore implements LibraryStore {
                     Math.max(0, candidate.modifiedMillis / 1000),
                     stampBeside(file, AndroidStorageContract::sidecarDisplayName),
                     stampBeside(file, name -> AndroidStorageContract.xmpDisplayName(name, false)),
-                    stampBeside(file, name -> AndroidStorageContract.xmpDisplayName(name, true))));
+                    stampBeside(file, name -> AndroidStorageContract.xmpDisplayName(name, true)));
+            result.add(photo);
+            for (int copy : virtualCopies.getOrDefault(
+                    file.getName(), Collections.emptyList())) {
+                String suffix = CompanionName.versionSuffix(
+                        copy, AndroidStorageContract.SIDECAR_SUFFIX);
+                result.add(photo.virtualCopy(copy, stampBeside(
+                        file,
+                        name -> AndroidStorageContract.companionDisplayName(name, suffix))));
+            }
         }
         return result;
     }
@@ -267,126 +284,95 @@ final class FileLibraryStore implements LibraryStore {
     }
 
     @Override
-    public Uri rename(Uri rawUri, String displayName, String requestedName) {
-        File sourceRaw = new File(rawUri.getPath());
-        File parent = sourceRaw.getParentFile();
-        File destinationRaw = new File(parent, requestedName);
-        File sourceSidecar =
-                new File(parent, AndroidStorageContract.sidecarDisplayName(displayName));
-        File destinationSidecar =
-                new File(parent, AndroidStorageContract.sidecarDisplayName(requestedName));
-        File sourceXmp = new File(parent, AndroidStorageContract.xmpDisplayName(displayName, false));
-        File destinationXmp =
-                new File(parent, AndroidStorageContract.xmpDisplayName(requestedName, false));
-        if (destinationRaw.exists() || destinationSidecar.exists() || destinationXmp.exists()) {
-            throw new IllegalStateException(requestedName + " already exists");
-        }
-        if (!sourceRaw.renameTo(destinationRaw)) {
-            throw new IllegalStateException("Android storage could not rename the RAW file");
-        }
-        boolean sidecarMoved = false;
-        if (sourceSidecar.isFile()) {
-            if (!sourceSidecar.renameTo(destinationSidecar)) {
-                if (!destinationRaw.renameTo(sourceRaw)) {
-                    throw new IllegalStateException(
-                            "The RAW was renamed, but its sidecar and RAW rollback both failed");
-                }
-                throw new IllegalStateException(
-                        "Android storage could not rename the RAW sidecar");
-            }
-            sidecarMoved = true;
-        }
-        if (sourceXmp.isFile() && !sourceXmp.renameTo(destinationXmp)) {
-            boolean restored = (!sidecarMoved || destinationSidecar.renameTo(sourceSidecar))
-                    && destinationRaw.renameTo(sourceRaw);
-            if (!restored) {
-                throw new IllegalStateException(
-                        "The RAW was renamed, but its XMP sidecar and the rollback both failed");
-            }
-            throw new IllegalStateException("Android storage could not rename the XMP sidecar");
-        }
-        keepRegeneratedCompanion(
-                parent,
-                AndroidStorageContract.aiDenoiseDisplayName(displayName),
-                AndroidStorageContract.aiDenoiseDisplayName(requestedName),
-                "AI-denoise result");
-        keepRegeneratedCompanion(
-                parent,
-                AndroidStorageContract.peopleAnalysisDisplayName(displayName),
-                AndroidStorageContract.peopleAnalysisDisplayName(requestedName),
-                "people analysis");
-        return Uri.fromFile(destinationRaw);
+    public List<Integer> virtualCopies(Uri rawUri, String displayName) {
+        List<String> names =
+                AndroidStorageContract.namesIn(new File(rawUri.getPath()).getParentFile());
+        return CompanionName.virtualCopies(names)
+                .getOrDefault(displayName, Collections.emptyList());
     }
 
-    /** The app can produce this file again, so a failed move only costs running that again. */
-    private static void keepRegeneratedCompanion(
-            File parent, String sourceName, String destinationName, String description) {
-        File source = new File(parent, sourceName);
-        if (source.isFile() && !source.renameTo(new File(parent, destinationName))) {
-            Log.w(LOG_TAG, "Renamed RAW but could not keep its " + description);
+    @Override
+    public Uri rename(Uri rawUri, String displayName, String requestedName) {
+        File parent = new File(rawUri.getPath()).getParentFile();
+        File destination = new File(parent, requestedName);
+        List<String> names = AndroidStorageContract.namesIn(parent);
+        if (destination.exists() || CompanionName.anyKeptOfPhoto(names, requestedName)) {
+            throw new IllegalStateException(requestedName + " already exists");
         }
+        // Rejects a name no companion can have before anything takes it.
+        AndroidStorageContract.sidecarDisplayName(requestedName);
+        List<CompanionName> companions = CompanionName.allOfPhoto(names, displayName);
+
+        // The photo itself, then what cannot be made again: all of it moves, or none.
+        ArrayList<String> suffixes = new ArrayList<>();
+        suffixes.add("");
+        for (CompanionName companion : companions) {
+            if (!companion.isRegenerated()) {
+                suffixes.add(companion.versionSuffix());
+            }
+        }
+        for (int index = 0; index < suffixes.size(); index++) {
+            String suffix = suffixes.get(index);
+            if (moveBeside(parent, displayName + suffix, requestedName + suffix)) {
+                continue;
+            }
+            // Each is undone on its own, so one that fails still lets the photo get its name back.
+            boolean restored = true;
+            for (String moved : suffixes.subList(0, index)) {
+                restored &= moveBeside(parent, requestedName + moved, displayName + moved);
+            }
+            throw new IllegalStateException(
+                    "Android storage could not rename " + displayName + suffix
+                            + (restored ? "" : ", and undoing the rename failed"));
+        }
+        for (CompanionName companion : companions) {
+            String suffix = companion.versionSuffix();
+            // The app can produce this file again, so a failed move only costs running that again.
+            if (companion.isRegenerated()
+                    && !moveBeside(parent, displayName + suffix, requestedName + suffix)) {
+                Log.w(LOG_TAG, "Renamed RAW but could not keep its " + suffix);
+            }
+        }
+        return Uri.fromFile(destination);
+    }
+
+    private static boolean moveBeside(File parent, String name, String newName) {
+        return new File(parent, name).renameTo(new File(parent, newName));
     }
 
     @Override
     public void delete(Uri rawUri, String displayName) {
         File raw = new File(rawUri.getPath());
+        List<CompanionName> companions = CompanionName.allOfPhoto(
+                AndroidStorageContract.namesIn(raw.getParentFile()), displayName);
         if (raw.exists() && !raw.delete()) {
             throw new IllegalStateException("Could not delete the RAW file");
         }
-
-        try {
-            AndroidStorageContract.deleteSidecar(raw.getParentFile(), displayName);
-        } catch (Exception error) {
-            Log.w(LOG_TAG, "Deleted RAW but could not clean up its sidecar", error);
-        }
-        try {
-            File xmp = new File(
-                    raw.getParentFile(), AndroidStorageContract.xmpDisplayName(displayName, false));
-            if (xmp.exists() && !xmp.delete()) {
-                throw new IllegalStateException("Could not delete " + xmp);
+        for (CompanionName companion : companions) {
+            try {
+                removeCompanion(rawUri, displayName, companion.versionSuffix());
+            } catch (Exception error) {
+                Log.w(LOG_TAG, "Deleted RAW but could not clean up beside it", error);
             }
-        } catch (Exception error) {
-            Log.w(LOG_TAG, "Deleted RAW but could not clean up its XMP sidecar", error);
-        }
-        try {
-            AndroidStorageContract.deleteAiDenoiseResult(raw.getParentFile(), displayName);
-        } catch (Exception error) {
-            Log.w(LOG_TAG, "Deleted RAW but could not clean up its AI-denoise result", error);
-        }
-        try {
-            AndroidStorageContract.deletePeopleAnalysis(raw.getParentFile(), displayName);
-        } catch (Exception error) {
-            Log.w(LOG_TAG, "Deleted RAW but could not clean up its people analysis", error);
         }
     }
 
     @Override
-    public void deleteEdits(Uri rawUri, String displayName) {
-        File directory = new File(rawUri.getPath()).getParentFile();
-        AndroidStorageContract.deleteSidecar(directory, displayName);
-        AndroidStorageContract.deleteAiDenoiseResult(directory, displayName);
-        AndroidStorageContract.deletePeopleAnalysis(directory, displayName);
+    public void deleteEdits(Uri rawUri, String displayName, int copy) {
+        for (String suffix : AndroidStorageContract.VERSION_SUFFIXES) {
+            removeCompanion(rawUri, displayName, CompanionName.versionSuffix(copy, suffix));
+        }
     }
 
     @Override
-    public InputStream openSidecar(Uri rawUri, String displayName) throws Exception {
-        File sidecar = new File(
-                new File(rawUri.getPath()).getParentFile(),
-                AndroidStorageContract.sidecarDisplayName(displayName));
+    public InputStream openSidecar(Uri rawUri, String displayName, String suffix)
+            throws Exception {
+        File sidecar = companionFile(rawUri, displayName, suffix);
         return sidecar.isFile() ? new FileInputStream(sidecar) : null;
     }
 
     @Override
-    public String publishSidecar(File cached, Uri rawUri, String displayName) throws Exception {
-        return AndroidStorageContract.publishSidecarAtomically(
-                cached,
-                new File(rawUri.getPath()).getParentFile(),
-                displayName,
-                MAX_SIDECAR_BYTES);
-    }
-
-    @Override
-    public String publishSidecarCopy(File cached, Uri rawUri, String displayName, String suffix)
+    public String publishSidecar(File cached, Uri rawUri, String displayName, String suffix)
             throws Exception {
         return AndroidStorageContract.publishAtomically(
                 cached,

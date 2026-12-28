@@ -26,7 +26,7 @@
 
 use super::*;
 use crate::appearance::{UiDensity, UiScale};
-use crate::i18n::{tr, LanguageChoice};
+use crate::i18n::{tr, tr_fmt, LanguageChoice};
 use crate::luts::{LookLut, LutEntry, LutId};
 use crate::performance_settings::{
     MaskListCorner, MaskListPlacement, MaskOverlayTint, PerformanceSettings,
@@ -36,7 +36,7 @@ use crate::pipeline::{
     EffectStyle, GlowShape, GlowStyle, LightShaftsMode, MaskCombineMode, MaskEffect, MaskNames,
 };
 use crate::platform::PlatformCaps;
-use crate::sidecar::{PhotoFlag, PhotoReview};
+use crate::sidecar::{ColorLabel, PhotoFile, PhotoFlag, PhotoReview, SidecarTarget};
 use crate::ui::photo_flight::Thumbnail;
 use crate::ui::tile_map::{TileMap, TileStage};
 use eframe::egui_wgpu::{RenderState, Renderer, RendererOptions, ScreenDescriptor, SurfaceConfig};
@@ -48,6 +48,8 @@ const CAPTURE_TIMEOUT: Duration = Duration::from_secs(600);
 const GPU_TIMEOUT: Duration = Duration::from_secs(30);
 const LIBRARY_TIMEOUT: Duration = Duration::from_secs(60);
 const SETTLE_FRAMES: usize = 4;
+/// When a preset group is tapped open, once the panel has scrolled to it.
+const GROUP_TAP_FRAME: usize = 8;
 
 /// A design, the density it is captured at (`None`: the density the
 /// platform starts with), its language, its folder name and what is captured
@@ -228,10 +230,18 @@ const DOCUMENTS: [Document; 6] = [
 enum Setup {
     None,
     PresetsEmpty,
+    /// The Presets panel where it folds groups, with another group tapped
+    /// open, which closes the one that is open at start.
+    PresetGroupOpened,
     PresetCreate,
     /// A folder of generated photos open in the library, with the filmstrip
     /// open on one of them. Folders are a desktop library feature.
     PopulatedLibrary,
+    /// The populated library's Sort & filter menu tapped open on Color label.
+    LibraryFilter,
+    /// A labelled library photo's menu, opened by a secondary click, or on a
+    /// touch device from the selection's More.
+    LibraryPhotoMenu,
     /// A populated phone grid in selection mode.
     LibrarySelecting,
     /// An export started from the phone grid's selection: the progress dialog
@@ -250,6 +260,9 @@ enum Setup {
     /// The LUT card with a linked LUT folder that does not hold the photo's
     /// LUT.
     LutMissing,
+    /// The Camera match card of a photo matched to an image, on its Custom
+    /// image tab.
+    CameraMatchImage,
     /// Phones: the top bar's ⋯ menu tapped open.
     PortraitMenu,
     /// The current panel's ⋯ menu tapped open, found by its accessible
@@ -288,6 +301,8 @@ enum Setup {
     RetouchStrokes,
     /// A local curve takes the sheet when there is too little canvas.
     MaskCurve,
+    /// The mask's Detail tab in Portrait's sheet.
+    MaskDetail,
     /// Paint a stroke on the populated stack and verify thumbnail reuse.
     MaskBrush,
     /// The same stroke, still being painted at the capture.
@@ -300,8 +315,14 @@ enum Setup {
     MaskBrushRail,
     /// Three edits, the last undone, listed in the History panel.
     EditHistory,
+    /// The same below two snapshots.
+    Snapshots,
+    /// The dialog that names a new snapshot.
+    SnapshotName,
     /// The left panel on its Info tab.
     SidePanelInfo,
+    /// What a finished export says, below a message too long to show whole.
+    Announcements,
     /// An export halfway through its tiles, in the blocking progress dialog
     /// or, in a landscape desktop window, the opened toolbar indicator.
     ExportProgress,
@@ -367,11 +388,15 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 98] = [
+const CASES: [Case; 105] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
         ..case("presets-empty", AppTab::Develop, SidebarTab::Presets)
+    },
+    Case {
+        setup: Setup::PresetGroupOpened,
+        ..case("presets-group-opened", AppTab::Develop, SidebarTab::Presets)
     },
     case("adjustments", AppTab::Develop, SidebarTab::Adjustments),
     case("crop", AppTab::Develop, SidebarTab::Crop),
@@ -409,14 +434,6 @@ const CASES: [Case; 98] = [
         )
     },
     Case {
-        setup: Setup::SettingsPage(SettingsPage::Appearance),
-        ..case(
-            "settings-appearance",
-            AppTab::Settings,
-            SidebarTab::Adjustments,
-        )
-    },
-    Case {
         setup: Setup::SettingsPage(SettingsPage::Library),
         ..case(
             "settings-library",
@@ -425,17 +442,17 @@ const CASES: [Case; 98] = [
         )
     },
     Case {
-        setup: Setup::SettingsPage(SettingsPage::Editing),
+        setup: Setup::SettingsPage(SettingsPage::Develop),
         ..case(
-            "settings-editing",
+            "settings-develop",
             AppTab::Settings,
             SidebarTab::Adjustments,
         )
     },
     Case {
-        setup: Setup::SettingsPage(SettingsPage::ColorLens),
+        setup: Setup::SettingsPage(SettingsPage::Profiles),
         ..case(
-            "settings-color-lens",
+            "settings-profiles",
             AppTab::Settings,
             SidebarTab::Adjustments,
         )
@@ -642,6 +659,18 @@ const CASES: [Case; 98] = [
         )
     },
     Case {
+        setup: Setup::LibraryFilter,
+        ..case("library-filter", AppTab::Library, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::LibraryPhotoMenu,
+        ..case(
+            "library-photo-menu",
+            AppTab::Library,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
         setup: Setup::LibrarySelecting,
         ..case(
             "library-selecting",
@@ -683,6 +712,11 @@ const CASES: [Case; 98] = [
         ..case("mask-curve", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
+        document: Document::VerticalEdited,
+        setup: Setup::MaskDetail,
+        ..case("mask-detail", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
         document: Document::LandscapeEdited,
         setup: Setup::LightRays,
         ..case("light-rays", AppTab::Develop, SidebarTab::Masks)
@@ -720,12 +754,28 @@ const CASES: [Case; 98] = [
         ..case("lut-missing", AppTab::Develop, SidebarTab::Adjustments)
     },
     Case {
+        setup: Setup::CameraMatchImage,
+        ..case(
+            "camera-match-image",
+            AppTab::Develop,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
         setup: Setup::EditHistory,
         ..case("history", AppTab::Develop, SidebarTab::Adjustments)
     },
     Case {
+        setup: Setup::Snapshots,
+        ..case("snapshots", AppTab::Develop, SidebarTab::History)
+    },
+    Case {
         setup: Setup::SidePanelInfo,
         ..case("side-panel-info", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::Announcements,
+        ..case("announcements", AppTab::Develop, SidebarTab::Adjustments)
     },
     // The tutorial and popup cases come after the other panel cases: a
     // tutorial scrolls what it points at into view, and a case after it
@@ -820,7 +870,6 @@ const CASES: [Case; 98] = [
         setup: Setup::MasksEmpty,
         guide: Guide::Popup {
             opener: None,
-            // In the first rows, which Portrait's sheet shows too.
             control: "Object",
         },
         ..case("popup-mask-kind", AppTab::Develop, SidebarTab::Masks)
@@ -836,6 +885,10 @@ const CASES: [Case; 98] = [
     Case {
         setup: Setup::AiConsent,
         ..case("ai-consent", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        setup: Setup::SnapshotName,
+        ..case("snapshot-name", AppTab::Develop, SidebarTab::History)
     },
     Case {
         setup: Setup::DamagedSidecar,
@@ -875,6 +928,8 @@ impl Case {
         guide
             && match self.setup {
                 Setup::PopulatedLibrary => self.tab == AppTab::Library || caps.has_folders(),
+                Setup::LibraryFilter => true,
+                Setup::LibraryPhotoMenu => true,
                 Setup::LibrarySelecting | Setup::LibraryExporting => caps.has_media_library(),
                 Setup::SettingsPage(SettingsPage::Keyboard) => caps.is_desktop(),
                 Setup::SettingsPage(_) | Setup::SettingsSearch => true,
@@ -887,7 +942,9 @@ impl Case {
                         ) == crate::ui::layout::DevelopArrangement::Overlay
                 }
                 Setup::FirstRun(SetupStep::Notifications) => caps.tasks_run_in_service,
-                Setup::CompareOn | Setup::MaskCurve | Setup::MaskBrush => caps.is_mobile(),
+                Setup::CompareOn | Setup::MaskCurve | Setup::MaskDetail | Setup::MaskBrush => {
+                    caps.is_mobile()
+                }
                 // Only an upright touch layout has the rail; a sideways phone or
                 // tablet keeps the brush settings in its side sheet.
                 Setup::MaskBrushRail => caps.is_mobile() && size[0] < size[1],
@@ -895,10 +952,12 @@ impl Case {
                 | Setup::LensBrand
                 | Setup::LutFolder
                 | Setup::LutMissing
+                | Setup::CameraMatchImage
                 | Setup::PanelMenu
                 | Setup::MaskMenu
                 | Setup::MaskStroke
                 | Setup::LightRays
+                | Setup::Announcements
                 | Setup::Compare(_)
                 | Setup::CropOverlay(..)
                 | Setup::CropTurn => true,
@@ -918,15 +977,45 @@ impl Case {
                 Setup::ExportFrame
                 | Setup::ExportWatermark
                 | Setup::MasksEmpty
-                | Setup::RetouchStrokes => true,
+                | Setup::RetouchStrokes
+                | Setup::Snapshots
+                | Setup::SnapshotName => true,
                 Setup::AiProgress
                 | Setup::AiConsent
                 | Setup::DamagedSidecar
                 | Setup::UnreadableBatchEdits
                 | Setup::FormatNotSupported
                 | Setup::FirstRun(_) => true,
+                Setup::PresetGroupOpened => {
+                    crate::ui::layout::Shell::of(
+                        caps,
+                        egui::vec2(size[0] as f32, size[1] as f32),
+                        1.0,
+                    ) == crate::ui::layout::Shell::Desktop
+                }
                 Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
             }
+    }
+}
+
+/// Three edits, the last undone.
+fn make_edit_history(app: &mut CalibRawApp) {
+    for edit in [
+        |exposure: &mut ExposureParams| exposure.exposure += 0.5,
+        |exposure: &mut ExposureParams| exposure.saturation += 20.0,
+        |exposure: &mut ExposureParams| exposure.clarity += 15.0,
+    ] {
+        app.note_edit_changed();
+        edit(&mut app.develop.exposure);
+        app.commit_edit_history_now();
+    }
+    app.undo_edit();
+}
+
+fn name_snapshot(app: &mut CalibRawApp, name: &str) {
+    match &mut app.persistence.snapshots.dialog {
+        Some(SnapshotDialog::Name(editor)) => editor.name = name.to_owned(),
+        _ => panic!("the snapshot name dialog is open"),
     }
 }
 
@@ -948,14 +1037,47 @@ const LIBRARY_PHOTOS: [(&str, [u32; 2], f32); 8] = [
 ];
 /// The library photo the filmstrip case has open.
 const OPEN_LIBRARY_PHOTO: usize = 4;
-/// Ratings, flags and edit states of library photos, so the captures show
-/// every badge on each shape: name, rating, flag and edited.
-const LIBRARY_REVIEWS: [(&str, u8, PhotoFlag, bool); 5] = [
-    ("DSC08056.JPG", 5, PhotoFlag::Picked, true),
-    ("DSC08058.JPG", 3, PhotoFlag::Rejected, false),
-    ("DSC08062.JPG", 1, PhotoFlag::Unflagged, true),
-    ("DSC08070.JPG", 4, PhotoFlag::Picked, true),
-    ("DSC08071.JPG", 2, PhotoFlag::Unflagged, false),
+/// The library photo that has a virtual copy too.
+const COPIED_LIBRARY_PHOTO: usize = 6;
+/// Ratings, flags, color labels and edit states of library photos, so the
+/// captures show every badge on each shape: name, rating, flag, label and
+/// edited.
+const LIBRARY_REVIEWS: [(&str, u8, PhotoFlag, ColorLabel, bool); 5] = [
+    (
+        "DSC08056.JPG",
+        5,
+        PhotoFlag::Picked,
+        ColorLabel::Green,
+        true,
+    ),
+    (
+        "DSC08058.JPG",
+        3,
+        PhotoFlag::Rejected,
+        ColorLabel::Red,
+        false,
+    ),
+    (
+        "DSC08062.JPG",
+        1,
+        PhotoFlag::Unflagged,
+        ColorLabel::Blue,
+        true,
+    ),
+    (
+        "DSC08070.JPG",
+        4,
+        PhotoFlag::Picked,
+        ColorLabel::Yellow,
+        true,
+    ),
+    (
+        "DSC08071.JPG",
+        2,
+        PhotoFlag::Unflagged,
+        ColorLabel::None,
+        false,
+    ),
 ];
 
 #[test]
@@ -1079,6 +1201,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
     seed_lut_folder(&lut_folder);
     let library_folder = root.join("library-photos");
     let library_photos = seed_library_photos(&library_folder);
+    let copied_photo = PhotoFile::original(&library_photos[COPIED_LIBRARY_PHOTO]);
+    let virtual_copy =
+        crate::sidecar::create_virtual_copy(&copied_photo).expect("a virtual copy to show");
+    let library_tiles = library_photos.len() + 1;
     let damaged_photo = seed_damaged_photo(&root.join("damaged"), &library_photos[0]);
 
     eprintln!(
@@ -1267,12 +1393,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     app.ui.settings_search.push_str("thumbnail");
                 }
 
-                // Docked Develop shows Info in a popover from the top bar.
+                // Docked Develop shows Info in a popover from the top bar, and
+                // History in its left panel.
                 let docked =
                     crate::ui::layout::DevelopArrangement::of(caps, screen, ui_scale.zoom_factor())
                         == crate::ui::layout::DevelopArrangement::Docked;
                 let info_popover = docked && case.sidebar == SidebarTab::Info;
-                app.ui.sidebar_tab = if info_popover {
+                let history_beside = docked && case.sidebar == SidebarTab::History;
+                app.ui.sidebar_tab = if info_popover || history_beside {
                     SidebarTab::Adjustments
                 } else {
                     case.sidebar
@@ -1313,6 +1441,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 };
                 app.develop_ui.mask_section = match case.setup {
                     Setup::MaskCurve => MaskSection::ToneCurve,
+                    Setup::MaskDetail => MaskSection::Detail,
                     Setup::LightRays => MaskSection::Effects,
                     _ => MaskSection::Properties,
                 };
@@ -1353,6 +1482,13 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 // So do the LUT cases with their card.
                 let before_lut = matches!(case.setup, Setup::LutFolder | Setup::LutMissing)
                     .then(|| context.memory(Clone::clone));
+                // And the Camera match case with its card.
+                let before_camera_match =
+                    (case.setup == Setup::CameraMatchImage).then(|| context.memory(Clone::clone));
+                // The popup of a mask kind may scroll Portrait's sheet.
+                let before_mask_popup = (case.setup == Setup::MasksEmpty
+                    && matches!(case.guide, Guide::Popup { .. }))
+                .then(|| context.memory(Clone::clone));
                 match case.setup {
                     Setup::Adjustment(AdjustmentSection::ColorMixer) => {
                         app.develop_ui.reveal_color_mixer_card = true;
@@ -1394,6 +1530,13 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         );
                         state.applied = true;
                         app.develop_ui.reveal_lens_card = true;
+                    }
+                    Setup::CameraMatchImage => {
+                        let matched = crate::sidecar::decode(include_bytes!(
+                            "../../../../data/formats/sidecar/camera-match-image.json"
+                        ))
+                        .expect("read the matched edit");
+                        app.install_camera_match(matched.edits.camera_match);
                     }
                     Setup::LutFolder | Setup::LutMissing => {
                         app.preferences.lut_folder = Some(super::LutFolderSetting {
@@ -1454,20 +1597,41 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         rays.set_style(EffectStyle::light_shafts(LightShaftsMode::Flat));
                         app.masks.stack.masks[1].effect_components.push(rays);
                     }
-                    Setup::EditHistory => {
-                        for edit in [
-                            |exposure: &mut ExposureParams| exposure.exposure += 0.5,
-                            |exposure: &mut ExposureParams| exposure.saturation += 20.0,
-                            |exposure: &mut ExposureParams| exposure.clarity += 15.0,
-                        ] {
-                            app.note_edit_changed();
-                            edit(&mut app.develop.exposure);
-                            app.commit_edit_history_now();
+                    Setup::EditHistory => make_edit_history(&mut app),
+                    Setup::Snapshots | Setup::SnapshotName => {
+                        make_edit_history(&mut app);
+                        app.persistence.sidecar_target = Some(SidecarTarget::Desktop(
+                            PhotoFile::original(&library_photos[OPEN_LIBRARY_PHOTO]),
+                        ));
+                        for name in ["Warm", "Black and white, stronger contrast in the sky"] {
+                            app.name_new_snapshot();
+                            name_snapshot(&mut app, name);
+                            app.confirm_snapshot_dialog();
                         }
-                        app.undo_edit();
+                        if case.setup == Setup::SnapshotName {
+                            app.name_new_snapshot();
+                        }
+                        // Nothing is due, so the case writes no file.
+                        app.persistence.sidecar_saved_revision = Some(app.edit_commit_revision());
                     }
                     Setup::SidePanelInfo => {
                         app.develop_ui.side_panel_tab = crate::app::SidePanelTab::Info;
+                    }
+                    Setup::Announcements => {
+                        let failures = LIBRARY_PHOTOS
+                            .map(|(name, ..)| format!("{name}: Permission denied (os error 13)"));
+                        app.announce(tr_fmt(
+                            "Removed {deleted} of {total} selected originals. {details}",
+                            &[
+                                ("deleted", &0),
+                                ("total", &failures.len()),
+                                ("details", &failures.join(" · ")),
+                            ],
+                        ));
+                        app.announce(tr_fmt(
+                            "Exported {path}",
+                            &[("path", &"/home/user/Pictures/Exports/DSC08055-edited.jpg")],
+                        ));
                     }
                     Setup::GlowShape => {
                         let mut glow = EffectComponent::new(MaskEffect::StyledGlow);
@@ -1481,8 +1645,15 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         editor.name = "Evening light".to_owned();
                         editor.group = "Landscape".to_owned();
                     }
-                    Setup::PopulatedLibrary | Setup::LibrarySelecting | Setup::LibraryExporting => {
-                        app.develop.current_path = Some(library_photos[OPEN_LIBRARY_PHOTO].clone());
+                    Setup::PopulatedLibrary
+                    | Setup::LibraryFilter
+                    | Setup::LibraryPhotoMenu
+                    | Setup::LibrarySelecting
+                    | Setup::LibraryExporting => {
+                        let open_photo = &library_photos[OPEN_LIBRARY_PHOTO];
+                        app.develop.current_path = Some(open_photo.clone());
+                        app.persistence.sidecar_target =
+                            Some(SidecarTarget::Desktop(PhotoFile::original(open_photo)));
                         app.develop_ui.filmstrip_open = case.tab == AppTab::Develop;
                         let mut run_frame = |app: &mut CalibRawApp| {
                             let mut output = context.run_ui(
@@ -1506,14 +1677,19 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         };
                         if caps.has_media_library() {
                             use crate::platform::{LibraryDocument, ListedSidecar};
-                            *platform.library_documents.lock().unwrap() = library_photos
-                                .iter()
-                                .enumerate()
-                                .map(|(index, path)| {
+                            let photos = library_photos.iter().enumerate();
+                            let originals = photos.clone().map(|(index, path)| (index, path, None));
+                            let copies = photos
+                                .filter(|(_, path)| path.as_path() == virtual_copy.path())
+                                .map(|(index, path)| (index, path, virtual_copy.copy()));
+                            *platform.library_documents.lock().unwrap() = originals
+                                .chain(copies)
+                                .map(|(index, path, copy)| {
                                     let name = path.file_name().unwrap().to_string_lossy();
                                     LibraryDocument {
                                         uri: format!("file://{}", path.display()),
                                         display_name: name.to_string(),
+                                        copy,
                                         display_path: name.to_string(),
                                         bytes: path.metadata().unwrap().len(),
                                         modified_seconds: 1_000_000 + index as u64,
@@ -1523,14 +1699,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                     }
                                 })
                                 .collect();
-                            if app.library.filmstrip_entry_indices().len() != library_photos.len() {
+                            if app.library.filmstrip_entry_indices().len() != library_tiles {
                                 app.library.refresh(&context);
                             }
                         } else if app.library.folder() != Some(library_folder.as_path()) {
                             app.library.open_folder(library_folder.clone(), &context);
                         }
-                        wait_for_library(&mut app, &context, library_photos.len(), &mut run_frame);
-                        for (name, rating, flag, edited) in LIBRARY_REVIEWS {
+                        wait_for_library(&mut app, &context, library_tiles, &mut run_frame);
+                        for (name, rating, flag, label, edited) in LIBRARY_REVIEWS {
                             let asset = app
                                 .library
                                 .filmstrip_entry_indices()
@@ -1539,18 +1715,31 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 .find(|item| item.asset.display_name == name)
                                 .expect("seeded review photo in the library")
                                 .asset;
-                            app.library
-                                .show_saved_review(&asset.id, PhotoReview { rating, flag });
+                            let review = PhotoReview {
+                                rating,
+                                flag,
+                                label,
+                            };
+                            app.library.show_saved_review(&asset.id, review);
                             app.library.show_saved_edit_state(&asset.id, edited);
                         }
                         // A tablet shows Folders beside the grid, as a desktop
                         // does; a phone's would cover it.
-                        if caps.has_media_library()
-                            && app.shell() == crate::ui::layout::Shell::Desktop
-                        {
+                        // Told from the size, as no frame has run
+                        // yet when this is the first case.
+                        let shell =
+                            crate::ui::layout::Shell::of(caps, screen, ui_scale.zoom_factor());
+                        if caps.has_media_library() && shell == crate::ui::layout::Shell::Desktop {
                             app.set_library_folder_sidebar_open(true);
                         }
-                        if case.setup != Setup::PopulatedLibrary {
+                        let from_selection =
+                            case.setup == Setup::LibraryPhotoMenu && caps.is_mobile();
+                        if from_selection
+                            || matches!(
+                                case.setup,
+                                Setup::LibrarySelecting | Setup::LibraryExporting
+                            )
+                        {
                             app.library.begin_selection();
                         }
                         if case.setup == Setup::LibraryExporting {
@@ -1680,9 +1869,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     }
                     Setup::DamagedSidecar => {
                         app.persistence.sidecar_target =
-                            Some(crate::sidecar::SidecarTarget::Desktop {
-                                raw_path: damaged_photo.clone(),
-                            });
+                            Some(SidecarTarget::Desktop(damaged_photo.clone()));
                         app.save_edits_now();
                         wait_for(&name, || {
                             app.poll_sidecar_save();
@@ -1764,6 +1951,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     | Setup::SettingsSearch
                     | Setup::Adjustment(_)
                     | Setup::PresetsEmpty
+                    | Setup::PresetGroupOpened
                     | Setup::PortraitMenu
                     | Setup::PanelMenu
                     | Setup::MaskMenu
@@ -1771,7 +1959,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     | Setup::MasksCollapsed
                     | Setup::MaskListMoved
                     | Setup::MaskPicker
-                    | Setup::MaskCurve => {}
+                    | Setup::MaskCurve
+                    | Setup::MaskDetail => {}
                 }
                 if matches!(case.guide, Guide::Popup { .. }) {
                     app.set_feature_popups_enabled(true);
@@ -1783,13 +1972,21 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     Setup::MaskPicker if !docked => SETTLE_FRAMES + 5,
                     Setup::PortraitMenu | Setup::MaskPicker => SETTLE_FRAMES + 2,
                     Setup::PanelMenu | Setup::MaskMenu | Setup::ExportProgress => SETTLE_FRAMES + 3,
+                    Setup::LibraryPhotoMenu => SETTLE_FRAMES + 5,
+                    // The menu opens in frame 4 and Color label is tapped in
+                    // frame 6.
+                    Setup::LibraryFilter => SETTLE_FRAMES + 6,
                     // The card is revealed first; it scrolls in frame 3, the
                     // list opens in frame 6 and the brand is tapped in frame 9.
                     Setup::LensBrand => SETTLE_FRAMES + 9,
-                    Setup::LutFolder | Setup::LutMissing => SETTLE_FRAMES + 18,
-                    Setup::MaskCurve | Setup::LightRays | Setup::Graphic(_) | Setup::GlowShape => {
-                        SETTLE_FRAMES + 5
+                    Setup::LutFolder | Setup::LutMissing | Setup::CameraMatchImage => {
+                        SETTLE_FRAMES + 18
                     }
+                    Setup::MaskCurve
+                    | Setup::MaskDetail
+                    | Setup::LightRays
+                    | Setup::Graphic(_)
+                    | Setup::GlowShape => SETTLE_FRAMES + 5,
                     Setup::MaskBrush | Setup::MaskStroke => SETTLE_FRAMES + 3,
                     Setup::CropTurn => SETTLE_FRAMES + 8,
                     Setup::MaskBrushRail => SETTLE_FRAMES + 7,
@@ -1814,10 +2011,48 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 };
                 // Preset thumbnails render on a worker: wait until the panel
                 // has asked for them and they have arrived, so the capture
-                // shows them however long rendering takes.
+                // shows them however long rendering takes. A group is opened
+                // here, so that its presets' thumbnails are waited for too.
                 if case.tab == AppTab::Develop && case.sidebar == SidebarTab::Presets {
+                    let opens_group = case.setup == Setup::PresetGroupOpened;
+                    if opens_group {
+                        context.enable_accesskit();
+                    }
+                    let mut accessible = None;
                     let started = Instant::now();
                     for warm_frame in 0.. {
+                        let find = |label: &str| {
+                            named_widget(accessible.as_ref(), label)
+                                .unwrap_or_else(|| panic!("{name}: the group {label}"))
+                        };
+                        let events = match warm_frame {
+                            // The sheet of an upright tablet is too short
+                            // for the second group: the panel scrolls it to
+                            // where the first one is.
+                            2 if opens_group => {
+                                let shown =
+                                    |label| named_widget(accessible.as_ref(), label).is_some();
+                                assert!(
+                                    shown("Soft contrast") && !shown("Golden hour"),
+                                    "{name}: only the first group is open at start"
+                                );
+                                let first = find("Everyday");
+                                vec![
+                                    egui::Event::PointerMoved(first),
+                                    egui::Event::MouseWheel {
+                                        unit: egui::MouseWheelUnit::Point,
+                                        delta: egui::vec2(0.0, first.y - find("Landscape").y),
+                                        phase: egui::TouchPhase::Move,
+                                        modifiers: egui::Modifiers::NONE,
+                                    },
+                                ]
+                            }
+                            GROUP_TAP_FRAME if opens_group => tap(find("Landscape")),
+                            frame if opens_group && frame == GROUP_TAP_FRAME + 1 => {
+                                vec![egui::Event::PointerGone]
+                            }
+                            _ => Vec::new(),
+                        };
                         let mut output = context.run_ui(
                             egui::RawInput {
                                 screen_rect: Some(egui::Rect::from_min_size(
@@ -1825,10 +2060,12 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                     screen,
                                 )),
                                 time: Some(frame_number as f64 / 10.0),
+                                events,
                                 ..Default::default()
                             },
                             |ui| eframe::App::ui(&mut app, ui, &mut frame),
                         );
+                        accessible = output.platform_output.accesskit_update.take();
                         frame_number += 1;
                         for (id, deltas) in output.textures_delta.set.drain() {
                             for delta in &deltas {
@@ -1838,7 +2075,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         for id in output.textures_delta.free.drain() {
                             renderer.free_texture(&id);
                         }
-                        if warm_frame > 0 && !app.presets.thumbnails_rendering() {
+                        let shown_from = if opens_group { GROUP_TAP_FRAME + 1 } else { 1 };
+                        if warm_frame >= shown_from && !app.presets.thumbnails_rendering() {
                             break;
                         }
                         assert!(
@@ -1851,17 +2089,36 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 let mut final_output = None;
                 // The menu cases find what they tap by its accessible name in
                 // the frame before.
-                let menu_case = matches!(case.setup, Setup::PanelMenu | Setup::MaskMenu);
+                let menu_case = matches!(
+                    case.setup,
+                    Setup::PanelMenu
+                        | Setup::MaskMenu
+                        | Setup::LibraryFilter
+                        | Setup::LibraryPhotoMenu
+                );
                 // So do the export indicator, the Brand list and the tutorial
                 // and popup cases.
                 let beside_photo = docked || screen.x > screen.y;
+                // A sideways phone's sheet scrolls, so its filter stays on the
+                // menu it opens with.
+                // The card the LUT and Camera match cases open.
+                let looks_card = match case.setup {
+                    Setup::CameraMatchImage => tr("Camera match"),
+                    _ => tr("LUT"),
+                };
+                let tall = screen.y >= 600.0;
                 let opens_indicator =
                     case.setup == Setup::ExportProgress && !caps.tasks_run_in_service;
                 let reads_labels = menu_case
                     || opens_indicator
                     || matches!(
                         case.setup,
-                        Setup::LensBrand | Setup::LutFolder | Setup::LutMissing | Setup::CropTurn
+                        Setup::LensBrand
+                            | Setup::LutFolder
+                            | Setup::LutMissing
+                            | Setup::CameraMatchImage
+                            | Setup::CropTurn
+                            | Setup::PresetGroupOpened
                     )
                     || case.guide != Guide::None;
                 // The panel's header holds its ⋯, and a tutorial is about the
@@ -2109,7 +2366,47 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             tap(labelled_widget(accessible.as_ref(), &chip, screen, false)
                                 .unwrap_or_else(|| panic!("{name}: the indicator {chip}")))
                         }
-                        (Setup::PanelMenu | Setup::MaskMenu | Setup::ExportProgress, 4) => {
+                        (Setup::LibraryPhotoMenu, 5) if caps.is_mobile() => {
+                            let find = |label: &str| {
+                                labelled_widget(accessible.as_ref(), label, screen, false)
+                            };
+                            tap(find(tr("More"))
+                                .or_else(|| find(tr("More selection actions")))
+                                .unwrap_or_else(|| panic!("{name}: the selection's More")))
+                        }
+                        // The first reviewed photo that shows whole. A tap
+                        // selects it.
+                        (Setup::LibraryPhotoMenu, 3) => {
+                            let photo = LIBRARY_REVIEWS
+                                .iter()
+                                .find_map(|(photo, ..)| {
+                                    labelled_widget(accessible.as_ref(), photo, screen, true)
+                                })
+                                .unwrap_or_else(|| panic!("{name}: a reviewed photo"));
+                            if caps.is_mobile() {
+                                tap(photo)
+                            } else {
+                                secondary_click(photo)
+                            }
+                        }
+                        (Setup::LibraryFilter, 3 | 6) if settle_frame == 3 || tall => {
+                            let control = tr(if settle_frame == 3 {
+                                "Sort & filter"
+                            } else {
+                                "Color label"
+                            });
+                            tap(labelled_widget(accessible.as_ref(), control, screen, false)
+                                .unwrap_or_else(|| panic!("{name}: a control labelled {control}")))
+                        }
+                        (
+                            Setup::PanelMenu
+                            | Setup::MaskMenu
+                            | Setup::LibraryPhotoMenu
+                            | Setup::ExportProgress,
+                            4,
+                        )
+                        | (Setup::LibraryPhotoMenu, 6)
+                        | (Setup::LibraryFilter, 4 | 7) => {
                             vec![egui::Event::PointerGone]
                         }
                         // A sheet shows only the head of the card, so the
@@ -2147,7 +2444,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         // Beside the photo an earlier case may have left the
                         // panel scrolled, so it is scrolled back to its top
                         // first, where the Light card is.
-                        (Setup::LutFolder | Setup::LutMissing, 1) if beside_photo => {
+                        (Setup::LutFolder | Setup::LutMissing | Setup::CameraMatchImage, 1)
+                            if beside_photo =>
+                        {
                             let exposed = crate::ui::preview::exposed_canvas(&context)
                                 .expect("visible canvas");
                             let panel = egui::pos2(exposed.right() + 40.0, exposed.center().y);
@@ -2161,34 +2460,23 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 },
                             ]
                         }
-                        // The panel scrolls until the LUT card is at its top,
+                        // The panel scrolls until the LUT card, or Camera
+                        // match, is at its top,
                         // where the Light card is beside the photo or below
                         // the sheet's handle, and again while the card opens:
                         // the smallest windows show its list only then. Cards
                         // are found by their switch or title: an earlier case
                         // may have folded the Light card, and a folded card
                         // without edits has no switch.
-                        (Setup::LutFolder | Setup::LutMissing, 3 | 10 | 14) => {
-                            // The topmost control or text, which may be
-                            // scrolled out of view. A text is its node's value.
+                        (
+                            Setup::LutFolder | Setup::LutMissing | Setup::CameraMatchImage,
+                            3 | 10 | 14,
+                        ) => {
                             let find = |label: &str| {
-                                accessible
-                                    .iter()
-                                    .flat_map(|update| &update.nodes)
-                                    .filter(|(_, node)| {
-                                        node.label() == Some(label) || node.value() == Some(label)
-                                    })
-                                    .filter_map(|(_, node)| node.bounds())
-                                    .min_by(|a, b| a.y0.total_cmp(&b.y0))
-                                    .map(|bounds| {
-                                        egui::pos2(
-                                            ((bounds.x0 + bounds.x1) * 0.5) as f32,
-                                            ((bounds.y0 + bounds.y1) * 0.5) as f32,
-                                        )
-                                    })
+                                named_widget(accessible.as_ref(), label)
                                     .unwrap_or_else(|| panic!("{name}: a control named {label}"))
                             };
-                            let card = find(tr("LUT"));
+                            let card = find(looks_card);
                             let top = *drag_start.get_or_insert_with(|| {
                                 if beside_photo {
                                     find(tr("Light"))
@@ -2209,20 +2497,41 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         }
                         // Beside the photo the card is folded: its title,
                         // left of the switch, unfolds it.
-                        (Setup::LutFolder | Setup::LutMissing, 8) if beside_photo => {
+                        (Setup::LutFolder | Setup::LutMissing | Setup::CameraMatchImage, 8)
+                            if beside_photo =>
+                        {
                             let switch =
-                                labelled_widget(accessible.as_ref(), tr("LUT"), screen, true)
-                                    .unwrap_or_else(|| panic!("{name}: the LUT card's switch"));
+                                labelled_widget(accessible.as_ref(), looks_card, screen, true)
+                                    .unwrap_or_else(|| panic!("{name}: the card's switch"));
                             tap(switch - egui::vec2(200.0, 0.0))
                         }
                         (Setup::LutFolder, 18) => {
                             tap(labelled_widget(accessible.as_ref(), "Film", screen, false)
                                 .unwrap_or_else(|| panic!("{name}: the folder Film in the list")))
                         }
-                        (Setup::LutFolder | Setup::LutMissing, 19) => {
+                        (Setup::LutFolder | Setup::LutMissing | Setup::CameraMatchImage, 19) => {
                             vec![egui::Event::PointerGone]
                         }
                         (Setup::MaskPicker, 3) if docked => vec![egui::Event::PointerGone],
+                        // Portrait's sheet shows Object only once it is
+                        // scrolled: to where Subject is.
+                        (Setup::MasksEmpty, 3)
+                            if matches!(case.guide, Guide::Popup { .. }) && !beside_photo =>
+                        {
+                            let [subject, object] = ["Subject", "Object"].map(|label| {
+                                labelled_widget(accessible.as_ref(), tr(label), screen, false)
+                                    .unwrap_or_else(|| panic!("{name}: the mask kind {label}"))
+                            });
+                            vec![
+                                egui::Event::PointerMoved(subject),
+                                egui::Event::MouseWheel {
+                                    unit: egui::MouseWheelUnit::Point,
+                                    delta: egui::vec2(0.0, subject.y - object.y),
+                                    phase: egui::TouchPhase::Move,
+                                    modifiers: egui::Modifiers::NONE,
+                                },
+                            ]
+                        }
                         _ => guide_events(case.guide, settle_frame, accessible.as_ref(), screen)
                             .unwrap_or_else(|label| panic!("{name}: a control labelled {label}")),
                     };
@@ -2267,22 +2576,29 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             "{name}: a brand alone keeps the applied profile"
                         );
                     }
-                    // The menu shows its export row, which can be chosen.
+                    // The tapped group is open and the one from the start closed.
+                    if case.setup == Setup::PresetGroupOpened && settle_frame == settle_frames - 1 {
+                        let shown = |label| named_widget(accessible.as_ref(), label).is_some();
+                        assert!(
+                            shown("Golden hour") && shown("Everyday") && !shown("Soft contrast"),
+                            "{name}: opening a group closes the other one"
+                        );
+                    }
+                    // The menu shows its export row, a photo's and the
+                    // filter their color labels, which can be chosen.
                     if menu_case && settle_frame == settle_frames - 1 {
-                        let export = if case.setup == Setup::MaskMenu {
-                            tr("Export mask…")
-                        } else {
-                            tr("Export masks…")
+                        let row = match case.setup {
+                            Setup::LibraryFilter if !tall => tr("Rating"),
+                            Setup::MaskMenu => tr("Export mask…"),
+                            Setup::LibraryPhotoMenu | Setup::LibraryFilter => tr("Green"),
+                            _ => tr("Export masks…"),
                         };
                         assert!(
-                            accessible
-                                .as_ref()
-                                .is_some_and(|update| update
-                                    .nodes
-                                    .iter()
-                                    .any(|(_, node)| node.label() == Some(export)
-                                        && !node.is_disabled())),
-                            "{name}: the menu offers {export}"
+                            accessible.as_ref().is_some_and(|update| update
+                                .nodes
+                                .iter()
+                                .any(|(_, node)| node.label() == Some(row) && !node.is_disabled())),
+                            "{name}: the menu offers {row}"
                         );
                     }
                     // The tutorial reached its page.
@@ -2418,8 +2734,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 if let Some(open) = sidebar_was_open {
                     app.develop_ui.sidebar_open = open;
                 }
-                moduwu_design::dismiss_menu_sheet(&context);
+                // Each call leaves one page of the sheet.
+                while moduwu_design::dismiss_menu_sheet(&context) {}
                 eframe::egui::Popup::close_all(&context);
+                app.ui.announcements = Default::default();
                 app.hide_original_preview();
                 if case.setup == Setup::MasksDocked {
                     crate::app::preview_visibility::PreviewVisibility::toggle_mask_overlay(
@@ -2447,11 +2765,22 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     app.open_lut_folder();
                     context.memory_mut(|current| *current = memory);
                 }
+                if let Some(memory) = before_camera_match {
+                    app.install_camera_match(crate::pipeline::camera_look::CameraMatch::Off);
+                    app.reset_edit_history();
+                    context.memory_mut(|current| *current = memory);
+                }
+                if let Some(memory) = before_mask_popup {
+                    context.memory_mut(|current| *current = memory);
+                }
                 app.develop_ui.side_panel_tab = crate::app::SidePanelTab::History;
                 app.export.task = None;
                 app.export.batch = None;
+                // Messages wait up to a second for what the task says itself.
+                app.task_service = TaskServiceState::default();
+                // The next cases edit no file, so nothing saves during them.
+                app.persistence.sidecar_target = None;
                 if case.setup == Setup::DamagedSidecar {
-                    app.persistence.sidecar_target = None;
                     app.persistence.sidecar_failed_revision = None;
                     app.persistence.sidecar_recovery = None;
                     app.persistence.sidecar_save_error_dialog = None;
@@ -2470,7 +2799,11 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     app.preferences.onboarding_completed = true;
                     app.ui.setup = None;
                 }
-                if case.setup == Setup::EditHistory {
+                if matches!(
+                    case.setup,
+                    Setup::EditHistory | Setup::Snapshots | Setup::SnapshotName
+                ) {
+                    app.persistence.snapshots = SnapshotState::default();
                     app.develop.exposure = original_exposure;
                     app.reset_edit_history();
                     app.mark_pipeline_dirty();
@@ -2683,6 +3016,23 @@ fn labelled_widget(
         })
         .min_by(|a, b| a.top().total_cmp(&b.top()))
         .map(|rect| rect.center())
+}
+
+/// The centre of the topmost control or text named `label`, which may be
+/// scrolled out of view. A text is its node's value.
+fn named_widget(update: Option<&egui::accesskit::TreeUpdate>, label: &str) -> Option<egui::Pos2> {
+    update?
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.label() == Some(label) || node.value() == Some(label))
+        .filter_map(|(_, node)| node.bounds())
+        .min_by(|a, b| a.y0.total_cmp(&b.y0))
+        .map(|bounds| {
+            egui::pos2(
+                ((bounds.x0 + bounds.x1) * 0.5) as f32,
+                ((bounds.y0 + bounds.y1) * 0.5) as f32,
+            )
+        })
 }
 
 fn pointer_button(pos: egui::Pos2, pressed: bool) -> egui::Event {
@@ -2988,10 +3338,10 @@ fn seed_library_photos(folder: &Path) -> Vec<PathBuf> {
 }
 
 /// Copies `photo` into `folder` with a sidecar cut off while it was written.
-fn seed_damaged_photo(folder: &Path, photo: &Path) -> PathBuf {
+fn seed_damaged_photo(folder: &Path, photo: &Path) -> PhotoFile {
     std::fs::create_dir_all(folder).unwrap();
-    let copy = folder.join(photo.file_name().unwrap());
-    std::fs::copy(photo, &copy).expect("copy review library photo");
+    let copy = PhotoFile::original(folder.join(photo.file_name().unwrap()));
+    std::fs::copy(photo, copy.path()).expect("copy review library photo");
     std::fs::write(
         crate::sidecar::sidecar_path_for_raw(&copy),
         r#"{"format":"CalibRaw edit sidecar","schema_ver"#,

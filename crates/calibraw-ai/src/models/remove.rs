@@ -8,10 +8,10 @@ use crate::pipeline::{
     pipeline_scene_to_canonical_remove_scene, pipeline_scene_to_working_rec2020,
     plan_remove_passes, remove_model_srgb_to_canonical_scene, remove_model_view_gain,
     remove_scene_to_model_srgb, render_remove_scene_crop, render_remove_scene_crop_resized,
-    working_rec2020_to_canonical_remove_scene, DevelopedCropJob, ExposureParams, GeometryTransform,
-    GpuProgramPrewarm, GpuWait, LoadedRaw, MaskStack, NativeRect, RemoveArea, RemoveBrushStroke,
-    RemoveEditState, RemoveMask, RemovePass, RemovePatch, RemoveSelection, RemoveStroke,
-    ResizedRemoveSceneCrop, RetouchAlignment, RetouchStroke, RetouchTool, BIG_LAMA_INPUT_EDGE,
+    working_rec2020_to_canonical_remove_scene, DevelopedCropJob, ExposureParams, GpuProgramPrewarm,
+    GpuWait, LoadedRaw, NativeRect, RemoveArea, RemoveBrushStroke, RemoveEditState, RemoveMask,
+    RemovePass, RemovePatch, RemoveSelection, RemoveStroke, RemoveTarget, ResizedRemoveSceneCrop,
+    RetouchAlignment, RetouchStroke, RetouchTool, BIG_LAMA_INPUT_EDGE,
 };
 use crate::registry::install::ModelPresence;
 use crate::registry::{AiModel, ModelInfo};
@@ -58,9 +58,7 @@ pub struct RemoveRequest {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub raw: Arc<LoadedRaw>,
-    pub geometry: GeometryTransform,
     pub exposure: ExposureParams,
-    pub masks: MaskStack,
     pub existing: RemoveEditState,
     /// What to fill, in native pixels or native normalized coordinates.
     pub selection: RemoveSelection,
@@ -77,9 +75,7 @@ pub struct RetouchRequest {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub raw: Arc<LoadedRaw>,
-    pub geometry: GeometryTransform,
     pub exposure: ExposureParams,
-    pub masks: MaskStack,
     pub existing: RemoveEditState,
     pub brush: RemoveBrushStroke,
     pub retouch: RetouchStroke,
@@ -240,16 +236,17 @@ fn run_remove(
     };
     job.ensure_not_cancelled()?;
 
-    let (area, mut mask) = request
+    let target = request
         .selection
         .into_target(request.raw.width, request.raw.height)
         .context("Remove selection produced no native image mask")?;
     let passes = plan_remove_passes(
         request.raw.width,
         request.raw.height,
-        &mask,
+        &target,
         request.quality.pass_edge(),
     );
+    let RemoveTarget { area, mut mask, .. } = target;
     anyhow::ensure!(!passes.is_empty(), "Remove mask produced no inference pass");
     // Replaces any finished download progress before the first pass runs.
     job.progress(RemoveProgress {
@@ -282,9 +279,7 @@ fn run_remove(
                 device: request.device.clone(),
                 queue: request.queue.clone(),
                 raw: Arc::clone(&request.raw),
-                geometry: request.geometry,
                 exposure: request.exposure,
-                masks: request.masks.clone(),
                 remove: context.clone(),
                 crop: surroundings_bounds,
                 program_prewarm: request.program_prewarm.clone(),
@@ -297,9 +292,7 @@ fn run_remove(
                 device: request.device.clone(),
                 queue: request.queue.clone(),
                 raw: Arc::clone(&request.raw),
-                geometry: request.geometry,
                 exposure: request.exposure,
-                masks: request.masks.clone(),
                 remove: context,
                 crop,
                 program_prewarm: request.program_prewarm.clone(),

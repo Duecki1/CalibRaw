@@ -248,12 +248,12 @@ pub(super) fn apply_library_folder_ui_action(
                         mode: LibraryFolderClipboardMode::Copy,
                     });
                     app.library.image_clipboard = None;
-                    app.library.status = tr_fmt(
+                    app.library.report(tr_fmt(
                         "Copied folder {path}. Choose Paste Folder in a destination.",
                         &[("path", &path.display())],
-                    );
+                    ));
                 }
-                Err(error) => app.library.status = error,
+                Err(error) => app.library.report(error),
             }
         }
         LibraryFolderUiAction::Cut(path) => {
@@ -264,17 +264,17 @@ pub(super) fn apply_library_folder_ui_action(
                         mode: LibraryFolderClipboardMode::Cut,
                     });
                     app.library.image_clipboard = None;
-                    app.library.status = tr_fmt(
+                    app.library.report(tr_fmt(
                         "Cut folder {path}. Choose Paste Folder in a destination.",
                         &[("path", &path.display())],
-                    );
+                    ));
                 }
-                Err(error) => app.library.status = error,
+                Err(error) => app.library.report(error),
             }
         }
         LibraryFolderUiAction::Paste(destination_parent) => {
             let Some(clipboard) = app.library.folder_clipboard.clone() else {
-                app.library.status = tr("Copy or cut a folder first.").to_owned();
+                app.library.report(tr("Copy or cut a folder first."));
                 return;
             };
             if clipboard.mode == LibraryFolderClipboardMode::Cut
@@ -284,8 +284,8 @@ pub(super) fn apply_library_folder_ui_action(
                     .as_ref()
                     .is_some_and(|path| path.starts_with(&clipboard.path))
             {
-                app.library.status =
-                    tr("Open an image outside this folder before moving it.").to_owned();
+                app.library
+                    .report(tr("Open an image outside this folder before moving it."));
                 return;
             }
             let operation = match clipboard.mode {
@@ -318,8 +318,8 @@ pub(super) fn apply_library_folder_ui_action(
                 .as_ref()
                 .is_some_and(|path| path.starts_with(&source))
             {
-                app.library.status =
-                    tr("Open an image outside this folder before renaming it.").to_owned();
+                app.library
+                    .report(tr("Open an image outside this folder before renaming it."));
                 return;
             }
             let Some(name) = source
@@ -327,7 +327,8 @@ pub(super) fn apply_library_folder_ui_action(
                 .and_then(|name| name.to_str())
                 .map(str::to_owned)
             else {
-                app.library.status = tr("This folder name cannot be edited as text.").to_owned();
+                app.library
+                    .report(tr("This folder name cannot be edited as text."));
                 return;
             };
             app.library.folder_name_dialog = Some(LibraryFolderNameDialog {
@@ -350,8 +351,8 @@ pub(super) fn apply_library_folder_ui_action(
                 .as_ref()
                 .is_some_and(|path| path.starts_with(&source))
             {
-                app.library.status =
-                    tr("Open an image outside this folder before moving it.").to_owned();
+                app.library
+                    .report(tr("Open an image outside this folder before moving it."));
                 return;
             }
             app.library.start_folder_operation(
@@ -373,7 +374,7 @@ pub(in crate::ui::library) fn start_local_library_ai_mask_refresh(
     assets: &[LibraryAsset],
     frame: &eframe::Frame,
 ) {
-    app.start_library_ai_mask_refresh_paths(desktop_paths(assets), frame);
+    app.start_library_ai_mask_refresh(photos_of(assets), frame);
 }
 
 pub(in crate::ui::library) fn start_local_library_export(
@@ -384,8 +385,15 @@ pub(in crate::ui::library) fn start_local_library_export(
     export_override: crate::app::ExportOverride,
     frame: &eframe::Frame,
 ) -> bool {
+    let photos = photos_of(assets)
+        .into_iter()
+        .filter_map(|photo| match photo {
+            SidecarTarget::Desktop(photo) => Some(photo),
+            SidecarTarget::Android(_) => None,
+        })
+        .collect::<Vec<_>>();
     let Some(jobs) = library_export_jobs(
-        &desktop_paths(assets),
+        &photos,
         format,
         &app.preferences.export_name_template,
         &app.preferences.export_folder,

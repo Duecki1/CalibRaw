@@ -14,6 +14,7 @@ pub(crate) mod export_naming;
 pub(crate) mod graphics_backend;
 pub(crate) mod i18n;
 pub(crate) mod performance_settings;
+pub(crate) mod photo_label;
 pub(crate) mod platform;
 pub(crate) use calibraw_core::luts;
 pub(crate) use calibraw_core::presets;

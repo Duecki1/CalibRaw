@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::pipeline::raw_merge::MasterSamples;
-use calibraw_core::pipeline::{ExifIfd, DEVELOP_TIFF_SOFTWARE};
+use calibraw_core::pipeline::{ExifIfd, EXPORT_SOFTWARE};
 
 pub(super) fn export_tiled_tiff(
     context: ExportContext<'_>,
@@ -26,7 +26,7 @@ pub(super) fn export_tiled_tiff(
                     row_format,
                     profile: &profile,
                     is_srgb: request.color.is_srgb(),
-                    software: Some(DEVELOP_TIFF_SOFTWARE),
+                    software: Some(EXPORT_SOFTWARE),
                     xmp_packet: request.xmp_packet,
                     metadata: request.keep_metadata.then_some(request.metadata),
                 },
@@ -146,7 +146,7 @@ struct TiffImage<'a> {
     profile: &'a [u8],
     /// Whether the pixels are sRGB, which EXIF states beside the profile.
     is_srgb: bool,
-    /// The Software tag. [`DEVELOP_TIFF_SOFTWARE`] marks float samples as developed.
+    /// The Software tag. [`EXPORT_SOFTWARE`] marks float samples as developed.
     software: Option<&'a str>,
     xmp_packet: Option<&'a str>,
     /// The capture metadata to embed.

@@ -327,18 +327,6 @@ impl Settings {
         }
     }
 
-    /// The title of a group of shortcuts or controls, at section-heading size
-    /// so it stands apart from the rows below it; a divider separates it from
-    /// the group above unless it is the `first`.
-    fn group_heading(ui: &mut Ui, title: &str, first: bool) -> egui::Response {
-        if !first {
-            ui.add_space(moduwu_design::SPACE_XS);
-            moduwu_design::section_divider(ui);
-        }
-        ui.add_space(moduwu_design::SPACE_XS);
-        moduwu_design::section_heading(ui, title)
-    }
-
     fn fixed_group(ui: &mut Ui, group: &FixedGroup, first: bool) {
         Self::group_heading(ui, group.title, first);
         for control in &group.controls {

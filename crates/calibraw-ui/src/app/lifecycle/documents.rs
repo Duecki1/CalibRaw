@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::sidecar::{LibraryPhoto, PhotoFile, SidecarTarget};
 
 impl CalibRawApp {
     /// The current document was opened by a batch job (library AI refresh or
@@ -14,49 +15,62 @@ impl CalibRawApp {
         self.develop.running_load.is_some() || self.android.library_open.is_some()
     }
 
+    /// Opens `photo` in Develop for the user.
+    pub(crate) fn open_photo(&mut self, photo: SidecarTarget, frame: &eframe::Frame) {
+        match photo {
+            SidecarTarget::Desktop(photo) => self.open_photo_file(photo, None, frame),
+            SidecarTarget::Android(photo) => self.open_android_library_document(photo),
+        }
+    }
+
+    /// Whether `photo` is the one open in Develop.
+    pub(crate) fn photo_is_open(&self, photo: &SidecarTarget) -> bool {
+        self.persistence.sidecar_target.as_ref() == Some(photo)
+    }
+
+    /// Asks the platform for the file of a media-library photo, which arrives
+    /// as a picker result and opens the virtual copy `photo` names.
+    pub(in crate::app) fn request_library_document(
+        &mut self,
+        photo: &LibraryPhoto,
+    ) -> Result<(), String> {
+        self.platform
+            .open_library_document(&photo.raw_uri, &photo.display_name)?;
+        self.android.picker_pending = true;
+        self.android.requested_photo = Some(photo.clone());
+        Ok(())
+    }
+
     /// Opens the media-library photo a tap asks for. Develop shows it opening
     /// from the tap on, before the platform has handed its file over.
-    pub fn open_android_library_document(&mut self, uri: &str, display_name: &str) {
+    pub(crate) fn open_android_library_document(&mut self, requested: LibraryPhoto) {
         if self.android_foreground_task_active() {
-            self.report_error(ErrorKind::OpenPhoto, tr_fmt("{display_name} cannot be opened while an export or another foreground operation is running. Wait for it to finish or cancel it first.", &[("display_name", &display_name)]));
+            self.report_error(ErrorKind::OpenPhoto, tr_fmt("{display_name} cannot be opened while an export or another foreground operation is running. Wait for it to finish or cancel it first.", &[("display_name", &requested.display_name)]));
             self.egui_ctx.request_repaint();
             return;
         }
-        let requested = (uri.to_owned(), display_name.to_owned());
+        let target = SidecarTarget::Android(requested.clone());
         if self.android.picker_pending {
             // The platform is still opening an earlier tap's file, which can
             // mean copying all of it. The latest tap opens once it answers;
             // other workflows own the picker, and the tap is dropped.
             if let Some(open) = self.android.library_open.as_mut() {
                 open.next = (open.requested != requested).then_some(requested);
-                self.prepare_android_develop_loading_thumbnail(uri);
+                self.prepare_develop_loading_thumbnail(&target);
                 self.activate_tab(AppTab::Develop);
             }
             return;
         }
 
-        let is_this_photo = |target: &crate::sidecar::SidecarTarget| {
-            matches!(
-                target,
-                crate::sidecar::SidecarTarget::Android {
-                    raw_uri,
-                    display_name: current_name,
-                } if raw_uri == uri && current_name == display_name
-            )
-        };
         let already_loaded = self.develop.loaded_raw.is_some()
             && self.develop.preview_raw.is_some()
             && self.preview.gpu_pipeline.is_some()
-            && self
-                .persistence
-                .sidecar_target
-                .as_ref()
-                .is_some_and(is_this_photo);
+            && self.photo_is_open(&target);
         let already_opening = self
             .develop
             .running_load
             .as_ref()
-            .is_some_and(|load| is_this_photo(load.target()));
+            .is_some_and(|load| *load.target() == target);
         if already_loaded || already_opening {
             self.activate_tab(AppTab::Develop);
             self.ui.notice = None;
@@ -72,7 +86,7 @@ impl CalibRawApp {
             .is_some_and(RunningLoad::background)
         {
             // A batch export or a library AI-mask refresh waits for its load.
-            self.ui.notice = Some(tr("Wait for the current photo to finish opening.").to_owned());
+            self.announce(tr("Wait for the current photo to finish opening.").to_owned());
             return;
         }
         if self.request_android_library_document(requested) {
@@ -83,19 +97,17 @@ impl CalibRawApp {
     /// Asks the platform for the file of a media-library photo and closes the
     /// open photo, as the load that follows does. Keeps the tab; returns
     /// whether the platform took the request.
-    fn request_android_library_document(&mut self, requested: LibraryDocument) -> bool {
-        let (uri, display_name) = &requested;
+    fn request_android_library_document(&mut self, requested: LibraryPhoto) -> bool {
         self.export.android_batch_load_pending = false;
-        if let Err(error) = self.platform.open_library_document(uri, display_name) {
+        if let Err(error) = self.request_library_document(&requested) {
             self.report_error(ErrorKind::OpenPhoto, error);
             return false;
         }
         self.abandon_document_load();
-        self.close_document(display_name);
-        self.prepare_android_develop_loading_thumbnail(uri);
+        self.close_document(&requested.display_name);
+        self.prepare_develop_loading_thumbnail(&SidecarTarget::Android(requested.clone()));
         self.ui.notice = None;
         self.refresh_status();
-        self.android.picker_pending = true;
         self.android.library_open = Some(LibraryOpen {
             requested,
             next: None,
@@ -106,21 +118,32 @@ impl CalibRawApp {
     /// The library photo Develop shows opening does not open, as the platform
     /// could not hand it over or another was tapped meanwhile: opens that
     /// `next` one, or goes back to the library.
-    pub(super) fn abandon_library_open(&mut self, next: Option<LibraryDocument>) {
+    pub(super) fn abandon_library_open(&mut self, next: Option<LibraryPhoto>) {
         let opens_next = next.is_some_and(|next| self.request_android_library_document(next));
         if !opens_next && self.ui.active_tab == AppTab::Develop {
             self.activate_tab(AppTab::Library);
         }
     }
 
-    /// Opens the media-library photo again once its saved edit was replaced,
-    /// for the reason `after` gives.
-    pub(crate) fn reload_android_library_document_after_reset(
+    /// Opens `photo` again once its saved edit was replaced, for the reason
+    /// `after` gives.
+    pub(crate) fn reload_library_photo(
         &mut self,
-        uri: &str,
-        display_name: &str,
+        photo: SidecarTarget,
         after: ReloadAfter,
+        frame: &eframe::Frame,
     ) {
+        match photo {
+            SidecarTarget::Desktop(photo) => {
+                let label = photo.path().display().to_string();
+                self.open_document(DocumentSource::desktop(photo, label), frame);
+            }
+            SidecarTarget::Android(photo) => self.reload_android_library_document(&photo, after),
+        }
+    }
+
+    fn reload_android_library_document(&mut self, photo: &LibraryPhoto, after: ReloadAfter) {
+        let display_name = photo.display_name.as_str();
         if self.android.picker_pending {
             let message = match after {
                 ReloadAfter::Reset => tr_fmt("Could not reload {display_name} after resetting adjustments because another Android document operation is still pending.", &[("display_name", &display_name)]),
@@ -131,9 +154,8 @@ impl CalibRawApp {
         }
         self.export.android_batch_load_pending = false;
         self.android.pending_android_library_reload = Some(after);
-        match self.platform.open_library_document(uri, display_name) {
+        match self.request_library_document(photo) {
             Ok(()) => {
-                self.android.picker_pending = true;
                 self.ui.notice = None;
                 self.ui.status = match after {
                     ReloadAfter::Reset => tr_fmt(
@@ -163,32 +185,41 @@ impl CalibRawApp {
         }
     }
 
-    pub fn open_path(&mut self, path: PathBuf, frame: &eframe::Frame) {
-        self.open_path_at_view(path, None, frame);
+    /// Opens the photo at `path` with its own edits.
+    pub(crate) fn open_path(&mut self, path: PathBuf, frame: &eframe::Frame) {
+        self.open_photo_file(PhotoFile::original(path), None, frame);
     }
 
-    /// Opens another photo from Develop's filmstrip or its previous/next
-    /// shortcuts at the current zoom and position.
-    pub(crate) fn switch_to_path(&mut self, path: PathBuf, frame: &eframe::Frame) {
-        // While a photo opens, the view it opens at is the one kept.
-        let view = if self.develop.running_load.is_some() {
-            self.develop.loading_view
-        } else {
-            self.preview.kept_view()
-        };
-        self.open_path_at_view(path, view, frame);
+    /// [`Self::open_photo`] from Develop's filmstrip or its previous/next
+    /// shortcuts: a folder photo opens at the current zoom and position.
+    pub(crate) fn switch_to_photo(&mut self, photo: SidecarTarget, frame: &eframe::Frame) {
+        match photo {
+            SidecarTarget::Desktop(photo) => {
+                // While a photo opens, the view it opens at is the one kept.
+                let view = if self.develop.running_load.is_some() {
+                    self.develop.loading_view
+                } else {
+                    self.preview.kept_view()
+                };
+                self.open_photo_file(photo, view, frame);
+            }
+            SidecarTarget::Android(photo) => self.open_android_library_document(photo),
+        }
     }
 
-    fn open_path_at_view(&mut self, path: PathBuf, view: Option<KeptView>, frame: &eframe::Frame) {
+    pub(in crate::app) fn open_photo_file(
+        &mut self,
+        photo: PhotoFile,
+        view: Option<KeptView>,
+        frame: &eframe::Frame,
+    ) {
+        let target = SidecarTarget::Desktop(photo.clone());
         // A user's open of the photo that is open or opening shows it in
         // Develop as it is, with its history. A library AI-mask refresh
         // needs the real reload.
         let open_already = match &self.develop.running_load {
-            Some(load) => load.desktop_path() == Some(path.as_path()),
-            None => {
-                self.develop.current_path.as_deref() == Some(path.as_path())
-                    && self.preview.gpu_pipeline.is_some()
-            }
+            Some(load) => *load.target() == target,
+            None => self.photo_is_open(&target) && self.preview.gpu_pipeline.is_some(),
         };
         if open_already && !self.document_load_is_background() {
             self.activate_tab(AppTab::Develop);
@@ -201,17 +232,8 @@ impl CalibRawApp {
         } else {
             self.activate_tab(AppTab::Develop);
         }
-        let label = path.display().to_string();
-        self.start_document_load(DocumentSource::desktop(path, label), None, view, frame);
-    }
-
-    pub(crate) fn reload_desktop_library_document_after_reset(
-        &mut self,
-        path: PathBuf,
-        frame: &eframe::Frame,
-    ) {
-        let label = path.display().to_string();
-        self.open_document(DocumentSource::desktop(path, label), frame);
+        let label = photo.path().display().to_string();
+        self.start_document_load(DocumentSource::desktop(photo, label), None, view, frame);
     }
 
     pub(crate) fn open_document(&mut self, source: DocumentSource, frame: &eframe::Frame) {
@@ -233,7 +255,7 @@ impl CalibRawApp {
     /// Reopens the current desktop document with the label it is shown under.
     pub(in crate::app) fn reopen_desktop_with_camera_profile(
         &mut self,
-        raw_path: PathBuf,
+        photo: PhotoFile,
         reload: ProfileReload,
         frame: &eframe::Frame,
     ) {
@@ -241,8 +263,8 @@ impl CalibRawApp {
             .develop
             .current_label
             .clone()
-            .unwrap_or_else(|| raw_path.display().to_string());
-        self.reopen_with_camera_profile(DocumentSource::desktop(raw_path, label), reload, frame);
+            .unwrap_or_else(|| photo.path().display().to_string());
+        self.reopen_with_camera_profile(DocumentSource::desktop(photo, label), reload, frame);
     }
 
     /// `view` is the view to show the document at once loaded; `None` fits it.
@@ -262,8 +284,12 @@ impl CalibRawApp {
                 if let Some(copy) = source.disposable_copy() {
                     remove_temporary_raw(copy);
                 }
-                self.ui.notice =
-                    Some(tr("Wait for the current photo to finish opening.").to_owned());
+                let reason = tr("Wait for the current photo to finish opening.").to_owned();
+                if background {
+                    self.ui.notice = Some(reason);
+                } else {
+                    self.announce(reason);
+                }
                 return;
             }
             self.abandon_document_load();
@@ -383,22 +409,19 @@ impl CalibRawApp {
         self.develop.loading_view = None;
     }
 
-    fn prepare_loading_thumbnail_for(&mut self, target: &crate::sidecar::SidecarTarget) {
+    fn prepare_loading_thumbnail_for(&mut self, target: &SidecarTarget) {
         match target {
-            crate::sidecar::SidecarTarget::Desktop { raw_path } => {
+            SidecarTarget::Desktop(_) => {
                 if self.ui.active_tab == AppTab::Develop {
-                    self.prepare_develop_loading_thumbnail(raw_path);
+                    self.prepare_develop_loading_thumbnail(target);
                 } else {
                     self.develop_ui.loading_thumbnail.clear();
                 }
             }
             // The library prepared the thumbnail before asking the platform
             // to open the photo; keep it if this is that photo.
-            crate::sidecar::SidecarTarget::Android { raw_uri, .. } => {
-                let loading_thumbnail_matches =
-                    self.develop_ui.loading_thumbnail.source_uri.as_deref()
-                        == Some(raw_uri.as_str());
-                if !loading_thumbnail_matches {
+            SidecarTarget::Android(_) => {
+                if self.develop_ui.loading_thumbnail.photo.as_ref() != Some(target) {
                     self.develop_ui.loading_thumbnail.clear();
                 }
             }
@@ -448,6 +471,7 @@ impl CalibRawApp {
         self.develop.current_label = None;
         self.develop.selected_camera_profile = CameraProfileChoice::Automatic;
         self.develop.camera_match = crate::pipeline::camera_look::CameraMatch::Off;
+        self.develop.custom_match = Default::default();
         self.develop.camera_preview = None;
         self.develop.camera_match_requested = None;
         self.install_loaded_look_lut(None, None);
@@ -549,6 +573,7 @@ impl CalibRawApp {
                 self.develop.current_label = Some(loaded.label.clone());
                 self.develop.selected_camera_profile = loaded.selected_camera_profile.clone();
                 self.develop.camera_match = loaded.camera_match;
+                self.develop.custom_match = loaded.custom_match;
                 self.develop.camera_preview = loaded.camera_preview;
                 self.install_loaded_look_lut(loaded.look_lut, loaded.look_lut_table);
                 self.develop.original_raw = Some(loaded.original_raw);
@@ -572,6 +597,7 @@ impl CalibRawApp {
                 // A photo reopened with another camera profile is another
                 // image to the models.
                 self.masks.clear_generated_caches();
+                self.masks.quality_changed = calibraw_ai::AiFeatureSet::EMPTY;
                 self.rehydrate_restored_mask_state();
                 self.ai.update_needed |= loaded.ai_masks_need_update;
                 if loaded.mask_source.is_some() {
@@ -640,6 +666,9 @@ impl CalibRawApp {
                 if let Some(known) = loaded.known_edits {
                     self.persistence.known_edits = known;
                 }
+                if let Some(snapshots) = loaded.snapshots {
+                    self.persistence.snapshots.install(snapshots);
+                }
                 self.install_sidecar_target(
                     loaded.sidecar_target,
                     loaded.document_generation,
@@ -707,9 +736,11 @@ impl CalibRawApp {
 
         let (title, explanation) = match dialog.format {
             UnsupportedFormat::Unknown => (
-                "Unsupported RAW file",
-                "CalibRaw could not decode this file with the available RAW decoders. \
-                 The camera or RAW variant may not be supported yet.",
+                tr("Unsupported RAW file"),
+                tr(
+                    "CalibRaw could not decode this file with the available RAW decoders. \
+                    The camera or RAW variant may not be supported yet.",
+                ),
             ),
             UnsupportedFormat::NikonHighEfficiency => (
                 tr("Nikon HE and HE* not supported"),

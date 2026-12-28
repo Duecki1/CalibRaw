@@ -547,8 +547,13 @@ impl CalibRawApp {
     }
 
     fn report_missing_look_lut(&mut self) {
-        if let Some(look) = &self.develop.look_lut {
-            self.ui.notice = Some(missing_look_lut_notice(look));
+        let Some(look) = &self.develop.look_lut else {
+            return;
+        };
+        let notice = missing_look_lut_notice(look);
+        // A photo opened in the background reported it as it loaded.
+        if !self.ui.error_dialogs.says(&notice) {
+            self.announce(notice);
         }
     }
 

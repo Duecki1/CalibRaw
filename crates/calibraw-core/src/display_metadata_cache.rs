@@ -12,7 +12,7 @@
 use crate::file_ops::write_bytes_atomically;
 use crate::pipeline::RawDisplayMetadata;
 use crate::sidecar::xmp_review::{XmpReview, XmpSidecarName};
-use crate::sidecar::SidecarSummary;
+use crate::sidecar::{version_suffix, SidecarSummary, VirtualCopy};
 use crate::thumbnail_cache::desktop_cache_path_for_raw;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -27,7 +27,7 @@ use std::time::UNIX_EPOCH;
 pub const CACHE_SUFFIX: &str = ".calibraw-folder-metadata.json";
 /// Bump when display-metadata extraction or the stored sidecar summary
 /// changes, so stored values are re-read.
-const CACHE_VERSION: u32 = 4;
+const CACHE_VERSION: u32 = 5;
 const MAX_CACHE_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Identifies one version of a file's contents for cache validation.
@@ -131,6 +131,10 @@ struct CachedEntry {
     shutter_seconds: f32,
     focal_length: f32,
     taken_seconds: u64,
+    camera_make: String,
+    camera_model: String,
+    lens_make: String,
+    lens_model: String,
 }
 
 impl CachedEntry {
@@ -142,6 +146,10 @@ impl CachedEntry {
             shutter_seconds,
             focal_length,
             taken_seconds,
+            camera_make,
+            camera_model,
+            lens_make,
+            lens_model,
         } = metadata;
         // JSON has no non-finite numbers; such values are simply not cached.
         [aperture, iso_speed, shutter_seconds, focal_length]
@@ -155,6 +163,10 @@ impl CachedEntry {
                 shutter_seconds,
                 focal_length,
                 taken_seconds,
+                camera_make,
+                camera_model,
+                lens_make,
+                lens_model,
             })
     }
 
@@ -166,6 +178,10 @@ impl CachedEntry {
             shutter_seconds: self.shutter_seconds,
             focal_length: self.focal_length,
             taken_seconds: self.taken_seconds,
+            camera_make: self.camera_make.clone(),
+            camera_model: self.camera_model.clone(),
+            lens_make: self.lens_make.clone(),
+            lens_model: self.lens_model.clone(),
         }
     }
 }
@@ -200,19 +216,17 @@ impl<T> ScanEntries<T> {
     }
 
     /// Claims the stored entry of `name` for this scan when `valid` accepts
-    /// it. One it rejects is dropped, which sets `changed`.
-    fn claim(
-        &mut self,
-        name: &str,
-        valid: impl FnOnce(&T) -> bool,
-        changed: &mut bool,
-    ) -> Option<&T> {
-        let entry = self.unclaimed.remove(name)?;
-        if !valid(&entry) {
-            *changed = true;
-            return None;
+    /// it. One it rejects is dropped, which sets `changed`. The versions of a
+    /// photo claim the same entry, each when the scan reaches it.
+    fn claim(&mut self, name: &str, valid: impl Fn(&T) -> bool, changed: &mut bool) -> Option<&T> {
+        if let Some(entry) = self.unclaimed.remove(name) {
+            if valid(&entry) {
+                self.current.entry(name.to_owned()).or_insert(entry);
+            } else {
+                *changed = true;
+            }
         }
-        Some(self.current.entry(name.to_owned()).or_insert(entry))
+        self.current.get(name).filter(|entry| valid(entry))
     }
 }
 
@@ -290,27 +304,40 @@ impl FolderDisplayMetadataCache {
         }
     }
 
-    /// Returns the stored summary of the sidecar of `file_name` when the
-    /// sidecar's stamp still matches.
-    pub fn sidecar(&mut self, file_name: &OsStr, stamp: FileStamp) -> Option<SidecarSummary> {
+    /// Returns the stored summary of the sidecar `copy` of `file_name` has,
+    /// or of the photo's own for `None`, when the sidecar's stamp still
+    /// matches.
+    pub fn sidecar(
+        &mut self,
+        file_name: &OsStr,
+        copy: Option<VirtualCopy>,
+        stamp: FileStamp,
+    ) -> Option<SidecarSummary> {
         self.sidecars
             .claim(
-                file_name.to_str()?,
+                &sidecar_key(file_name, copy)?,
                 |entry| entry.stamp == stamp,
                 &mut self.changed,
             )
             .map(|entry| entry.summary.clone())
     }
 
-    /// Records the summary of the sidecar of `file_name`, as of `stamp`.
-    pub fn insert_sidecar(&mut self, file_name: &OsStr, stamp: FileStamp, summary: SidecarSummary) {
-        let Some(name) = file_name.to_str() else {
+    /// Records the summary of the sidecar [`Self::sidecar`] looks up, as of
+    /// `stamp`.
+    pub fn insert_sidecar(
+        &mut self,
+        file_name: &OsStr,
+        copy: Option<VirtualCopy>,
+        stamp: FileStamp,
+        summary: SidecarSummary,
+    ) {
+        let Some(name) = sidecar_key(file_name, copy) else {
             return;
         };
         // A summary holds only values decoded from JSON, which are finite.
         self.sidecars
             .current
-            .insert(name.to_owned(), CachedSidecar { stamp, summary });
+            .insert(name, CachedSidecar { stamp, summary });
         self.changed = true;
     }
 
@@ -323,7 +350,7 @@ impl FolderDisplayMetadataCache {
                 |entry| entry.sources == *sources,
                 &mut self.changed,
             )
-            .map(|entry| entry.review)
+            .map(|entry| entry.review.clone())
     }
 
     /// Records the review the XMP of `file_name` records, read from `sources`.
@@ -370,6 +397,16 @@ impl FolderDisplayMetadataCache {
         self.changed = false;
         Ok(())
     }
+}
+
+/// What a sidecar's summary is stored under: its photo's name, with the marker
+/// of its virtual copy.
+fn sidecar_key(file_name: &OsStr, copy: Option<VirtualCopy>) -> Option<String> {
+    Some(format!(
+        "{}{}",
+        file_name.to_str()?,
+        version_suffix(copy, "")
+    ))
 }
 
 #[derive(Default)]

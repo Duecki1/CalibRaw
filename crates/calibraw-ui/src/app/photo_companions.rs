@@ -24,16 +24,12 @@ impl CalibRawApp {
     /// Copies the open photo's new AI result to where the photo is, without
     /// holding the UI: the file can be large and the folder slow.
     pub(in crate::app) fn publish_open_photo_companion(&mut self, companion: PhotoCompanion) {
-        let Some(SidecarTarget::Android {
-            raw_uri,
-            display_name,
-        }) = self.persistence.sidecar_target.clone()
-        else {
+        let Some(SidecarTarget::Android(photo)) = self.persistence.sidecar_target.clone() else {
             return;
         };
         let platform = Arc::clone(&self.platform);
         let receiver = spawn_ui_worker(&self.egui_ctx, move || {
-            platform.publish_photo_companion(&raw_uri, &display_name, companion)
+            platform.publish_photo_companion(&photo, companion)
         });
         self.android.companion_publishes.push((companion, receiver));
     }

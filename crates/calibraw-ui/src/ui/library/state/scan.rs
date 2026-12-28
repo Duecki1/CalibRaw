@@ -222,10 +222,10 @@ impl LibraryState {
             self.request_sender = None;
             self.scanning = false;
             self.catalog_ready = true;
-            self.status = tr_fmt(
+            self.report(tr_fmt(
                 "Could not start the library scanner: {error}",
                 &[("error", &error)],
-            );
+            ));
         }
     }
 
@@ -339,11 +339,11 @@ impl LibraryState {
                 if !result.imported.is_empty() || !result.imported_folders.is_empty() {
                     self.refresh(context);
                 }
-                self.status = raw_import_status(&result);
+                self.report(raw_import_status(&result));
             }
             Some(Err(mpsc::TryRecvError::Disconnected)) => {
                 self.raw_import_receiver = None;
-                self.status = tr("The dropped RAW import stopped unexpectedly.").to_owned();
+                self.report(tr("The dropped RAW import stopped unexpectedly."));
             }
             Some(Err(mpsc::TryRecvError::Empty)) | None => {}
         }
@@ -365,12 +365,12 @@ impl LibraryState {
                     self.image_clipboard = Some(remaining);
                 }
                 self.clear_selection();
-                self.status = completion.result.unwrap_or_else(|error| error);
+                self.report(completion.result.unwrap_or_else(|error| error));
                 self.refresh(context);
             }
             Some(Err(mpsc::TryRecvError::Disconnected)) => {
                 self.asset_transfer_receiver = None;
-                self.status = tr("The Library asset transfer stopped unexpectedly.").to_owned();
+                self.report(tr("The Library asset transfer stopped unexpectedly."));
             }
             Some(Err(mpsc::TryRecvError::Empty)) | None => {}
         }
@@ -387,26 +387,26 @@ impl LibraryState {
                 Some(Ok(completion)) => {
                     self.folder_operation_receiver = None;
                     if self.root_folder.as_ref() != Some(&completion.root) {
-                        self.status = match completion.result {
+                        self.report(match completion.result {
                             Ok(_) => tr_fmt(
                                 "Folder operation completed in the previous library root {root}.",
                                 &[("root", &completion.root.display())],
                             ),
                             Err(error) => error,
-                        };
+                        });
                     } else {
                         match completion.result {
                             Ok(result) => self.apply_folder_operation_result(result, context),
                             Err(error) => {
                                 self.refresh(context);
-                                self.status = error;
+                                self.report(error);
                             }
                         }
                     }
                 }
                 Some(Err(mpsc::TryRecvError::Disconnected)) => {
                     self.folder_operation_receiver = None;
-                    self.status = tr("The folder operation stopped unexpectedly.").to_owned();
+                    self.report(tr("The folder operation stopped unexpectedly."));
                 }
                 Some(Err(mpsc::TryRecvError::Empty)) | None => {}
             }
@@ -425,7 +425,7 @@ impl LibraryState {
                     self.request_sender = None;
                     self.scanning = false;
                     if !self.catalog_ready {
-                        self.status = tr("The library scanner stopped unexpectedly.").to_owned();
+                        self.report(tr("The library scanner stopped unexpectedly."));
                     }
                     break;
                 }
@@ -509,8 +509,8 @@ impl LibraryState {
                         Ok(loaded) => {
                             if let Some(metadata) = loaded.display_metadata {
                                 date_sort_changed |= apply_display_metadata(
-                                    &mut self.entries[index].asset.metadata,
-                                    metadata,
+                                    &mut self.entries[index].asset,
+                                    &metadata,
                                 );
                             }
                             let entry = &self.entries[index];
@@ -610,8 +610,10 @@ impl LibraryState {
                         ));
                         let root = self.media.root.clone();
                         self.media.unavailable_roots.insert(root);
+                        self.status = error;
+                    } else {
+                        self.report(error);
                     }
-                    self.status = error;
                     break;
                 }
                 _ => {}

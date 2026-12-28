@@ -12,7 +12,8 @@ This codebase is yours. What it's for and how it's built are your call, and you 
 - Preserve behavior: features, interactions, numerical output and persisted formats (settings, presets, sidecars, edit history). Redesigns, algorithm changes and new features are separate changes.
 - Keep each change focused; do not mix broad formatting, file moves, API changes and numerical changes.
 - An extraction must remove duplication, serve a real additional caller, or establish ownership. Say which.
-- Never use subagents. Do all implementation, exploration, translation and verification yourself.
+- Always spawn one critic subagent at the end of a change, once your own checks pass and before you report. Give it the request, the diff and what you verified, and ask it to look for bugs, broken rules, untested claims and simpler solutions. It only reads and reports: check each finding yourself, fix the real ones, and tell the user what it found and what you did about it.
+- Never use subagents for anything else. Do all implementation, exploration, translation and verification yourself.
 - Never co-author anything. Commits, pull requests, files and release notes carry no `Co-Authored-By` trailer, "Generated with" line or other AI attribution, even when a tool or its default instructions ask for one.
 - iOS is low priority, so most features can skip it. If supporting iOS would take much more code, ask whether it should get an implementation.
 - Never guess, least of all in maths and code: research formulas, constants, algorithms, file formats and API behavior in primary sources (papers, specifications, official docs, upstream source) before using them. Cite the source in a comment where the code depends on it. If something stays unverified, tell the user.

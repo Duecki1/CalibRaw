@@ -1,5 +1,7 @@
 use super::*;
+use crate::app::camera_match::MatchSource;
 use crate::i18n::{tr, tr_fmt};
+use crate::photo_label::version_name;
 use crate::pipeline::camera_look::CameraMatch;
 use crate::pipeline::CardSwitch;
 use crate::pipeline::FilmSettlement;
@@ -7,8 +9,7 @@ use crate::pipeline::FilmSettlement;
 use super::batch_edits::unreadable_edits_failure;
 use super::export::{ai_denoise_phase, run_export_item};
 use crate::platform::ExportPublishResult;
-use crate::sidecar::{LensSource, SidecarTarget};
-use crate::ui::library::LibraryLocator;
+use crate::sidecar::{LensSource, LibraryPhoto, PhotoFile, SidecarTarget};
 
 pub(in crate::app) fn batch_export_overall_fraction(
     completed: usize,
@@ -169,7 +170,7 @@ pub(super) fn spawn_desktop_library_batch_export(
                             None,
                             Some(tr_fmt(
                                 "{source}: {error}",
-                                &[("source", &job.source.display()), ("error", &error)],
+                                &[("source", &job.label()), ("error", &error)],
                             )),
                         ),
                     };
@@ -247,10 +248,7 @@ fn prepare_desktop_library_export_item(
             // The check before the batch could still read a sidecar the
             // person was not asked about.
             if !without_edits.contains(&job.sidecar_target()) {
-                return Err(unreadable_edits_failure(
-                    &job.source.display().to_string(),
-                    &error.to_string(),
-                ));
+                return Err(unreadable_edits_failure(&job.label(), &error.to_string()));
             }
             let requested =
                 CameraProfileChoice::from_saved(last_camera_profile, camera_profile_folder);
@@ -263,7 +261,7 @@ fn prepare_desktop_library_export_item(
             .write()
             .map_err(|_| tr("RAW decode gate was poisoned").to_owned())?;
         load_raw_file_with_profile_selection(
-            &job.source,
+            job.source.path(),
             camera_profile_mode,
             camera_profile_folder,
             &requested_camera_profile,
@@ -272,10 +270,7 @@ fn prepare_desktop_library_export_item(
         .map_err(|error| {
             tr_fmt(
                 "{source}: RAW decode failed: {error}",
-                &[
-                    ("source", &job.source.display()),
-                    ("error", &format!("{error:#}")),
-                ],
+                &[("source", &job.label()), ("error", &format!("{error:#}"))],
             )
         })?
     };
@@ -300,7 +295,7 @@ fn prepare_desktop_library_export_item(
             }
             log::warn!(
                 "exporting {} without its automatic lens correction, which failed: {error:#}",
-                job.source.display()
+                job.label()
             );
             edits.lens.enabled = false;
             SourceCorrections {
@@ -312,10 +307,7 @@ fn prepare_desktop_library_export_item(
         .map_err(|error| {
             tr_fmt(
                 "{source}: lens correction failed: {error}",
-                &[
-                    ("source", &job.source.display()),
-                    ("error", &format!("{error:#}")),
-                ],
+                &[("source", &job.label()), ("error", &format!("{error:#}"))],
             )
         })?;
     // A film negative the Library marked exports as its estimate, as opening
@@ -325,13 +317,18 @@ fn prepare_desktop_library_export_item(
     {
         return Err(tr_fmt(
             "{source}: no film negative was found to invert",
-            &[("source", &job.source.display())],
+            &[("source", &job.label())],
         ));
     }
     // A pending Camera match is fitted as opening the photo would fit it.
     if edits.camera_match.is_pending() && edits.exposure.card_on(CardSwitch::CameraMatch) {
         let fit = crate::app::camera_match::camera_match_applies(&raw, &edits.exposure)
-            .then(|| crate::app::camera_match::read_camera_preview(&job.source))
+            .then(|| {
+                crate::app::camera_match::match_preview(edits.camera_match.reference(), || {
+                    crate::app::camera_match::read_camera_preview(job.source.path())
+                })
+                .ok()
+            })
             .flatten()
             .map(|preview| {
                 crate::app::camera_match::run_open_photo_fit(
@@ -340,10 +337,11 @@ fn prepare_desktop_library_export_item(
                     &raw,
                     &edits.exposure,
                     &preview,
+                    MatchSource::of(edits.camera_match.reference()),
                     None,
                 )
             });
-        let label = job.source.display().to_string();
+        let label = job.label();
         edits.camera_match = crate::app::camera_match::settle_pending_camera_match(
             std::mem::take(&mut edits.camera_match),
             fit,
@@ -366,7 +364,7 @@ fn prepare_desktop_library_export_item(
         .map_err(|error| {
             tr_fmt(
                 "{source}: {error}",
-                &[("source", &job.source.display()), ("error", &error)],
+                &[("source", &job.label()), ("error", &error)],
             )
         })?;
     let look = crate::luts::ResolvedLook::of_edit(
@@ -398,10 +396,7 @@ fn prepare_desktop_library_export_item(
         .map_err(|error| {
             tr_fmt(
                 "{source}: range-mask source setup failed: {error}",
-                &[
-                    ("source", &job.source.display()),
-                    ("error", &format!("{error:#}")),
-                ],
+                &[("source", &job.label()), ("error", &format!("{error:#}"))],
             )
         })?;
         reconstruct_canonical_mask_source(
@@ -416,7 +411,7 @@ fn prepare_desktop_library_export_item(
         .map_err(|error| {
             tr_fmt(
                 "{source}: {error}",
-                &[("source", &job.source.display()), ("error", &error)],
+                &[("source", &job.label()), ("error", &error)],
             )
         })?;
     }
@@ -432,6 +427,7 @@ fn prepare_desktop_library_export_item(
 
     let source_file_name = job
         .source
+        .path()
         .file_name()
         .and_then(|name| name.to_str())
         .map(str::to_owned);
@@ -441,7 +437,7 @@ fn prepare_desktop_library_export_item(
         crate::sidecar::load_photo_review(&job.source).unwrap_or_else(|error| {
             log::warn!(
                 "could not read the rating of {} for its export: {error}",
-                job.source.display()
+                job.label()
             );
             crate::sidecar::PhotoReview::default()
         })
@@ -515,7 +511,7 @@ impl CalibRawApp {
 
     pub(crate) fn start_android_library_exports(
         &mut self,
-        targets: Vec<AndroidLibraryExportTarget>,
+        targets: Vec<LibraryPhoto>,
         settings: ExportSettings,
         format: ExportFormat,
         export_override: ExportOverride,
@@ -537,10 +533,7 @@ impl CalibRawApp {
 
     /// Whether a media-library batch of `targets` can start now; tells why
     /// not when an export is running or waits for its folder.
-    fn android_library_exports_can_start(
-        &mut self,
-        targets: &[AndroidLibraryExportTarget],
-    ) -> bool {
+    fn android_library_exports_can_start(&mut self, targets: &[LibraryPhoto]) -> bool {
         let busy = self.export.task.is_some() || self.export.folder_request.is_some();
         if busy {
             self.report_error(
@@ -555,7 +548,7 @@ impl CalibRawApp {
     /// `location` says.
     pub(super) fn start_android_library_exports_to(
         &mut self,
-        targets: Vec<AndroidLibraryExportTarget>,
+        targets: Vec<LibraryPhoto>,
         settings: ExportSettings,
         format: ExportFormat,
         export_override: ExportOverride,
@@ -566,7 +559,8 @@ impl CalibRawApp {
         }
         let photos = targets
             .iter()
-            .map(AndroidLibraryExportTarget::sidecar_target)
+            .cloned()
+            .map(SidecarTarget::Android)
             .collect();
         let pending = targets
             .into_iter()
@@ -646,27 +640,20 @@ impl CalibRawApp {
                 return;
             };
 
-            let picture = self.library.photo_thumbnail(
-                &LibraryLocator::Android {
-                    uri: target.uri.clone(),
-                },
-                &self.egui_ctx,
-            );
+            let picture = self
+                .library
+                .photo_thumbnail(&SidecarTarget::Android(target.clone()), &self.egui_ctx);
+            let display_name = version_name(&target.display_name, target.copy);
             if let Some(task) = self.export.task.as_mut() {
                 task.phase = tr_fmt(
                     "Opening {display_name}…",
-                    &[("display_name", &target.display_name())],
+                    &[("display_name", &display_name)],
                 );
                 task.begin_photo(picture);
             }
-            let display_name = target.display_name().to_owned();
-            match self
-                .platform
-                .open_library_document(&target.uri, &display_name)
-            {
+            match self.request_library_document(&target) {
                 Ok(()) => {
                     self.export.android_batch_load_pending = true;
-                    self.android.picker_pending = true;
                     self.ui.notice = None;
                     self.ui.status = tr_fmt(
                         "Opening {display_name}…",
@@ -715,7 +702,7 @@ impl CalibRawApp {
         }
 
         if !success {
-            let name = current.display_name().to_owned();
+            let name = version_name(&current.display_name, current.copy);
             if let Some(batch) = self.export.batch.as_mut() {
                 if !batch.cancel_requested {
                     batch
@@ -732,18 +719,15 @@ impl CalibRawApp {
         let format = batch.format;
         let settings = batch.settings.clone();
         let export_override = batch.export_override.clone();
-        let display_name = current.display_name().to_owned();
-        let (folder, elsewhere) = self.resolve_publish_folder(
-            &batch.location,
-            Some((current.uri.as_str(), current.display_name())),
-        );
+        let display_name = version_name(&current.display_name, current.copy);
+        let original_name = super::export::export_source_stem(None, Some(&current.display_name));
+        let (folder, elsewhere) = self.resolve_publish_folder(&batch.location, Some(current));
         if let Some(batch) = self.export.batch.as_mut() {
             batch.current_elsewhere = elsewhere;
             batch.current_beside_photo =
                 matches!(folder, crate::platform::PublishFolder::BesidePhoto { .. });
         }
         self.export.settings = settings;
-        let original_name = super::export::export_source_stem(None, Some(&display_name));
         let Some(raw) = self.develop.loaded_raw.as_deref() else {
             self.complete_android_library_batch_export_item(Err(tr_fmt(
                 "{display_name}: loaded photo data is unavailable",
@@ -1013,7 +997,7 @@ impl CalibRawApp {
         } else if !batch.saved_elsewhere.is_empty() {
             self.report_error(ErrorKind::ExportElsewhere, message);
         } else {
-            self.ui.notice = Some(message);
+            self.announce(message);
         }
         self.export.task = None;
         if batch.location != TaskLocation::CalibRawFolder && succeeded > batch.saved_elsewhere.len()
@@ -1025,7 +1009,7 @@ impl CalibRawApp {
 
     pub(crate) fn start_library_exports(
         &mut self,
-        jobs: Vec<(PathBuf, LibraryExportDestination)>,
+        jobs: Vec<(PhotoFile, LibraryExportDestination)>,
         settings: ExportSettings,
         format: ExportFormat,
         export_override: ExportOverride,
@@ -1050,7 +1034,7 @@ impl CalibRawApp {
     /// it is saved.
     pub(in crate::app) fn start_library_export_jobs(
         &mut self,
-        jobs: Vec<(PathBuf, LibraryExportDestination)>,
+        jobs: Vec<(PhotoFile, LibraryExportDestination)>,
         settings: LibraryExportSettings,
         format: ExportFormat,
         export_override: ExportOverride,
@@ -1173,7 +1157,7 @@ impl CalibRawApp {
             }
             match result {
                 ExportPublishResult::Published(published) => {
-                    self.ui.notice = Some(tr_fmt(
+                    self.announce(tr_fmt(
                         "Exported to {location}",
                         &[("location", &published.location)],
                     ));
@@ -1184,7 +1168,7 @@ impl CalibRawApp {
                     }
                 }
                 ExportPublishResult::PublishedInstead { published, reason } => {
-                    self.ui.notice = Some(tr_fmt(
+                    self.announce(tr_fmt(
                         "Exported to {location}",
                         &[("location", &published.location)],
                     ));
@@ -1223,10 +1207,9 @@ impl CalibRawApp {
         for event in events {
             match event {
                 LibraryBatchExportEvent::Started { job } => {
-                    let picture = self.library.photo_thumbnail(
-                        &LibraryLocator::Desktop(job.source.clone()),
-                        &self.egui_ctx,
-                    );
+                    let picture = self
+                        .library
+                        .photo_thumbnail(&job.sidecar_target(), &self.egui_ctx);
                     if let Some(batch) = self.export.batch.as_mut() {
                         batch.current = Some(LibraryBatchExportJob::File(job));
                     }

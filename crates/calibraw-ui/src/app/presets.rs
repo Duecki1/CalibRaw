@@ -35,6 +35,10 @@ pub(crate) struct PresetState {
     pub(crate) hover: PresetHoverPreview,
     /// The group's name and its position, for selection after a removal.
     pub(crate) panel_group: Option<(String, usize)>,
+    /// Groups that unfold when the panel next lists them: one at start, then
+    /// those that got a preset or were just made or renamed. All others start
+    /// folded.
+    pub(crate) reveal_groups: Vec<String>,
     /// The last preset successfully applied to this open document.
     panel_preset: Option<(PathBuf, u64)>,
     /// The preset applied last, whose amount may still change.
@@ -57,6 +61,14 @@ impl PresetState {
         if let Err(error) = state.reload() {
             log::warn!("could not read presets: {error}");
         }
+        // The first group with a preset; both lists are sorted by group.
+        let first = state
+            .presets
+            .first()
+            .map(|stored| stored.preset.group())
+            .or(state.groups.first().map(String::as_str))
+            .map(str::to_owned);
+        state.reveal_groups.extend(first);
         state
     }
 
@@ -264,8 +276,9 @@ impl CalibRawApp {
             return;
         };
         match self.save_preset_editor(&editor) {
-            Ok(message) => {
+            Ok((message, group)) => {
                 self.ui.notice = Some(message);
+                self.presets.reveal_groups.push(group);
                 if let Err(error) = self.presets.reload() {
                     self.report_error(ErrorKind::Presets, error);
                 }
@@ -279,7 +292,8 @@ impl CalibRawApp {
         }
     }
 
-    fn save_preset_editor(&self, editor: &PresetEditor) -> Result<String, String> {
+    /// Returns what it did and the group the preset is in.
+    fn save_preset_editor(&self, editor: &PresetEditor) -> Result<(String, String), String> {
         let folder = self.presets.folder()?;
         match &editor.mode {
             PresetEditorMode::Create { edits } => {
@@ -298,9 +312,9 @@ impl CalibRawApp {
                         crate::presets::write_preset_file(&path, &preset).map_err(|error| {
                             tr_fmt("Could not save the preset: {error}", &[("error", &error)])
                         })?;
-                        Ok(tr_fmt(
-                            "Replaced preset “{name}”.",
-                            &[("name", &preset.name())],
+                        Ok((
+                            tr_fmt("Replaced preset “{name}”.", &[("name", &preset.name())]),
+                            preset.group().to_owned(),
                         ))
                     }
                     None => {
@@ -311,9 +325,9 @@ impl CalibRawApp {
                         crate::presets::save_new_preset(folder, &preset).map_err(|error| {
                             tr_fmt("Could not save the preset: {error}", &[("error", &error)])
                         })?;
-                        Ok(tr_fmt(
-                            "Saved preset “{name}”.",
-                            &[("name", &preset.name())],
+                        Ok((
+                            tr_fmt("Saved preset “{name}”.", &[("name", &preset.name())]),
+                            preset.group().to_owned(),
                         ))
                     }
                 }
@@ -338,9 +352,9 @@ impl CalibRawApp {
                 crate::presets::write_preset_file(path, &preset).map_err(|error| {
                     tr_fmt("Could not rename the preset: {error}", &[("error", &error)])
                 })?;
-                Ok(tr_fmt(
-                    "Renamed preset to “{name}”.",
-                    &[("name", &preset.name())],
+                Ok((
+                    tr_fmt("Renamed preset to “{name}”.", &[("name", &preset.name())]),
+                    preset.group().to_owned(),
                 ))
             }
         }
@@ -388,7 +402,9 @@ impl CalibRawApp {
             }
         };
         match &dialog.mode {
-            GroupDialogMode::Create => self.presets.panel_group = Some((name.clone(), 0)),
+            GroupDialogMode::Create => {
+                self.presets.panel_group = Some((name.clone(), 0));
+            }
             GroupDialogMode::Rename { group } => {
                 if let Some((selected, _)) = &mut self.presets.panel_group {
                     if group.to_lowercase() == selected.to_lowercase() {
@@ -397,6 +413,7 @@ impl CalibRawApp {
                 }
             }
         }
+        self.presets.reveal_groups.push(name.clone());
         if let Some(editor) = self.presets.editor.as_mut() {
             let follows = match &dialog.mode {
                 GroupDialogMode::Create => true,
@@ -424,7 +441,12 @@ impl CalibRawApp {
         });
         match result {
             Ok(()) => {
-                self.ui.notice = Some(tr_fmt("Deleted group “{group}”.", &[("group", &group)]))
+                self.ui.notice = Some(tr_fmt("Deleted group “{group}”.", &[("group", &group)]));
+                if presets == crate::presets::DeletedGroupPresets::MoveToDefaultGroup {
+                    self.presets
+                        .reveal_groups
+                        .push(crate::presets::DEFAULT_PRESET_GROUP.to_owned());
+                }
             }
             Err(error) => self.report_error(
                 ErrorKind::Presets,
@@ -518,11 +540,11 @@ impl CalibRawApp {
     /// Applies a preset to the open photo as one undoable edit.
     pub(crate) fn apply_preset_to_current(&mut self, path: &Path, frame: &eframe::Frame) {
         let Some(preset) = self.presets.get(path).cloned() else {
-            self.ui.notice = Some(tr("That preset no longer exists.").to_owned());
+            self.announce(tr("That preset no longer exists.").to_owned());
             return;
         };
         if self.develop.running_load.is_some() {
-            self.ui.notice = Some(tr("Wait for the current photo to finish opening.").to_owned());
+            self.announce(tr("Wait for the current photo to finish opening.").to_owned());
             return;
         }
         self.end_preset_hover_preview_for(path);
@@ -538,10 +560,15 @@ impl CalibRawApp {
             self.presets.panel_preset =
                 Some((path.to_owned(), self.persistence.document_generation));
         }
-        self.ui.notice = Some(match result {
-            Ok(_) => tr_fmt("Applied preset “{name}”.", &[("name", &preset.name())]),
-            Err(error) => error,
-        });
+        match result {
+            Ok(_) => {
+                self.ui.notice = Some(tr_fmt(
+                    "Applied preset “{name}”.",
+                    &[("name", &preset.name())],
+                ));
+            }
+            Err(error) => self.announce(error),
+        }
     }
 
     pub(crate) fn export_preset(&mut self, path: &Path) {
@@ -579,7 +606,7 @@ impl CalibRawApp {
         };
         match crate::presets::export_preset_file(path, &destination, &preset) {
             Ok(()) => {
-                self.ui.notice = Some(tr_fmt(
+                self.announce(tr_fmt(
                     "Exported preset “{name}” to {destination}.",
                     &[
                         ("name", &preset.name()),

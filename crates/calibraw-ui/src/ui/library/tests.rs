@@ -2,7 +2,7 @@ use super::*;
 use std::path::PathBuf;
 
 fn test_asset(path: impl Into<PathBuf>) -> LibraryAsset {
-    LibraryAsset::from_desktop_path(path.into(), 42, 123, Some([6000, 4000]))
+    LibraryAsset::from_desktop_photo(PhotoFile::original(path), 42, 123, Some([6000, 4000]))
 }
 
 #[test]

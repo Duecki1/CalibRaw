@@ -51,7 +51,8 @@ const FINISH_PROTECT: u32 = 8u;
 @group(0) @binding(3) var<storage, read> overlay: array<vec4<f32>>;
 // The finished rows' packed samples, alpha opaque, row by row.
 @group(0) @binding(4) var<storage, read_write> finished: array<u32>;
-// Set to 1 when a finished pixel is not finite, which the CPU reports as an error.
+// Set to 1 when a finished pixel is not finite; the CPU then finishes the rows from this
+// band on (`render_geometry_output`).
 @group(0) @binding(5) var<storage, read_write> status: atomic<u32>;
 // Per pixel of the finished rows: how much of it the sharpening leaves alone, 0 to 1
 // (`GraphicsProtection` in export/graphics_protection.rs).

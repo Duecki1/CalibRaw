@@ -1,5 +1,6 @@
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::{LoadedRaw, RawDisplayMetadata};
+use crate::sidecar::PhotoFile;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -169,10 +170,11 @@ pub(crate) fn free_carousel_stem(
     candidate
 }
 
-pub(crate) fn edited_time_for_path(path: &Path) -> Option<SystemTime> {
-    std::fs::metadata(crate::sidecar::sidecar_path_for_raw(path))
+/// When `photo` was edited last, or its file's date while it has no edits.
+pub(crate) fn edited_time(photo: &PhotoFile) -> Option<SystemTime> {
+    std::fs::metadata(crate::sidecar::sidecar_path_for_raw(photo))
         .and_then(|metadata| metadata.modified())
-        .or_else(|_| std::fs::metadata(path).and_then(|metadata| metadata.modified()))
+        .or_else(|_| std::fs::metadata(photo.path()).and_then(|metadata| metadata.modified()))
         .ok()
 }
 

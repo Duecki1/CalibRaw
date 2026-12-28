@@ -31,24 +31,25 @@ impl CalibRawApp {
             return;
         };
         let mut close = false;
-        moduwu_design::Dialog::new("onnx-runtime-restart", "Restart required").show_with_footer(
-            ctx,
-            |ui| {
-                ui.label(&message);
-            },
-            |ui| {
-                close |= moduwu_design::primary_action_button(ui, tr("OK")).clicked();
-                if !close
-                    && moduwu_design::dialog_keyboard_action(
-                        ui,
-                        moduwu_design::DialogKeyboard::CLOSE_ONLY,
-                        false,
-                    ) == moduwu_design::DialogAction::Cancel
-                {
-                    close = true;
-                }
-            },
-        );
+        moduwu_design::Dialog::new("onnx-runtime-restart", tr("Restart required"))
+            .show_with_footer(
+                ctx,
+                |ui| {
+                    ui.label(&message);
+                },
+                |ui| {
+                    close |= moduwu_design::primary_action_button(ui, tr("OK")).clicked();
+                    if !close
+                        && moduwu_design::dialog_keyboard_action(
+                            ui,
+                            moduwu_design::DialogKeyboard::CLOSE_ONLY,
+                            false,
+                        ) == moduwu_design::DialogAction::Cancel
+                    {
+                        close = true;
+                    }
+                },
+            );
         if close {
             self.ui.runtime_restart_prompt = None;
         }
@@ -199,16 +200,10 @@ impl CalibRawApp {
         self.platform.model_root()
     }
 
-    /// The models the staged object job needs: the object-mask quality's,
-    /// except for Remove's parts, which only outline what to remove and
-    /// always use Low.
-    pub(in crate::app) fn object_models(&self) -> calibraw_ai::models::object::ObjectModels {
-        use calibraw_ai::models::object::{ObjectMaskQuality, ObjectModels};
-        let quality = match self.ai.object_pending_target {
-            Some(ObjectTarget::RemoveDraft { .. }) => ObjectMaskQuality::Low,
-            Some(ObjectTarget::Edit(_)) | None => self.ai.object_mask_quality,
-        };
-        ObjectModels::new(quality, &self.ai_model_root())
+    /// The models every object selection made now needs, in a mask, the
+    /// subject refinement or Remove: the object-mask quality's.
+    pub(in crate::app) fn object_models(&self) -> ObjectModels {
+        ObjectModels::new(self.ai.object_mask_quality, &self.ai_model_root())
     }
 
     /// What people masks made now are made from: the people-mask quality on

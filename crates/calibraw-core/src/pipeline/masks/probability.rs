@@ -62,7 +62,7 @@ fn step_from_row(row: &mut [f32], neighbour: &[f32]) {
 
 /// Raster pixels that a Grow of `grow` moves an edge, inwards when negative, on a
 /// raster with a shorter edge of `short_edge` pixels.
-pub(super) fn mask_grow_radius(short_edge: f32, grow: f32) -> f32 {
+pub(in crate::pipeline) fn mask_grow_radius(short_edge: f32, grow: f32) -> f32 {
     grow * short_edge * 0.05
 }
 

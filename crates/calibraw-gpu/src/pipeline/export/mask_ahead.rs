@@ -389,7 +389,7 @@ impl MaskAhead {
 
     /// Uploads the atlas layers of tile `index`, at `region`, a render of `params` reads
     /// ([`GpuParams::reads_mask_layer`]), then has those of `next`, the tile uploaded after this
-    /// one, made ready. Every layer holds what [`upload_mask_atlas`] would upload.
+    /// one, made ready. Every layer holds what rasterizing it for this tile alone gives.
     pub(super) fn upload(
         &mut self,
         inputs: MaskUpload<'_>,

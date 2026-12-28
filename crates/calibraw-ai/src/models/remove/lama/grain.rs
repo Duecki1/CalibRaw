@@ -97,7 +97,7 @@ impl Grain {
                         peak,
                         luma: luma_sum / (block * block) as f32,
                         coherence: orientation_coherence(&residual, width, left, top),
-                        distance: rect_distance(global, fill),
+                        distance: global.gap(fill),
                     });
                 }
                 row_candidates
@@ -254,16 +254,6 @@ fn channel_magnitude(value: [f32; 3]) -> f32 {
     value
         .iter()
         .fold(0.0f32, |max, channel| max.max(channel.abs()))
-}
-
-/// Gap in native pixels between two rectangles; zero when they touch.
-fn rect_distance(a: NativeRect, b: NativeRect) -> u32 {
-    let gap = |start_a: u32, end_a: u32, start_b: u32, end_b: u32| {
-        start_b
-            .saturating_sub(end_a)
-            .max(start_a.saturating_sub(end_b))
-    };
-    gap(a.x, a.right(), b.x, b.right()).max(gap(a.y, a.bottom(), b.y, b.bottom()))
 }
 
 pub(super) fn luma(rgb: [f32; 3]) -> f32 {

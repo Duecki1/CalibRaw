@@ -8,10 +8,11 @@ use crate::pipeline::{
 };
 use crate::pipeline::{ExportFormat, ExportSettings, RawThumbnail};
 use crate::platform::{Platform, PlatformCaps};
+use crate::sidecar::{LibraryPhoto, PhotoFile, SidecarTarget, VirtualCopy};
 use crate::ui::components::lut_browser::LutBrowser;
 use eframe::egui::{self, Align2, Color32, FontId, Sense, Stroke, StrokeKind, Ui};
 use std::cmp::Ordering as CmpOrdering;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::fs::OpenOptions;
@@ -46,9 +47,9 @@ mod thumbnails;
 mod view;
 use hover::thumbnail_hover_overlay;
 pub(crate) use review::{
-    current_photo_asset, paint_review_badge, show_current_photo_review,
-    show_current_photo_review_row, show_review_feedback, shown_document_id, take_review_key,
-    ReviewChange, ReviewFeedback,
+    color_label_name, current_photo_asset, paint_label_strip, paint_review_badge,
+    show_current_photo_review, show_current_photo_review_row, show_review_feedback,
+    shown_document_id, take_review_key, ReviewChange, ReviewFeedback,
 };
 pub(crate) use state::ReviewSave;
 
@@ -78,11 +79,11 @@ pub(crate) use actions::{
     apply_library_action, show_current_photo_adjustment_actions, show_library_action_overlays,
     LibraryAction,
 };
-pub(crate) use adjustments::{apply_imported_edit, show_develop_adjustment_feedback};
+pub(crate) use adjustments::apply_imported_edit;
 pub(crate) use badges::{paint_glyph_badge, BadgeSlots, Corner, BADGE_EDGE, MIN_BADGE_TILE_WIDTH};
 pub(crate) use catalog::thumbnail_cover_uv;
 pub(crate) use companions::{
-    paint_edit_badge, paint_format_badge, rendered_format_label, EditBadge,
+    paint_copy_badge, paint_edit_badge, paint_format_badge, rendered_format_label, EditBadge,
 };
 pub(crate) use merge::{MergeKind, MergeOutcome};
 pub(crate) use thumbnails::{load_desktop_cached_thumbnail, load_reference_preview};
@@ -361,27 +362,25 @@ pub(crate) fn maximum_thumbnail_worker_count() -> usize {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum LibraryAssetId {
-    /// A photo in a folder, by path.
-    Desktop(PathBuf),
-    /// A photo in the media library, by content URI.
-    Android(String),
+    /// A photo in a folder, or a virtual copy of one.
+    Desktop(PhotoFile),
+    /// A photo in the media library, by content URI, or a virtual copy of one.
+    Android {
+        raw_uri: String,
+        copy: Option<VirtualCopy>,
+    },
 }
 
-impl From<&crate::sidecar::SidecarTarget> for LibraryAssetId {
-    fn from(target: &crate::sidecar::SidecarTarget) -> Self {
+impl From<&SidecarTarget> for LibraryAssetId {
+    fn from(target: &SidecarTarget) -> Self {
         match target {
-            crate::sidecar::SidecarTarget::Desktop { raw_path } => Self::Desktop(raw_path.clone()),
-            crate::sidecar::SidecarTarget::Android { raw_uri, .. } => {
-                Self::Android(raw_uri.clone())
-            }
+            SidecarTarget::Desktop(photo) => Self::Desktop(photo.clone()),
+            SidecarTarget::Android(photo) => Self::Android {
+                raw_uri: photo.raw_uri.clone(),
+                copy: photo.copy,
+            },
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum LibraryLocator {
-    Desktop(PathBuf),
-    Android { uri: String },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -392,62 +391,55 @@ pub(crate) struct LibraryAssetMetadata {
     pub(crate) edited: bool,
     pub(crate) bytes: u64,
     pub(crate) dimensions_hint: Option<[u32; 2]>,
-    /// Capture settings read from folder photos; zero for media-library photos.
+    /// Capture settings, zero until they have been read or when the file does
+    /// not record them. The media library filters by them but does not show
+    /// them ([`LibraryAsset::shows_capture_settings`]).
     pub(crate) iso_speed: f32,
     pub(crate) shutter_seconds: f32,
     pub(crate) focal_length: f32,
     pub(crate) aperture: f32,
     pub(crate) modified_seconds: u64,
-    /// When the photo was taken, in seconds since the Unix epoch: 0 until its
-    /// capture settings have been read, or when the file carries no readable
-    /// date. The newest/oldest library sorts order by this, falling back to
-    /// `modified_seconds`; media-library documents stay on their file date.
+    /// When the photo was taken, in seconds since the Unix epoch as if the
+    /// camera's clock showed UTC: 0 until its capture settings have been read,
+    /// or when the file carries no readable date.
     pub(crate) taken_seconds: u64,
+    /// The camera and lens, named as the Info panel names them; `None` until
+    /// they have been read or when the file names none.
+    camera: Option<String>,
+    lens: Option<String>,
 }
 
-impl LibraryAssetMetadata {
-    /// What the newest/oldest sorts order this photo by: the date it was taken
-    /// when that has been read, otherwise the file's own date. A photo can move
-    /// in those orders once its capture date arrives, since a folder scan only
-    /// knows file dates.
-    pub(crate) fn date_order_seconds(&self) -> u64 {
-        if self.taken_seconds == 0 {
-            self.modified_seconds
-        } else {
-            self.taken_seconds
-        }
-    }
-}
-
+/// One set of a photo's edits, as the library lists it: the photo with its own
+/// or a virtual copy.
 #[derive(Clone, Debug)]
 pub(crate) struct LibraryAsset {
     pub(crate) id: LibraryAssetId,
+    /// The photo's file name and path, which its virtual copies share.
     pub(crate) display_name: String,
     pub(crate) display_path: String,
-    pub(crate) locator: LibraryLocator,
+    pub(crate) locator: SidecarTarget,
     pub(crate) metadata: LibraryAssetMetadata,
 }
 
 impl LibraryAsset {
-    pub(crate) fn from_desktop_path(
-        path: PathBuf,
+    pub(crate) fn from_desktop_photo(
+        photo: PhotoFile,
         bytes: u64,
         modified_seconds: u64,
         dimensions_hint: Option<[u32; 2]>,
     ) -> Self {
-        let display_name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.display().to_string());
-        let sidecar = crate::sidecar::load_sidecar_metadata(&path).unwrap_or_else(|error| {
+        let path = photo.path();
+        let sidecar = crate::sidecar::load_sidecar_metadata(&photo).unwrap_or_else(|error| {
             log::warn!("Could not read review for {}: {error}", path.display());
             crate::sidecar::SidecarMetadata::default()
         });
+        let display_path = path.display().to_string();
+        let locator = SidecarTarget::Desktop(photo);
         Self {
-            id: LibraryAssetId::Desktop(path.clone()),
-            display_path: path.display().to_string(),
-            display_name,
-            locator: LibraryLocator::Desktop(path),
+            id: LibraryAssetId::from(&locator),
+            display_name: locator.file_name().into_owned(),
+            display_path,
+            locator,
             metadata: LibraryAssetMetadata {
                 review: sidecar.review,
                 edited: sidecar.edited,
@@ -459,16 +451,23 @@ impl LibraryAsset {
                 aperture: 0.0,
                 modified_seconds,
                 taken_seconds: 0,
+                camera: None,
+                lens: None,
             },
         }
     }
 
     pub(crate) fn from_android_document(document: crate::platform::LibraryDocument) -> Self {
+        let locator = SidecarTarget::Android(LibraryPhoto {
+            raw_uri: document.uri,
+            display_name: document.display_name.clone(),
+            copy: document.copy,
+        });
         Self {
-            id: LibraryAssetId::Android(document.uri.clone()),
+            id: LibraryAssetId::from(&locator),
             display_name: document.display_name,
             display_path: document.display_path,
-            locator: LibraryLocator::Android { uri: document.uri },
+            locator,
             metadata: LibraryAssetMetadata {
                 review: crate::sidecar::PhotoReview::default(),
                 edited: false,
@@ -480,22 +479,51 @@ impl LibraryAsset {
                 aperture: 0.0,
                 modified_seconds: document.modified_seconds,
                 taken_seconds: 0,
+                camera: None,
+                lens: None,
             },
         }
     }
 
+    /// Whether the library shows the photo's capture settings and sorts it by
+    /// the date it was taken. Media-library photos show none and stay on their
+    /// file date.
+    fn shows_capture_settings(&self) -> bool {
+        match self.locator {
+            SidecarTarget::Desktop(_) => true,
+            SidecarTarget::Android(_) => false,
+        }
+    }
+
+    /// What the newest/oldest sorts order this photo by: the date it was taken
+    /// when that has been read, otherwise the file's own date. A photo can move
+    /// in those orders once its capture date arrives, since a folder scan only
+    /// knows file dates.
+    fn date_order_seconds(&self) -> u64 {
+        match self.metadata.taken_seconds {
+            taken if taken != 0 && self.shows_capture_settings() => taken,
+            _ => self.metadata.modified_seconds,
+        }
+    }
+
+    /// The photo file, which its virtual copies share.
     pub(crate) fn desktop_path(&self) -> Option<&Path> {
         match &self.locator {
-            LibraryLocator::Desktop(path) => Some(path.as_path()),
-            LibraryLocator::Android { .. } => None,
+            SidecarTarget::Desktop(photo) => Some(photo.path()),
+            SidecarTarget::Android(_) => None,
         }
     }
 
     pub(crate) fn android_uri(&self) -> Option<&str> {
         match &self.locator {
-            LibraryLocator::Desktop(_) => None,
-            LibraryLocator::Android { uri } => Some(uri.as_str()),
+            SidecarTarget::Desktop(_) => None,
+            SidecarTarget::Android(photo) => Some(photo.raw_uri.as_str()),
         }
+    }
+
+    /// The virtual copy, or `None` for the photo with its own edits.
+    pub(crate) const fn virtual_copy(&self) -> Option<VirtualCopy> {
+        self.locator.copy()
     }
 }
 
@@ -818,6 +846,13 @@ struct LibraryAdjustmentPasteDialog {
 
 /// Folder photos the system trash refused during a confirmed delete, offered
 /// for permanent deletion.
+struct LibraryDeleteConfirmation {
+    /// The photos and virtual copies to delete, each named once.
+    assets: Vec<LibraryAsset>,
+    /// How many virtual copies the deleted photos take with them.
+    lost_copies: usize,
+}
+
 struct LibraryPermanentDeleteConfirmation {
     /// Each refused photo with the trash error, which the dialog shows.
     refused: Vec<(LibraryAsset, String)>,
@@ -827,6 +862,8 @@ struct LibraryPermanentDeleteConfirmation {
     recycled: usize,
     /// Photos that failed for other reasons, already reported in the status.
     failures: Vec<String>,
+    /// What the delete did, told if the refused photos are kept.
+    outcome: String,
 }
 
 #[derive(Clone)]
@@ -1070,7 +1107,8 @@ pub(crate) struct LibraryState {
     scanning: bool,
     catalog_ready: bool,
     status: String,
-    develop_adjustment_feedback: Option<(String, f64)>,
+    /// What [`LibraryState::report`] was given, until the app shows it.
+    reported: Vec<String>,
     usage_clock: u64,
     /// The manual worker limit; see `automatic_thumbnail_workers`.
     thumbnail_workers: usize,
@@ -1099,7 +1137,7 @@ pub(crate) struct LibraryState {
     folder_clipboard: Option<LibraryFolderClipboard>,
     folder_name_dialog: Option<LibraryFolderNameDialog>,
     folder_delete_confirmation: Option<PathBuf>,
-    delete_originals_confirmation: Option<Vec<LibraryAsset>>,
+    delete_confirmation: Option<LibraryDeleteConfirmation>,
     permanent_delete_confirmation: Option<LibraryPermanentDeleteConfirmation>,
     raw_name_dialog: Option<LibraryRawNameDialog>,
     export_dialog: Option<LibraryExportDialog>,

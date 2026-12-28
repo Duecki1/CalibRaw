@@ -65,7 +65,27 @@ pub(crate) fn color_mixer_body(
         return monochrome_mix(ui, settings.monochrome_mix);
     }
     let options = [(false, tr("Mixer")), (true, tr("Point Color"))];
-    moduwu_design::segmented_control(ui, point_color_tab, &options, ui.available_width());
+    // The Portrait sheet has no room for a heading above the sliders: the
+    // reset button in it moves beside the tabs, as in the Tone Curve card.
+    let in_sheet = crate::ui::sheet_reveal::in_sheet(ui);
+    let mut reset_color = false;
+    if in_sheet {
+        // One row for both tabs keeps the tabs' id, and with it their focus.
+        ui.horizontal(|ui| {
+            let mixer = !*point_color_tab;
+            let mut width = ui.available_width();
+            if mixer {
+                width -= moduwu_design::reset_button_edge(moduwu_design::Metrics::of(ui.ctx()))
+                    + ui.spacing().item_spacing.x;
+            }
+            moduwu_design::segmented_control(ui, point_color_tab, &options, width.max(1.0));
+            if mixer {
+                reset_color = reset_color_button(ui);
+            }
+        });
+    } else {
+        moduwu_design::segmented_control(ui, point_color_tab, &options, ui.available_width());
+    }
     ui.add_space(moduwu_design::SPACE_XS);
     if *point_color_tab {
         point_color(ui, settings.point_colors, point_color_state)
@@ -79,10 +99,21 @@ pub(crate) fn color_mixer_body(
             settings.limited_hue,
             settings.saturation,
             settings.luminance,
+            in_sheet.then_some(reset_color),
         )
     }
 }
 
+fn reset_color_button(ui: &mut Ui) -> bool {
+    moduwu_design::reset_button(
+        ui,
+        tr("Reset Hue, Saturation, and Luminance for this color"),
+    )
+    .clicked()
+}
+
+/// `reset` is whether the chosen colour's reset button was clicked where the
+/// tabs have it; `None` draws it here, under a heading.
 fn hsl_mixer(
     ui: &mut Ui,
     selected: &mut HslMixerColor,
@@ -90,6 +121,7 @@ fn hsl_mixer(
     limited_hue: bool,
     saturation: &mut [f32; 8],
     luminance: &mut [f32; 8],
+    reset: Option<bool>,
 ) -> bool {
     let mut changed = false;
 
@@ -114,18 +146,15 @@ fn hsl_mixer(
     let index = selected.index();
     let (name, accent) = CHANNELS[index];
     let name = tr(name);
-    let mut reset_color = false;
 
     ui.add_space(moduwu_design::SPACE_XS);
-    moduwu_design::toolbar_row(ui, |ui| {
-        ui.label(RichText::new(tr_fmt("{name} adjustments", &[("name", &name)])).strong());
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            reset_color = moduwu_design::reset_button(
-                ui,
-                tr("Reset Hue, Saturation, and Luminance for this color"),
-            )
-            .clicked();
-        });
+    let reset_color = reset.unwrap_or_else(|| {
+        moduwu_design::toolbar_row(ui, |ui| {
+            ui.label(RichText::new(tr_fmt("{name} adjustments", &[("name", &name)])).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), reset_color_button)
+                .inner
+        })
+        .inner
     });
 
     if reset_color
@@ -176,8 +205,8 @@ fn hsl_mixer(
             .gradient(SliderGradient::Luminance(accent))
             .show(ui);
     });
-    // The colours and the chosen one's sliders show whole at the Portrait
-    // sheet's automatic height.
+    // The colours and the chosen one's sliders show at the Portrait sheet's
+    // automatic height.
     crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
 
     changed

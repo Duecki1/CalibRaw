@@ -1,0 +1,51 @@
+{
+  "edits": {
+    "masks": {
+      "masks": [
+        {
+          "adjustments": {
+            "color_denoise": 90.0,
+            "luminance_denoise": 70.0
+          },
+          "components": [
+            {
+              "geometry": {
+                "Radial": {
+                  "center": [0.35,0.55],
+                  "feather": 0.6,
+                  "initialized": true,
+                  "radius": [0.28,0.22],
+                  "rotation": 0.4
+                }
+              },
+              "kind": "Radial",
+              "name": "Radial Gradient"
+            }
+          ],
+          "name": "Mask 1"
+        },
+        {
+          "adjustments": {
+            "color_denoise": 40.0,
+            "luminance_denoise": 30.0
+          },
+          "components": [
+            {
+              "geometry": {
+                "Linear": {
+                  "end": [0.5,0.6],
+                  "feather": 1.0,
+                  "initialized": true,
+                  "start": [0.5,1.0]
+                }
+              },
+              "kind": "Linear",
+              "name": "Linear Gradient"
+            }
+          ],
+          "name": "Mask 2"
+        }
+      ]
+    }
+  }
+}

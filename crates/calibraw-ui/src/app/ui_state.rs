@@ -1,6 +1,7 @@
 //! Application-level UI state: tabs, preferences, setup and platform chrome.
 
 use super::*;
+use crate::sidecar::LibraryPhoto;
 
 pub(crate) enum DesktopPickerEvent {
     RawFile(Option<PathBuf>),
@@ -49,6 +50,7 @@ pub(crate) struct PreferencesState {
     pub(crate) mask_list_corner: crate::performance_settings::MaskListCorner,
     pub(crate) mask_overlay_tint: crate::performance_settings::MaskOverlayTint,
     pub(crate) close_other_cards: bool,
+    pub(crate) close_other_preset_groups: bool,
     /// Library and filmstrip thumbnails show their details card or name
     /// strip without the pointer over them.
     pub(crate) always_show_thumbnail_details: bool,
@@ -117,6 +119,8 @@ pub(crate) enum SettingsDialog {
     Luts,
     /// The editors Edit In offers.
     Editors,
+    /// What XMP files call the color labels.
+    LabelNames,
 }
 
 /// Standalone Settings destinations. The phone category list has no page
@@ -125,10 +129,10 @@ pub(crate) enum SettingsDialog {
 pub(crate) enum SettingsPage {
     #[default]
     General,
-    Appearance,
     Library,
-    Editing,
-    ColorLens,
+    Develop,
+    /// Camera profiles and LUTs.
+    Profiles,
     Export,
     Performance,
     Ai,
@@ -137,12 +141,11 @@ pub(crate) enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::General,
-        Self::Appearance,
         Self::Library,
-        Self::Editing,
-        Self::ColorLens,
+        Self::Develop,
+        Self::Profiles,
         Self::Export,
         Self::Performance,
         Self::Ai,
@@ -176,6 +179,7 @@ pub(crate) struct UiState {
     pub(crate) status: String,
     pub(crate) adaptive_preview_backdrop: egui::Color32,
     pub(crate) notice: Option<String>,
+    pub(in crate::app) announcements: crate::ui::announcements::Announcements,
     pub(crate) error_dialogs: ErrorDialogQueue,
     pub(crate) unsupported_file_dialog: Option<UnsupportedFileDialog>,
     /// The message of the open missing-lens-profile prompt.
@@ -204,6 +208,9 @@ pub(crate) struct UiState {
     pub(crate) shortcut_feedback: Option<(crate::app::ShortcutAction, String)>,
     /// The Settings dialog that is open, shown while Settings is.
     pub(crate) settings_dialog: Option<SettingsDialog>,
+    /// The names being typed in [`SettingsDialog::LabelNames`], in the order
+    /// of `ColorLabel::COLORS`.
+    pub(crate) label_name_drafts: [String; 5],
     pub(crate) thumbnail_cache_size: Option<Result<u64, String>>,
     pub(crate) thumbnail_cache_size_receiver: Option<mpsc::Receiver<Result<u64, String>>>,
     /// The editors installed here, found once Settings first shows Edit In.
@@ -305,6 +312,10 @@ impl PanelWidths {
 /// library reloads and imports. Idle where storage is folders.
 pub(crate) struct AndroidState {
     pub(crate) picker_pending: bool,
+    /// The library photo the pending picker request reads for any workflow
+    /// ([`CalibRawApp::request_library_document`]). The platform hands over
+    /// the photo file and does not know its virtual copies.
+    pub(crate) requested_photo: Option<LibraryPhoto>,
     /// The library photo the pending picker request opens, and the photo
     /// tapped since, which opens instead once the platform answers.
     pub(crate) library_open: Option<LibraryOpen>,
@@ -322,14 +333,11 @@ pub(crate) struct AndroidState {
     pub(crate) photo_import: Option<PhotoImportStatus>,
 }
 
-/// A media-library photo by URI and display name.
-pub(crate) type LibraryDocument = (String, String);
-
 /// An interactive open of a media-library photo, while the platform opens it.
 pub(crate) struct LibraryOpen {
-    pub(crate) requested: LibraryDocument,
+    pub(crate) requested: LibraryPhoto,
     /// The latest photo tapped meanwhile.
-    pub(crate) next: Option<LibraryDocument>,
+    pub(crate) next: Option<LibraryPhoto>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

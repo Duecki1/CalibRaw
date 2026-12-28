@@ -1,13 +1,15 @@
 use crate::app::{
-    CalibRawApp, CompareLayout, CompareOrientation, GamepadCommand, KeyFocus, ShortcutAction,
-    SidePanelTab, SidebarTab,
+    AppAction, CalibRawApp, CompareLayout, CompareOrientation, GamepadCommand, KeyFocus,
+    ShortcutAction, SidePanelTab, SidebarTab,
 };
 use crate::i18n::tr;
+use crate::photo_label::photo_name;
 use crate::ui::library::photo_actions_menu;
 use crate::ui::library::{
-    apply_library_action, current_photo_asset, paint_edit_badge, paint_glyph_badge,
-    paint_review_badge, shown_document_id, take_review_key, BadgeSlots, Corner, EditBadge,
-    FilmstripItem, LibraryAsset, LibraryAssetId, LibraryLocator, BADGE_EDGE, MIN_BADGE_TILE_WIDTH,
+    apply_library_action, current_photo_asset, paint_copy_badge, paint_edit_badge,
+    paint_glyph_badge, paint_label_strip, paint_review_badge, shown_document_id, take_review_key,
+    BadgeSlots, Corner, EditBadge, FilmstripItem, LibraryAsset, LibraryAssetId, BADGE_EDGE,
+    MIN_BADGE_TILE_WIDTH,
 };
 use crate::ui::{photo_contents, photo_flight};
 use eframe::egui::{self, Align2, Color32, FontId, Sense, Stroke, StrokeKind, Ui};
@@ -66,8 +68,11 @@ pub(crate) fn open_adjacent_photo(
     // the next tap or swipe replaces, comes before any load.
     let shown = match &app.android.library_open {
         Some(open) => {
-            let (uri, _) = open.next.as_ref().unwrap_or(&open.requested);
-            Some(LibraryAssetId::Android(uri.clone()))
+            let photo = open.next.as_ref().unwrap_or(&open.requested);
+            Some(LibraryAssetId::Android {
+                raw_uri: photo.raw_uri.clone(),
+                copy: photo.copy,
+            })
         }
         None => shown_document_id(app),
     };
@@ -89,12 +94,7 @@ fn open_library_asset(
     asset: LibraryAsset,
     frame: &eframe::Frame,
 ) {
-    match asset.locator {
-        LibraryLocator::Desktop(path) => app.switch_to_path(path, frame),
-        LibraryLocator::Android { uri } => {
-            app.open_android_library_document(&uri, &asset.display_name);
-        }
-    }
+    app.switch_to_photo(asset.locator, frame);
     // Unless the photo was open already or something kept it from opening.
     if photo_contents::loading(app) {
         photo_flight::switch(ctx);
@@ -189,6 +189,7 @@ impl Develop {
                     ShortcutAction::TurnCropOverlay,
                     ShortcutAction::ShowHistory,
                     ShortcutAction::ShowInfo,
+                    ShortcutAction::NewSnapshot,
                     ShortcutAction::FullScreen,
                 ]
                 .iter()
@@ -213,6 +214,9 @@ impl Develop {
             }
             Some(ShortcutAction::ShowInfo) => {
                 app.toggle_develop_side_panel(SidePanelTab::Info);
+            }
+            Some(ShortcutAction::NewSnapshot) => {
+                app.dispatch_action(AppAction::NewSnapshot);
             }
             Some(ShortcutAction::FullScreen) => app.toggle_full_screen(),
             // Like the Compare button, which needs a preview to compare.
@@ -554,10 +558,13 @@ fn filmstrip_thumbnail(
         painter.rect_filled(photo_rect, card_radius, Color32::from_black_alpha(80));
     }
 
-    filmstrip_name_hover_overlay(ui, &response, rect, &item.asset.display_name, always_name);
-    let response = response.on_hover_text(&item.asset.display_name);
-    // In priority order: the Compare reference, the edit mark, then the
-    // review badges. The file format shows in the name strip instead.
+    let name = photo_name(&item.asset.locator);
+    filmstrip_name_hover_overlay(ui, &response, rect, &name, always_name);
+    let label = item.asset.metadata.review.label;
+    paint_label_strip(&painter, rect, card_radius, label);
+    let response = response.on_hover_text(name);
+    // In priority order: the Compare reference, the edit mark, the copy's
+    // number, then the review badges. The file format shows in the name strip instead.
     let mut badges = BadgeSlots::new(rect);
     if reference {
         paint_reference_badge(ui, &mut badges);
@@ -570,6 +577,7 @@ fn filmstrip_thumbnail(
             stale: item.developed_thumbnail_pending,
         },
     );
+    paint_copy_badge(ui, &mut badges, item.asset.virtual_copy());
     if !response.hovered() {
         paint_review_badge(ui, &mut badges, item.asset.metadata.review);
     }

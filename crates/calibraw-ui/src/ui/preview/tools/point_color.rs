@@ -75,8 +75,9 @@ impl Preview {
         }
 
         if app.preview.pending_stage.is_some() {
-            app.ui.notice =
-                Some(tr("Preview is updating. Sample the color again when it is ready.").into());
+            app.announce(
+                tr("Preview is updating. Sample the color again when it is ready.").into(),
+            );
             return;
         }
         let Some(render_state) = frame.wgpu_render_state() else {

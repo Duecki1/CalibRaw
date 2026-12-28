@@ -1,8 +1,8 @@
 {
   "edits": {
     "exposure": {
-      "treatment": "monochrome",
-      "monochrome_mix": [60.0,40.0,10.0,-20.0,-60.0,-100.0,-40.0,20.0]
+      "monochrome_mix": [60.0,40.0,10.0,-20.0,-60.0,-100.0,-40.0,20.0],
+      "treatment": "monochrome"
     }
   }
 }

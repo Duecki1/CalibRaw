@@ -1,7 +1,7 @@
 //! Standalone Settings navigation and search. Each page and search result
 //! draws the same controls with the same application handlers.
 
-use super::entries::Setting;
+use super::entries::Group;
 use super::Settings;
 use crate::app::{CalibRawApp, SettingsPage};
 use crate::i18n::tr;
@@ -11,28 +11,31 @@ use egui_phosphor::bold;
 use moduwu_design::ScrollFade;
 
 impl SettingsPage {
-    pub(super) fn label(self) -> &'static str {
-        tr(match self {
+    /// The page's name in English.
+    pub(super) const fn name(self) -> &'static str {
+        match self {
             Self::General => "General",
-            Self::Appearance => "Appearance",
             Self::Library => "Library",
-            Self::Editing => "Editing",
-            Self::ColorLens => "Color & lens",
+            Self::Develop => "Develop",
+            Self::Profiles => "Profiles & LUTs",
             Self::Export => "Export",
-            Self::Performance => "Preview & performance",
+            Self::Performance => "Performance",
             Self::Ai => "AI",
             Self::Keyboard => "Keyboard shortcuts",
             Self::About => "About",
-        })
+        }
+    }
+
+    fn label(self) -> &'static str {
+        tr(self.name())
     }
 
     fn icon(self) -> &'static str {
         match self {
             Self::General => bold::GEAR_SIX,
-            Self::Appearance => bold::PALETTE,
             Self::Library => bold::FOLDERS,
-            Self::Editing => bold::SLIDERS_HORIZONTAL,
-            Self::ColorLens => bold::APERTURE,
+            Self::Develop => bold::SLIDERS_HORIZONTAL,
+            Self::Profiles => bold::SWATCHES,
             Self::Export => bold::EXPORT,
             Self::Performance => bold::GAUGE,
             Self::Ai => bold::SPARKLE,
@@ -41,7 +44,7 @@ impl SettingsPage {
         }
     }
 
-    pub(super) fn visible(self, app: &CalibRawApp) -> bool {
+    fn visible(self, app: &CalibRawApp) -> bool {
         self != Self::Keyboard || app.has_keyboard()
     }
 }
@@ -85,9 +88,9 @@ impl Settings {
         let keyboard_visible = if terms.is_empty() {
             current == Some(SettingsPage::Keyboard)
         } else {
-            Setting::for_page(SettingsPage::Keyboard)
+            Group::for_page(SettingsPage::Keyboard)
                 .iter()
-                .any(|entry| entry.matches(app, &terms))
+                .any(|group| !group.shown(app, SettingsPage::Keyboard, &terms).is_empty())
         };
         Self::take_recorded_key(ui, app, keyboard_visible);
 
@@ -303,11 +306,7 @@ impl Settings {
                                             ui.add_space(moduwu_design::SPACE_SM);
                                             moduwu_design::section_divider(ui);
                                         }
-                                        Self::show_settings_entries(
-                                            ui,
-                                            app,
-                                            Setting::for_page(page).iter(),
-                                        );
+                                        Self::show_settings_groups(ui, app, page, &[], true);
                                     }
                                 },
                             );
@@ -319,53 +318,70 @@ impl Settings {
     fn show_settings_results(ui: &mut Ui, app: &mut CalibRawApp, terms: &[String]) {
         let mut found = false;
         for page in SettingsPage::ALL {
-            if !page.visible(app) {
-                continue;
+            if page.visible(app) {
+                found |= Self::show_settings_groups(ui, app, page, terms, !found);
             }
-            let page_label = page.label().to_lowercase();
-            let page_matches = terms.iter().all(|term| page_label.contains(term));
-            let entries: Vec<_> = Setting::for_page(page)
-                .iter()
-                .filter(|entry| {
-                    entry.matches(app, terms) || (page_matches && entry.is_visible(app))
-                })
-                .collect();
-            if entries.is_empty() {
-                continue;
-            }
-            found = true;
-            moduwu_design::section_heading(ui, page.label());
-            Self::show_settings_entries(ui, app, entries.into_iter());
-            ui.add_space(moduwu_design::SPACE_MD);
         }
         if !found {
             ui.label(tr("No matching settings"));
         }
     }
 
-    fn show_settings_entries<'a>(
+    /// Draws the groups of `page`, or, while searching, what `terms` find in
+    /// them under headings that also name the page. `first` leaves out the
+    /// divider above the first group. Returns whether anything was drawn.
+    fn show_settings_groups(
         ui: &mut Ui,
         app: &mut CalibRawApp,
-        entries: impl Iterator<Item = &'a Setting>,
-    ) {
-        let mut first = true;
-        for entry in entries {
-            if !entry.is_visible(app) {
+        page: SettingsPage,
+        terms: &[String],
+        mut first: bool,
+    ) -> bool {
+        let mut drawn = false;
+        for group in Group::for_page(page) {
+            let settings = group.shown(app, page, terms);
+            if settings.is_empty() {
                 continue;
             }
-            if !first {
+            let title = match (terms.is_empty(), group.title) {
+                (true, title) => tr(title).to_owned(),
+                (false, "") => page.label().to_owned(),
+                (false, title) => format!("{} › {}", page.label(), tr(title)),
+            };
+            if title.is_empty() {
                 ui.add_space(moduwu_design::SPACE_XS);
-                moduwu_design::section_divider(ui);
+            } else {
+                let heading = Self::group_heading(ui, &title, first);
+                if !group.help.is_empty() {
+                    heading.on_hover_text(tr(group.help));
+                }
+            }
+            for setting in settings {
+                setting.show(ui, app);
             }
             ui.add_space(moduwu_design::SPACE_XS);
-            entry.show(ui, app);
             first = false;
+            drawn = true;
         }
+        drawn
+    }
+
+    /// The heading of a group of settings, shortcuts or controls, so it stands
+    /// apart from the rows below it; a divider separates it from the group
+    /// above unless it is the `first`.
+    pub(super) fn group_heading(ui: &mut Ui, title: &str, first: bool) -> egui::Response {
+        if !first {
+            ui.add_space(moduwu_design::SPACE_XS);
+            moduwu_design::section_divider(ui);
+        }
+        ui.add_space(moduwu_design::SPACE_XS);
+        moduwu_design::section_heading(ui, title)
     }
 
     fn show_settings_dialogs(ctx: &egui::Context, app: &mut CalibRawApp) {
         Self::show_develop_card_order_dialog(ctx, app);
         Self::show_editors_dialog(ctx, app);
+        Self::show_label_names_dialog(ctx, app);
         if app.luts.is_available() || app.luts.failure().is_some() {
             Self::show_lut_library_dialog(ctx, app);
             Self::show_lut_rename_dialog(ctx, app);

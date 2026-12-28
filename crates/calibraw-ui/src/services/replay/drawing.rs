@@ -6,11 +6,10 @@
 
 use super::frames::smoothstep;
 use super::highlight::MaskProjector;
-use crate::pipeline::{
-    ellipse_outline_points, path_outline_points, BrushDab, MaskCombineMode, MaskGeometry, MaskStack,
-};
+use crate::pipeline::{path_outline_points, BrushDab, MaskCombineMode, MaskGeometry, MaskStack};
 use rayon::prelude::*;
 use std::borrow::Cow;
+use std::f32::consts::TAU;
 use std::ops::Range;
 
 /// Points a drawn ellipse or brush ring has.
@@ -340,7 +339,7 @@ impl Guides {
         match &pulled(geometry, progress, source_size) {
             MaskGeometry::Brush { .. } => {
                 for (centre, radius) in rings(projector, geometry, progress) {
-                    let ring = ellipse_outline_points(centre, [radius; 2], 0.0, OUTLINE_SEGMENTS);
+                    let ring = ellipse_outline(centre, [radius; 2], 0.0);
                     self.line(ring, on_photo, false);
                 }
             }
@@ -356,8 +355,7 @@ impl Guides {
                 let inner = 1.0 - feather.clamp(0.0, 1.0) * 0.98;
                 for (scale, faint) in [(1.0, false), (inner, true)] {
                     let radius = pixels(*radius).map(|edge| edge * scale);
-                    let ellipse =
-                        ellipse_outline_points(centre, radius, *rotation, OUTLINE_SEGMENTS);
+                    let ellipse = ellipse_outline(centre, radius, *rotation);
                     self.line(ellipse, on_shape, faint);
                 }
                 self.point(on_shape(centre));
@@ -471,6 +469,18 @@ fn rings(
     chosen
         .into_iter()
         .map(|(stroke, ..)| ring(&painted(stroke, smoothstep(progress), source_size).1))
+        .collect()
+}
+
+/// The closed outline of an ellipse turned by `rotation` radians.
+fn ellipse_outline(centre: [f32; 2], radius: [f32; 2], rotation: f32) -> Vec<[f32; 2]> {
+    let (sin, cos) = rotation.sin_cos();
+    (0..=OUTLINE_SEGMENTS)
+        .map(|index| {
+            let angle = TAU * index as f32 / OUTLINE_SEGMENTS as f32;
+            let [x, y] = [radius[0] * angle.cos(), radius[1] * angle.sin()];
+            [centre[0] + cos * x - sin * y, centre[1] + sin * x + cos * y]
+        })
         .collect()
 }
 

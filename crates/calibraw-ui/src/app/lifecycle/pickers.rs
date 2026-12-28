@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::sidecar::{LibraryPhoto, SidecarTarget};
 
 impl CalibRawApp {
     /// Asks for a photo to open: a native file dialog, or the platform's
@@ -83,7 +84,7 @@ impl CalibRawApp {
 
     fn open_platform_document_picker(&mut self) {
         if self.android_foreground_task_active() {
-            self.ui.notice = Some(
+            self.announce(
                 tr("Wait for the current foreground operation to finish before opening another photo.")
                     .to_owned(),
             );
@@ -116,7 +117,7 @@ impl CalibRawApp {
     /// Asks for a folder to link through the platform's folder picker.
     pub(crate) fn open_link_folder_picker(&mut self) {
         if self.android_foreground_task_active() {
-            self.ui.notice = Some(
+            self.announce(
                 tr("Wait for the current foreground operation to finish before linking a folder.")
                     .to_owned(),
             );
@@ -333,7 +334,7 @@ impl CalibRawApp {
                             }
                         }
                     }
-                    self.ui.notice = Some(if profiles == 1 {
+                    self.announce(if profiles == 1 {
                         tr_fmt("Camera profile folder '{label}' imported with {profiles} DCP profile. Reopen the RAW to apply the new profile selection.", &[("label", &label), ("profiles", &profiles)])
                     } else {
                         tr_fmt("Camera profile folder '{label}' imported with {profiles} DCP profiles. Reopen the RAW to apply the new profile selection.", &[("label", &label), ("profiles", &profiles)])
@@ -394,7 +395,8 @@ impl CalibRawApp {
         while let Some(result) = self.platform.take_picker_result() {
             self.android.picker_pending = false;
             self.android.photo_import = None;
-            self.handle_android_picker_result(result, frame);
+            let requested = self.android.requested_photo.take();
+            self.handle_android_picker_result(result, requested, frame);
         }
         self.poll_android_external_open(frame);
         if self.android.photo_import == Some(PhotoImportStatus::Loading)
@@ -435,16 +437,19 @@ impl CalibRawApp {
             if imported && !self.library.android_root().is_empty() {
                 self.select_android_library_root(String::new());
             }
-            self.handle_android_picker_result(result, frame);
+            self.handle_android_picker_result(result, None, frame);
         }
         if self.platform.has_external_open_result() {
             self.egui_ctx.request_repaint();
         }
     }
 
+    /// `requested` is the library photo the result answers for; `None` for a
+    /// photo picked elsewhere or sent by another app.
     fn handle_android_picker_result(
         &mut self,
         result: crate::platform::PickerResult,
+        requested: Option<LibraryPhoto>,
         frame: &eframe::Frame,
     ) {
         // A photo tapped while the platform opened the previous tap opens now,
@@ -471,15 +476,16 @@ impl CalibRawApp {
                     && !profile_reload_owned_open
                     && !reset_reload_owned_open
                     && !library_refresh_owned_open;
-                let library_id =
-                    crate::ui::library::LibraryAssetId::Android(document.library_uri.clone());
+                let sidecar_target = SidecarTarget::Android(LibraryPhoto {
+                    raw_uri: document.library_uri,
+                    display_name: document.display_name.clone(),
+                    copy: requested.and_then(|photo| photo.copy),
+                });
+                let library_id = crate::ui::library::LibraryAssetId::from(&sidecar_target);
                 let source = DocumentSource {
                     path: document.path,
-                    label: document.display_name.clone(),
-                    sidecar_target: crate::sidecar::SidecarTarget::Android {
-                        raw_uri: document.library_uri,
-                        display_name: document.display_name,
-                    },
+                    label: document.display_name,
+                    sidecar_target,
                     delete_after_decode: document.delete_after_decode,
                     raw_fd_guard: document.raw_fd_guard,
                 };

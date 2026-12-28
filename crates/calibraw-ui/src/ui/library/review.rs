@@ -2,16 +2,19 @@ use super::hover::BUTTON_HIGHLIGHT_RADIUS;
 use super::*;
 use crate::app::{KeyFocus, Shortcuts};
 use crate::i18n::{tr, tr_fmt};
-use crate::sidecar::{PhotoFlag, PhotoReview};
+use crate::sidecar::{ColorLabel, PhotoFlag, PhotoReview};
 use crate::ui::{photo_contents, theme};
 use moduwu_design::GlyphPlace;
 
 const STAR_COLOR: Color32 = Color32::from_rgb(234, 195, 112);
 const STAR_PREVIEW_COLOR: Color32 = Color32::from_rgb(255, 232, 183);
 const MUTED: Color32 = Color32::from_rgb(137, 145, 155);
+/// The label colors the histogram's channels have no color for.
+const LABEL_YELLOW: Color32 = Color32::from_rgb(236, 200, 72);
+const LABEL_PURPLE: Color32 = Color32::from_rgb(176, 120, 232);
 const EDITOR_WIDTH: f32 = 196.0;
 
-/// How a rating or flag control or key changes a photo's review.
+/// How a rating, flag or label control or key changes a photo's review.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReviewChange {
     /// Sets the rating; 0 clears it.
@@ -21,6 +24,8 @@ pub(crate) enum ReviewChange {
     Flag(PhotoFlag),
     /// Picks a photo that is not picked and unflags a picked one.
     TogglePick,
+    /// Sets the color label; [`ColorLabel::None`] clears it.
+    Label(ColorLabel),
 }
 
 impl ReviewChange {
@@ -38,12 +43,13 @@ impl ReviewChange {
                     PhotoFlag::Picked
                 };
             }
+            Self::Label(label) => review.label = label,
         }
         review
     }
 }
 
-/// A rating or flag key press.
+/// A rating, flag or label key press.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ReviewKey {
     pub(crate) change: ReviewChange,
@@ -51,7 +57,7 @@ pub(crate) struct ReviewKey {
     pub(crate) advance: bool,
 }
 
-/// Takes this frame's first rating or flag key press, matched as
+/// Takes this frame's first review key press, matched as
 /// [`Shortcuts::take_review`] describes.
 pub(crate) fn take_review_key(
     ctx: &egui::Context,
@@ -65,7 +71,7 @@ pub(crate) fn take_review_key(
     })
 }
 
-/// The confirmation shown briefly after a rating or flag key.
+/// The confirmation shown briefly after a review key.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ReviewFeedback {
     /// For one photo, the rating or flag it now has.
@@ -176,6 +182,14 @@ fn paint_feedback_change(ui: &mut Ui, change: ReviewChange) {
             });
             ui.label(tr("Pick toggled"));
         }
+        ReviewChange::Label(label) => {
+            if let Some(color) = label_color(label) {
+                icon(ui, &|painter, center| {
+                    paint_label(painter, GlyphPlace::At(center), ICON, color, true)
+                });
+            }
+            ui.label(color_label_name(label));
+        }
     }
 }
 
@@ -185,6 +199,56 @@ fn flag_label(flag: PhotoFlag) -> &'static str {
         PhotoFlag::Rejected => tr("Reject"),
         PhotoFlag::Unflagged => tr("Unflagged"),
     }
+}
+
+/// A color label by the name of its color, not the name XMP files give it.
+pub(crate) fn color_label_name(label: ColorLabel) -> &'static str {
+    match label {
+        ColorLabel::None => tr("No label"),
+        ColorLabel::Red => tr("Red"),
+        ColorLabel::Yellow => tr("Yellow"),
+        ColorLabel::Green => tr("Green"),
+        ColorLabel::Blue => tr("Blue"),
+        ColorLabel::Purple => tr("Purple"),
+    }
+}
+
+fn label_color(label: ColorLabel) -> Option<Color32> {
+    match label {
+        ColorLabel::None => None,
+        ColorLabel::Red => Some(theme::CHANNEL_RED),
+        ColorLabel::Yellow => Some(LABEL_YELLOW),
+        ColorLabel::Green => Some(theme::CHANNEL_GREEN),
+        ColorLabel::Blue => Some(theme::CHANNEL_BLUE),
+        ColorLabel::Purple => Some(LABEL_PURPLE),
+    }
+}
+
+/// The height of a color label's strip along a photo's bottom edge, in
+/// points: within the inset of the badges and the hover card, so all three
+/// show at once.
+const LABEL_STRIP_HEIGHT: f32 = 4.0;
+
+/// Paints the color label of the photo at `rect`, whose corners are rounded by
+/// `radius`, as a strip along its bottom edge. It takes no badge's place and
+/// shows on tiles of any size.
+pub(crate) fn paint_label_strip(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    radius: f32,
+    label: ColorLabel,
+) {
+    let Some(color) = label_color(label) else {
+        return;
+    };
+    let strip = egui::Rect::from_min_max(
+        egui::pos2(rect.left(), rect.bottom() - LABEL_STRIP_HEIGHT),
+        rect.max,
+    );
+    // The whole shape, clipped, follows the rounded corners.
+    painter
+        .with_clip_rect(strip.intersect(painter.clip_rect()))
+        .rect_filled(rect, radius, color);
 }
 
 /// The largest star and flag icon on rating and flag buttons, in points.
@@ -294,18 +358,12 @@ fn review_editor(
     let painter = ui.painter_at(bounds);
     let idle = &ui.visuals().widgets.inactive;
     paint_button_frame(ui, &painter, bounds, idle, false);
-    let edge = (bounds.width() - 24.0) / 7.0;
+    let edge = editor_button_width(bounds.width());
     let button = |index: usize| {
         let divider = if index >= 5 { 12.0 } else { 0.0 };
-        egui::Rect::from_min_size(
-            egui::pos2(
-                bounds.left() + 6.0 + edge * index as f32 + divider,
-                bounds.top(),
-            ),
-            egui::vec2(edge, bounds.height()),
-        )
+        editor_button(bounds, edge, index).translate(egui::vec2(divider, 0.0))
     };
-    let icon_size = (edge * 0.62).min(REVIEW_ICON_SIZE);
+    let icon_size = editor_icon_size(edge);
     let surface = ReviewSurface::Toolbar;
     let rating = star_buttons(
         ui,
@@ -332,6 +390,24 @@ fn review_editor(
         Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
     );
     rating.or(flag)
+}
+
+/// How wide each star and flag is in an editor of `width`, which keeps 6
+/// points free at its ends and 12 around the divider.
+fn editor_button_width(width: f32) -> f32 {
+    (width - 24.0) / 7.0
+}
+
+/// The place of the star or color label number `index` in the editor `bounds`.
+fn editor_button(bounds: egui::Rect, width: f32, index: usize) -> egui::Rect {
+    egui::Rect::from_min_size(
+        egui::pos2(bounds.left() + 6.0 + width * index as f32, bounds.top()),
+        egui::vec2(width, bounds.height()),
+    )
+}
+
+fn editor_icon_size(button_width: f32) -> f32 {
+    (button_width * 0.62).min(REVIEW_ICON_SIZE)
 }
 
 /// Five rating stars at `buttons`. Returns the rating the clicked star sets;
@@ -433,7 +509,50 @@ pub(super) fn flag_buttons(
     change
 }
 
-/// A rating or flag button's click area, highlighted while hovered, focused,
+/// The five color labels as dots `button_width` wide in `bounds`, placed and
+/// drawn as the stars of [`review_editor`]. Clicking the photo's own label
+/// clears it.
+fn label_editor(
+    ui: &Ui,
+    bounds: egui::Rect,
+    button_width: f32,
+    id_salt: impl std::hash::Hash + std::fmt::Debug + Copy,
+    review: PhotoReview,
+) -> Option<ReviewChange> {
+    let idle = &ui.visuals().widgets.inactive;
+    paint_button_frame(ui, &ui.painter_at(bounds), bounds, idle, false);
+    let icon_size = editor_icon_size(button_width);
+    let surface = ReviewSurface::Toolbar;
+    let mut change = None;
+    for (index, label) in ColorLabel::COLORS.into_iter().enumerate() {
+        let button = editor_button(bounds, button_width, index);
+        let active = review.label == label;
+        let id_salt = ("photo-label", id_salt, index);
+        let response = review_button(ui, button, id_salt, surface, active);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::RadioButton,
+                ui.is_enabled(),
+                active,
+                color_label_name(label),
+            )
+        });
+        if let Some(color) = label_color(label) {
+            let place = GlyphPlace::In(highlight_rect(ui, button, surface));
+            paint_label(ui.painter(), place, icon_size, color, active);
+        }
+        if response.clicked() {
+            change = Some(ReviewChange::Label(if active {
+                ColorLabel::None
+            } else {
+                label
+            }));
+        }
+    }
+    change
+}
+
+/// A rating, flag or label button's click area, highlighted while hovered, focused,
 /// pressed or `marked`.
 fn review_button(
     ui: &Ui,
@@ -520,6 +639,17 @@ fn paint_flag(painter: &egui::Painter, place: GlyphPlace, size: f32, color: Colo
     );
 }
 
+fn paint_label(
+    painter: &egui::Painter,
+    place: GlyphPlace,
+    size: f32,
+    color: Color32,
+    filled: bool,
+) {
+    let glyph = egui_phosphor::bold::CIRCLE;
+    paint_review_glyph(painter, place, size, color, filled, glyph);
+}
+
 fn paint_review_glyph(
     painter: &egui::Painter,
     place: GlyphPlace,
@@ -538,7 +668,8 @@ fn paint_review_glyph(
 
 pub(super) const COMPACT_REVIEW_EDITOR_WIDTH: f32 = 92.0;
 
-/// A button showing the rating and flag that opens the full editor.
+/// A button showing the rating, flag and color label that opens the full
+/// editor.
 pub(super) fn compact_review_editor(
     ui: &mut Ui,
     id_salt: impl std::hash::Hash + std::fmt::Debug + Copy,
@@ -595,9 +726,48 @@ pub(super) fn compact_review_editor(
         FontId::proportional(12.0),
         ui.visuals().weak_text_color(),
     );
+    let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
+    paint_label_strip(&painter, rect, radius, review.label);
     let mut change = None;
     moduwu_design::dropdown_menu(&response, |ui| {
         change = menu_review_row(ui, id_salt, review);
+        if change.is_some() {
+            ui.close();
+        }
+    });
+    change
+}
+
+/// A button showing the photo's color label that opens the five to choose
+/// from.
+fn label_button(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug + Copy,
+    review: PhotoReview,
+) -> Option<ReviewChange> {
+    let edge = moduwu_design::Metrics::of(ui.ctx()).control_height;
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(edge), Sense::click());
+    let visuals = ui.style().interact(&response);
+    paint_button_frame(ui, ui.painter(), rect, visuals, response.has_focus());
+    let place = GlyphPlace::In(rect);
+    match label_color(review.label) {
+        Some(color) => paint_label(ui.painter(), place, REVIEW_ICON_SIZE, color, true),
+        None => {
+            let color = ui.visuals().weak_text_color();
+            paint_label(ui.painter(), place, REVIEW_ICON_SIZE, color, false);
+        }
+    }
+    response.widget_info(|| {
+        let mut info =
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), tr("Color label"));
+        info.current_text_value = Some(color_label_name(review.label).to_owned());
+        info
+    });
+    let response = response.on_hover_text(tr("Color label"));
+    let mut change = None;
+    moduwu_design::dropdown_menu(&response, |ui| {
+        moduwu_design::menu_title(ui, tr("Color label"));
+        change = menu_label_row(ui, id_salt, review);
         if change.is_some() {
             ui.close();
         }
@@ -609,36 +779,60 @@ pub(super) fn compact_review_editor(
 /// finger-sized buttons.
 const TOUCH_MENU_EDITOR_WIDTH: f32 = 7.0 * 44.0 + 24.0;
 
-/// The rating and flag editor as a menu row, wider on touch screens.
+/// The rating and flag editor as a menu row with the color labels under it,
+/// wider on touch screens.
 pub(super) fn menu_review_row(
     ui: &mut Ui,
     id_salt: impl std::hash::Hash + std::fmt::Debug + Copy,
     review: PhotoReview,
 ) -> Option<ReviewChange> {
-    let width = if moduwu_design::Metrics::of(ui.ctx()).touch_layout {
+    let size = menu_editor_size(ui);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let change = review_editor(ui, rect, id_salt, review);
+    let label = menu_label_row(ui, id_salt, review);
+    change.or(label)
+}
+
+/// The color labels as a menu row, each where the editor above it has a star.
+fn menu_label_row(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug + Copy,
+    review: PhotoReview,
+) -> Option<ReviewChange> {
+    let mut size = menu_editor_size(ui);
+    let button_width = editor_button_width(size.x);
+    size.x = button_width * ColorLabel::COLORS.len() as f32 + 12.0;
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    // A menu's layout widens its rows to the widest.
+    let rect = egui::Rect::from_min_size(rect.min, size);
+    label_editor(ui, rect, button_width, id_salt, review)
+}
+
+fn menu_editor_size(ui: &Ui) -> egui::Vec2 {
+    let metrics = moduwu_design::Metrics::of(ui.ctx());
+    let width = if metrics.touch_layout {
         TOUCH_MENU_EDITOR_WIDTH.min(ui.available_width())
     } else {
         EDITOR_WIDTH
     };
-    let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(width, moduwu_design::Metrics::of(ui.ctx()).control_height),
-        Sense::hover(),
-    );
-    review_editor(ui, rect, id_salt, review)
+    egui::vec2(width, metrics.control_height)
 }
 
-/// The open photo's rating and flag editor; `false` when no photo is open.
-/// While one opens, its place is kept empty.
+/// The open photo's rating, flag and color label editor; `false` when no
+/// photo is open. While one opens, its place is kept empty.
 pub(crate) fn show_current_photo_review(ui: &mut Ui, app: &mut CalibRawApp, compact: bool) -> bool {
-    let full = !compact && app.caps().has_folders() && ui.available_width() >= EDITOR_WIDTH;
-    let width = if full {
-        EDITOR_WIDTH
-    } else {
-        COMPACT_REVIEW_EDITOR_WIDTH
-    };
-    let size = egui::vec2(width, moduwu_design::Metrics::of(ui.ctx()).control_height);
+    let height = moduwu_design::Metrics::of(ui.ctx()).control_height;
+    // The label button is as wide as it is high.
+    let label_width = height + ui.spacing().item_spacing.x;
+    let full =
+        !compact && app.caps().has_folders() && ui.available_width() >= EDITOR_WIDTH + label_width;
     if photo_contents::loading(app) {
-        ui.allocate_space(size);
+        let width = if full {
+            EDITOR_WIDTH + label_width
+        } else {
+            COMPACT_REVIEW_EDITOR_WIDTH
+        };
+        ui.allocate_space(egui::vec2(width, height));
         return false;
     }
     if current_document_id(app).is_none() {
@@ -647,8 +841,11 @@ pub(crate) fn show_current_photo_review(ui: &mut Ui, app: &mut CalibRawApp, comp
     const ID: &str = "develop-photo-review";
     let review = app.develop.review;
     let change = if full {
+        // The toolbar fills from the right: the labels follow the flags.
+        let label = label_button(ui, ID, review);
+        let size = egui::vec2(EDITOR_WIDTH, height);
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        review_editor(ui, rect, ID, review)
+        review_editor(ui, rect, ID, review).or(label)
     } else {
         compact_review_editor(ui, ID, review)
     };
@@ -660,8 +857,8 @@ pub(crate) fn show_current_photo_review(ui: &mut Ui, app: &mut CalibRawApp, comp
     true
 }
 
-/// The open photo's rating and flag editor as a menu row; nothing while no
-/// photo is open.
+/// The open photo's rating, flag and color label editor as menu rows; nothing
+/// while no photo is open.
 pub(crate) fn show_current_photo_review_row(ui: &mut Ui, app: &mut CalibRawApp) {
     if current_document_id(app).is_none() {
         return;
@@ -675,16 +872,10 @@ pub(crate) fn show_current_photo_review_row(ui: &mut Ui, app: &mut CalibRawApp) 
 
 /// The library identity of the photo open in Develop.
 fn current_document_id(app: &CalibRawApp) -> Option<LibraryAssetId> {
-    match app.persistence.sidecar_target.as_ref() {
-        Some(crate::sidecar::SidecarTarget::Android { raw_uri, .. }) => {
-            Some(LibraryAssetId::Android(raw_uri.clone()))
-        }
-        _ => app
-            .develop
-            .current_path
-            .clone()
-            .map(LibraryAssetId::Desktop),
-    }
+    app.persistence
+        .sidecar_target
+        .as_ref()
+        .map(LibraryAssetId::from)
 }
 
 /// The photo Develop shows: the open one or, while another opens, that one.
@@ -700,26 +891,26 @@ pub(crate) fn shown_document_id(app: &CalibRawApp) -> Option<LibraryAssetId> {
 /// The photo open in Develop as a library asset: its library entry, or one
 /// made for a photo opened from elsewhere.
 pub(crate) fn current_photo_asset(app: &CalibRawApp) -> Option<LibraryAsset> {
-    let asset_id = current_document_id(app)?;
-    if let Some(index) = app.library.entry_indices.get(&asset_id) {
-        return Some(app.library.entries[*index].asset.clone());
+    let photo = app.persistence.sidecar_target.as_ref()?;
+    if let Some(index) = app.library.filmstrip_index(&LibraryAssetId::from(photo)) {
+        return Some(app.library.entries[index].asset.clone());
     }
-    Some(match (asset_id, app.persistence.sidecar_target.as_ref()) {
-        (
-            LibraryAssetId::Android(uri),
-            Some(crate::sidecar::SidecarTarget::Android { display_name, .. }),
-        ) => LibraryAsset::from_android_document(crate::platform::LibraryDocument {
-            uri,
-            display_name: display_name.clone(),
-            display_path: display_name.clone(),
-            bytes: 0,
-            modified_seconds: 0,
-            sidecar: crate::platform::ListedSidecar::Unlisted,
-            xmp_sidecars: None,
-            subfolder: String::new(),
-        }),
-        (LibraryAssetId::Desktop(path), _) => LibraryAsset::from_desktop_path(path, 0, 0, None),
-        // `current_document_id` gives an Android id only for an Android target.
-        (LibraryAssetId::Android(_), _) => return None,
+    Some(match photo {
+        SidecarTarget::Desktop(photo) => {
+            LibraryAsset::from_desktop_photo(photo.clone(), 0, 0, None)
+        }
+        SidecarTarget::Android(photo) => {
+            LibraryAsset::from_android_document(crate::platform::LibraryDocument {
+                uri: photo.raw_uri.clone(),
+                display_name: photo.display_name.clone(),
+                copy: photo.copy,
+                display_path: photo.display_name.clone(),
+                bytes: 0,
+                modified_seconds: 0,
+                sidecar: crate::platform::ListedSidecar::Unlisted,
+                xmp_sidecars: None,
+                subfolder: String::new(),
+            })
+        }
     })
 }

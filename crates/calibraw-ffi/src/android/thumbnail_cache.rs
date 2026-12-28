@@ -89,11 +89,18 @@ fn raw_preview_path_of(
     )
 }
 
+/// The developed thumbnail of `photo`. A virtual copy adds its marker, on a
+/// line of its own as no URI holds a line break.
 pub(super) fn developed_thumbnail_cache_path(
     app: &AndroidApp,
-    uri: &str,
+    photo: &LibraryPhoto,
 ) -> Result<PathBuf, String> {
-    cache_file(app, &format!("developed\n{uri}"), ".developed.jpg")
+    let uri = &photo.raw_uri;
+    let identity = match photo.copy {
+        Some(copy) => format!("developed\n{uri}\n{}", copy.number()),
+        None => format!("developed\n{uri}"),
+    };
+    cache_file(app, &identity, ".developed.jpg")
 }
 
 pub(super) fn fingerprint_path(cache_path: &Path) -> PathBuf {
@@ -273,13 +280,12 @@ fn open_library_descriptor(
     TransferredFileDescriptor::from_java(raw_fd, "Android returned an invalid RAW file descriptor")
 }
 
-/// Whether the developed thumbnail at `cache_path` of the photo at `raw_uri`
-/// was saved while the sidecar had `render_fingerprint`. False when it has no
+/// Whether the developed thumbnail at `cache_path` of `photo` was
+/// saved while the sidecar had `render_fingerprint`. False when it has no
 /// fingerprint.
 fn developed_fingerprint_matches(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
     cache_path: &Path,
     render_fingerprint: u64,
 ) -> Result<bool, String> {
@@ -306,9 +312,9 @@ fn developed_fingerprint_matches(
                 use calibraw_core::thumbnail_cache::{
                     comparing_with_1_6_reads_file, rendered_as_in_1_6,
                 };
-                let name = Path::new(display_name);
+                let name = Path::new(&photo.display_name);
                 let kept = if comparing_with_1_6_reads_file(name) {
-                    read_library_photo(app, raw_uri, display_name, "format", |path| {
+                    read_library_photo(app, &photo.raw_uri, &photo.display_name, "format", |path| {
                         rendered_as_in_1_6(name, path)
                     })
                 } else {
@@ -337,10 +343,9 @@ fn remove_developed_thumbnail(cache_path: &Path) {
 /// or `None` when it has none.
 fn sidecar_render_fingerprint(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
 ) -> Result<Option<u64>, String> {
-    let Some(sidecar_path) = materialize_raw_sidecar(app, raw_uri, display_name)? else {
+    let Some(sidecar_path) = materialize_raw_sidecar(app, photo)? else {
         return Ok(None);
     };
     let fingerprint = calibraw_core::sidecar::read_bounded(&sidecar_path)
@@ -354,14 +359,12 @@ fn sidecar_render_fingerprint(
 /// `render_fingerprint`; `None` when there is none or it is out of date.
 pub fn load_current_developed_thumbnail(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
     render_fingerprint: u64,
     maximum_edge: u32,
 ) -> Result<Option<RawThumbnail>, String> {
-    let cache_path = developed_thumbnail_cache_path(app, raw_uri)?;
-    if !developed_fingerprint_matches(app, raw_uri, display_name, &cache_path, render_fingerprint)?
-    {
+    let cache_path = developed_thumbnail_cache_path(app, photo)?;
+    if !developed_fingerprint_matches(app, photo, &cache_path, render_fingerprint)? {
         return Ok(None);
     }
     load_cached_jpeg(&cache_path, maximum_edge)
@@ -371,18 +374,15 @@ pub fn load_current_developed_thumbnail(
 /// A thumbnail that no longer matches is removed.
 pub fn load_developed_thumbnail_cache(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
     maximum_edge: u32,
 ) -> Result<Option<RawThumbnail>, String> {
-    let cache_path = developed_thumbnail_cache_path(app, raw_uri)?;
+    let cache_path = developed_thumbnail_cache_path(app, photo)?;
     if !cache_path.is_file() || !fingerprint_path(&cache_path).is_file() {
         return Ok(None);
     }
-    let current = match sidecar_render_fingerprint(app, raw_uri, display_name)? {
-        Some(fingerprint) => {
-            developed_fingerprint_matches(app, raw_uri, display_name, &cache_path, fingerprint)?
-        }
+    let current = match sidecar_render_fingerprint(app, photo)? {
+        Some(fingerprint) => developed_fingerprint_matches(app, photo, &cache_path, fingerprint)?,
         None => false,
     };
     if !current {
@@ -394,14 +394,13 @@ pub fn load_developed_thumbnail_cache(
 
 pub fn save_developed_thumbnail_cache(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
     thumbnail: &RawThumbnail,
 ) -> Result<(), String> {
-    let Some(fingerprint) = sidecar_render_fingerprint(app, raw_uri, display_name)? else {
+    let Some(fingerprint) = sidecar_render_fingerprint(app, photo)? else {
         return Err("edit sidecar disappeared before thumbnail capture".to_owned());
     };
-    if store_developed_thumbnail(app, raw_uri, display_name, thumbnail, fingerprint)? {
+    if store_developed_thumbnail(app, photo, thumbnail, fingerprint)? {
         Ok(())
     } else {
         Err("edit sidecar changed while its thumbnail was being cached".to_owned())
@@ -413,15 +412,14 @@ pub fn save_developed_thumbnail_cache(
 /// has that fingerprint.
 pub fn save_rendered_developed_thumbnail(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
     thumbnail: &RawThumbnail,
     render_fingerprint: u64,
 ) -> Result<bool, String> {
-    if sidecar_render_fingerprint(app, raw_uri, display_name)? != Some(render_fingerprint) {
+    if sidecar_render_fingerprint(app, photo)? != Some(render_fingerprint) {
         return Ok(false);
     }
-    store_developed_thumbnail(app, raw_uri, display_name, thumbnail, render_fingerprint)
+    store_developed_thumbnail(app, photo, thumbnail, render_fingerprint)
 }
 
 /// Writes the developed thumbnail with `render_fingerprint`. The sidecar is
@@ -429,12 +427,11 @@ pub fn save_rendered_developed_thumbnail(
 /// date the moment it is written, so it is removed and false returned.
 fn store_developed_thumbnail(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
     thumbnail: &RawThumbnail,
     render_fingerprint: u64,
 ) -> Result<bool, String> {
-    let cache_path = developed_thumbnail_cache_path(app, raw_uri)?;
+    let cache_path = developed_thumbnail_cache_path(app, photo)?;
     let fingerprint_path = fingerprint_path(&cache_path);
     calibraw_core::thumbnail_cache::save_jpeg(&cache_path, thumbnail)?;
     calibraw_core::file_ops::write_bytes_atomically(
@@ -447,7 +444,7 @@ fn store_developed_thumbnail(
             fingerprint_path.display()
         )
     })?;
-    if sidecar_render_fingerprint(app, raw_uri, display_name)? != Some(render_fingerprint) {
+    if sidecar_render_fingerprint(app, photo)? != Some(render_fingerprint) {
         remove_developed_thumbnail(&cache_path);
         return Ok(false);
     }
@@ -455,19 +452,32 @@ fn store_developed_thumbnail(
     Ok(true)
 }
 
-/// Gives the photo at `destination_uri` the developed thumbnail of the one at
-/// `source_uri`, when that has one.
+/// Gives the photo at `destination_uri`, with its own edits, the developed
+/// thumbnail of `source`, when that has one.
 pub fn copy_library_developed_thumbnail_cache(
     app: &AndroidApp,
-    source_uri: &str,
+    source: &LibraryPhoto,
     destination_uri: &str,
 ) -> Result<(), String> {
-    let source = developed_thumbnail_cache_path(app, source_uri)?;
+    let destination = LibraryPhoto {
+        raw_uri: destination_uri.to_owned(),
+        display_name: source.display_name.clone(),
+        copy: None,
+    };
+    copy_developed_thumbnail(app, source, &destination)
+}
+
+pub(super) fn copy_developed_thumbnail(
+    app: &AndroidApp,
+    source: &LibraryPhoto,
+    destination: &LibraryPhoto,
+) -> Result<(), String> {
+    let source = developed_thumbnail_cache_path(app, source)?;
     let source_fingerprint = fingerprint_path(&source);
     if !source.is_file() || !source_fingerprint.is_file() {
         return Ok(());
     }
-    let destination = developed_thumbnail_cache_path(app, destination_uri)?;
+    let destination = developed_thumbnail_cache_path(app, destination)?;
     let copied = fs::copy(&source, &destination)
         .and_then(|_| fs::copy(&source_fingerprint, fingerprint_path(&destination)));
     if let Err(error) = copied {

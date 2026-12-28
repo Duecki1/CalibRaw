@@ -163,7 +163,12 @@ pub(super) fn pack_adjustment_mask(mask: &LocalMask, monochrome: bool) -> MaskDa
             effect_params::adjustment::CLARITY.clamp(adjustment.clarity),
             effect_params::adjustment::DEHAZE.clamp(adjustment.dehaze),
         ],
-        adjust_3: [0.0; 4],
+        adjust_3: [
+            effect_params::adjustment::VIBRANCE.clamp(adjustment.vibrance),
+            effect_params::adjustment::LUMINANCE_DENOISE.clamp(adjustment.luminance_denoise),
+            effect_params::adjustment::COLOR_DENOISE.clamp(adjustment.color_denoise),
+            effect_params::adjustment::SHARPNESS.clamp(adjustment.sharpness),
+        ],
         effect_options: [0.0; 4],
         curves: pack_local_point_curve(&adjustment.tone_curve),
         grade_shadows: pack_color_grade_wheel(adjustment.color_grading.shadows),

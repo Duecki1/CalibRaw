@@ -11,7 +11,9 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -25,9 +27,9 @@ final class AndroidStorageContract {
     static final String SIDECAR_SUFFIX = ".calibraw";
     static final String AI_DENOISE_SUFFIX = ".calibraw-denoise";
     static final String PEOPLE_ANALYSIS_SUFFIX = ".calibraw-people";
-    /** Kept beside a photo, and made again by the app when one is lost. */
-    static final String[] REGENERATED_COMPANION_SUFFIXES = {
-            AI_DENOISE_SUFFIX, PEOPLE_ANALYSIS_SUFFIX
+    /** The files of one version of a photo's edits. */
+    static final String[] VERSION_SUFFIXES = {
+            SIDECAR_SUFFIX, AI_DENOISE_SUFFIX, PEOPLE_ANALYSIS_SUFFIX
     };
     /**
      * The XMP sidecar other photo apps keep beside a photo. The one named after the photo's full
@@ -151,16 +153,6 @@ final class AndroidStorageContract {
         return companionDisplayName(rawDisplayName, SIDECAR_SUFFIX);
     }
 
-    /** The AI-denoise result kept next to a RAW while its edit uses AI denoise. */
-    static String aiDenoiseDisplayName(String rawDisplayName) {
-        return companionDisplayName(rawDisplayName, AI_DENOISE_SUFFIX);
-    }
-
-    /** The people analysis kept next to a RAW while its edit has a people mask. */
-    static String peopleAnalysisDisplayName(String rawDisplayName) {
-        return companionDisplayName(rawDisplayName, PEOPLE_ANALYSIS_SUFFIX);
-    }
-
     /**
      * The photo's XMP sidecar, named as other photo apps name it: after its full name
      * ("IMG_0001.CR3.xmp", darktable and digiKam), or with {@code basename} after its name
@@ -198,9 +190,7 @@ final class AndroidStorageContract {
 
     /** Whether the file {@code name} is kept beside the photo {@code photoName}. */
     static boolean isCompanionOf(String name, String photoName) {
-        String suffix = companionSuffix(name);
-        return suffix != null
-                && (name.equalsIgnoreCase(photoName + suffix) || isBasenameXmpOf(name, photoName));
+        return CompanionName.isOfPhoto(name, photoName) || isBasenameXmpOf(name, photoName);
     }
 
     /**
@@ -265,17 +255,18 @@ final class AndroidStorageContract {
      * a file kept beside a photo of that name is there.
      */
     static File uniqueFileWithCompanions(File directory, String displayName) {
-        return uniqueFile(directory, displayName, candidate -> {
-            if (candidate.exists()) {
-                return true;
-            }
-            for (String suffix : COMPANION_SUFFIXES) {
-                if (new File(directory, candidate.getName() + suffix).exists()) {
-                    return true;
-                }
-            }
-            return false;
-        });
+        List<String> names = namesIn(directory);
+        return uniqueFile(
+                directory,
+                displayName,
+                candidate -> candidate.exists()
+                        || CompanionName.anyOfPhoto(names, candidate.getName()));
+    }
+
+    /** What {@code directory} holds; nothing when it cannot be read. */
+    static List<String> namesIn(File directory) {
+        String[] names = directory.list();
+        return names == null ? Collections.emptyList() : Arrays.asList(names);
     }
 
     private static File uniqueFile(File directory, String displayName, Predicate<File> isTaken) {
@@ -399,36 +390,6 @@ final class AndroidStorageContract {
             offset += Character.charCount(codePoint);
         }
         return truncated.toString();
-    }
-
-    static void deleteSidecar(File directory, String rawDisplayName) {
-        File sidecar = new File(directory, sidecarDisplayName(rawDisplayName));
-        if (sidecar.exists() && !sidecar.delete()) {
-            throw new IllegalStateException("Could not delete the RAW sidecar");
-        }
-    }
-
-    static void deleteAiDenoiseResult(File directory, String rawDisplayName) {
-        File result = new File(directory, aiDenoiseDisplayName(rawDisplayName));
-        if (result.exists() && !result.delete()) {
-            throw new IllegalStateException("Could not delete the AI-denoise result");
-        }
-    }
-
-    static void deletePeopleAnalysis(File directory, String rawDisplayName) {
-        File analysis = new File(directory, peopleAnalysisDisplayName(rawDisplayName));
-        if (analysis.exists() && !analysis.delete()) {
-            throw new IllegalStateException("Could not delete the people analysis");
-        }
-    }
-
-    static String publishSidecarAtomically(
-            File cached,
-            File directory,
-            String rawDisplayName,
-            long maximumBytes) throws Exception {
-        return publishAtomically(
-                cached, directory, sidecarDisplayName(rawDisplayName), maximumBytes);
     }
 
     /** Replaces {@code name} in {@code directory} with a copy of {@code cached}. */

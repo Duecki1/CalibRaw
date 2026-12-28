@@ -262,7 +262,7 @@ impl CalibRawApp {
         downloads: AiDownloads,
     ) -> bool {
         let Some(raw) = self.develop.loaded_raw.as_ref().cloned() else {
-            self.ui.notice = Some(tr("Open a photo before using Remove.").to_owned());
+            self.announce(tr("Open a photo before using Remove.").to_owned());
             return false;
         };
         let Some(render_state) = frame.wgpu_render_state() else {
@@ -277,9 +277,7 @@ impl CalibRawApp {
             device: render_state.device.clone(),
             queue: render_state.queue.clone(),
             raw,
-            geometry: self.develop.geometry.sanitized(),
             exposure: self.develop.exposure,
-            masks: self.masks.stack.clone(),
             existing,
             selection: selection.clone(),
             opacity: self.inpaint.brush_opacity,
@@ -309,14 +307,18 @@ impl CalibRawApp {
             return;
         }
         // An object part still waiting for its selection would fill nothing.
-        if self.inpaint.draft.parts().iter().any(|part| {
-            matches!(
-                &part.geometry,
-                crate::pipeline::MaskGeometry::Object { mask: None, strokes, .. } if !strokes.is_empty()
-            )
-        }) {
-            self.ui.notice = Some(tr("Wait for the object selection to finish.").to_owned());
-            return;
+        if self
+            .inpaint
+            .draft
+            .parts()
+            .iter()
+            .any(crate::pipeline::MaskComponent::awaits_object_selection)
+        {
+            if self.object_waits_for_mask() {
+                self.announce(tr("Wait for the object selection to finish.").to_owned());
+                return;
+            }
+            self.drop_unanswered_remove_prompts();
         }
         self.inpaint.area_pointer = AreaPointer::default();
         self.inpaint.pending_remove = Some(RemoveSelection::Area(self.inpaint.draft.clone()));
@@ -439,7 +441,7 @@ impl CalibRawApp {
             return;
         }
         let Some(raw) = self.develop.loaded_raw.as_ref().cloned() else {
-            self.ui.notice = Some(tr("Open a photo before using retouch brushes.").to_owned());
+            self.announce(tr("Open a photo before using retouch brushes.").to_owned());
             return;
         };
         let Some(render_state) = frame.wgpu_render_state() else {
@@ -454,9 +456,7 @@ impl CalibRawApp {
             device: render_state.device.clone(),
             queue: render_state.queue.clone(),
             raw,
-            geometry: self.develop.geometry.sanitized(),
             exposure: self.develop.exposure,
-            masks: self.masks.stack.clone(),
             existing,
             brush: brush.clone(),
             retouch,

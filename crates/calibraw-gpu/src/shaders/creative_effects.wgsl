@@ -73,7 +73,7 @@ fn apply_glow(pos: vec2<i32>, rgb: vec3<f32>) -> vec3<f32> {
     return rgb + bloom * 2.8 * core_protection;
 }
 
-// Mask Saturation, Texture and Clarity. Mask Dehaze runs with the global one
+// Mask Saturation, Vibrance, Texture and Clarity. Mask Dehaze runs with the global one
 // in the scene preparation (SceneAdjustments::dehaze_amount_at).
 fn apply_local_scene_effect_nodes(pos: vec2<i32>, input_rgb: vec3<f32>) -> vec3<f32> {
     var rgb = input_rgb;
@@ -82,14 +82,21 @@ fn apply_local_scene_effect_nodes(pos: vec2<i32>, input_rgb: vec3<f32>) -> vec3<
         let state = Common::mask_metadata(index);
         if !Common::mask_slot_applies(state, 0u) { continue; }
         let local = Common::mask_adjust_2_field(index);
-        if max(abs(local.x), max(abs(local.y), abs(local.z))) <= 1e-7 {
+        let vibrance = Common::mask_adjust_3_field(index).x;
+        if max(max(abs(local.x), abs(vibrance)), max(abs(local.y), abs(local.z))) <= 1e-7 {
             continue;
         }
         let weight = SceneAdjustments::local_mask_weight(pos, index);
         if weight <= 1e-5 { continue; }
         var adjusted = rgb;
         adjusted = DetailScaleSpace::apply_texture_and_clarity_values(pos, adjusted, local.y, local.z);
-        adjusted = BasicAdjustments::apply_saturation_value(adjusted, local.x);
+        // Without Vibrance the Saturation function alone, which costs less and
+        // renders a mask without it as before masks had Vibrance.
+        if abs(vibrance) > 1e-7 {
+            adjusted = BasicAdjustments::apply_saturation_vibrance_values(adjusted, local.x, vibrance);
+        } else {
+            adjusted = BasicAdjustments::apply_saturation_value(adjusted, local.x);
+        }
         rgb = mix(rgb, adjusted, weight);
     }
     return rgb;
@@ -179,7 +186,7 @@ fn apply_scene_effects_node(@builtin(global_invocation_id) dispatch_gid: vec3<u3
     rgb = BasicAdjustments::apply_saturation_vibrance(rgb);
     rgb = apply_local_scene_effect_nodes(pos, rgb);
     rgb = apply_local_mask_effect_nodes(pos, rgb);
-    textureStore(SceneAdjustments::local_effects_out, pos, vec4<f32>(rgb, 1.0));
+    textureStore(SceneAdjustments::local_effects_out, pos, vec4<f32>(Common::finite_light(rgb), 1.0));
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -264,5 +271,5 @@ fn apply_creative_effects(@builtin(global_invocation_id) dispatch_gid: vec3<u32>
 #ifdef EFFECT_LIGHT_SHAFTS
     rgb = apply_light_shafts(pos, rgb);
 #endif
-    textureStore(SceneAdjustments::creative_effects_out, pos, vec4<f32>(rgb, 1.0));
+    textureStore(SceneAdjustments::creative_effects_out, pos, vec4<f32>(Common::finite_light(rgb), 1.0));
 }

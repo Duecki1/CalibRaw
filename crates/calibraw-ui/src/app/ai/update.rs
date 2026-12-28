@@ -99,7 +99,7 @@ impl CalibRawApp {
 
     pub(crate) fn request_ai_update(&mut self, frame: &eframe::Frame) {
         if self.ai_update_busy() {
-            self.ui.notice = Some(tr("Wait for the current AI operation to finish.").to_owned());
+            self.announce(tr("Wait for the current AI operation to finish.").to_owned());
             return;
         }
         let dependencies = self.masks.stack.content_dependencies();
@@ -149,6 +149,9 @@ impl CalibRawApp {
     }
 
     pub(super) fn fill_range_mask_sources(&mut self) {
+        if let Some(source) = &self.masks.source_cache {
+            self.persistence.history.resolve_range_sources(source);
+        }
         self.set_range_mask_sources(Option::is_none);
     }
 
@@ -309,6 +312,7 @@ impl CalibRawApp {
             self.ai.consent = None;
         }
         self.ai.object_pending_target = None;
+        self.ai.objects_waiting.clear();
         self.ai.object_cache = None;
         self.ai.people.pending.clear();
     }
@@ -475,5 +479,62 @@ mod tests {
         app.note_mask_source_changed();
         add_relight(&mut app);
         assert!(app.generated_mask_requested(AiMaskModel::Depth));
+    }
+
+    /// Once a quality setting changes, a result an undo brings back into the
+    /// edit stays there, but the next request runs the model at the new quality
+    /// instead of sharing it.
+    #[test]
+    fn a_changed_quality_does_not_reuse_the_results_of_an_undone_edit() {
+        use calibraw_ai::models::depth::SceneDepthQuality;
+        use calibraw_ai::models::sky::SkyMaskQuality;
+        use calibraw_ai::models::subject::SubjectMaskQuality;
+        let map = MaskImage::new(2, 1, vec![128, 128]).unwrap();
+        let depth = SceneDepth::new(
+            DisparityMap::new(2, 1, vec![20_000, 65_535]).unwrap(),
+            map.clone(),
+            SceneNormals::new_octahedral(map.clone(), map.clone()).unwrap(),
+            SceneCamera {
+                focal_tan: 0.4,
+                fit: [1.0, 0.0],
+                anchors: [1.0, 0.3],
+                frame_relief: 2.0,
+            },
+        )
+        .unwrap();
+        let frame = eframe::Frame::_new_kittest();
+        for (model, kind) in [
+            (AiMaskModel::Subject, MaskKind::Subject),
+            (AiMaskModel::Sky, MaskKind::Sky),
+            (AiMaskModel::Depth, MaskKind::DepthRange),
+        ] {
+            for changes_quality in [false, true] {
+                let mut app = CalibRawApp::empty(&egui::Context::default());
+                app.commit_edit_history_now();
+                app.masks.stack.add_mask(kind, &mask_names()).unwrap();
+                let result = match model {
+                    AiMaskModel::Subject => AiMaskResult::Probability(map.clone()),
+                    AiMaskModel::Sky => AiMaskResult::Sky {
+                        mask: map.clone(),
+                        depth: None,
+                    },
+                    AiMaskModel::Depth => AiMaskResult::SceneDepth(depth.clone()),
+                };
+                assert!(app.apply_generated_mask(model, result));
+                app.commit_edit_history_now();
+                app.masks.stack.clear();
+                app.commit_edit_history_now();
+                if changes_quality {
+                    app.set_subject_mask_quality(SubjectMaskQuality::Low);
+                    app.set_sky_mask_quality(SkyMaskQuality::High);
+                    app.set_scene_depth_quality(SceneDepthQuality::Medium);
+                }
+
+                app.undo_edit();
+                assert_eq!(app.masks.stack.masks.len(), 1);
+                assert!(app.request_generated_mask(model, &frame));
+                assert_eq!(app.generated_mask_requested(model), changes_quality);
+            }
+        }
     }
 }

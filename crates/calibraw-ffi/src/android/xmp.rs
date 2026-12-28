@@ -139,7 +139,11 @@ impl AndroidXmpFiles<'_> {
         .map_err(|error| SidecarError::Platform(format!("could not save it: {error:#}")));
         // Even a failed publish may have replaced the sidecar, which a library
         // listing taken before does not show.
-        note_sidecar_written(self.raw_uri);
+        note_sidecar_written(&LibraryPhoto {
+            raw_uri: self.raw_uri.to_owned(),
+            display_name: self.display_name.to_owned(),
+            copy: None,
+        });
         published
     }
 }
@@ -159,20 +163,23 @@ fn remove_staged(path: &Path) {
 }
 
 /// The review of a library photo, from the review in its CalibRaw sidecar
-/// (`None` when it has none) and, as the XMP settings say, its XMP. `photo`
-/// is a readable path to the photo while the caller has it open.
+/// (`None` when it has none) and, as the XMP settings say, its XMP, which a
+/// virtual copy does not have. `file` is a readable path to the photo while
+/// the caller has it open.
 pub fn resolve_android_review(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
     sidecar_review: Option<PhotoReview>,
-    photo: Option<&Path>,
+    file: Option<&Path>,
 ) -> PhotoReview {
+    if photo.copy.is_some() {
+        return sidecar_review.unwrap_or_default();
+    }
     let files = AndroidXmpFiles {
         app,
-        raw_uri,
-        display_name,
-        photo,
+        raw_uri: &photo.raw_uri,
+        display_name: &photo.display_name,
+        photo: file,
         listed: None,
     };
     xmp_review::resolve_review(&files, sidecar_review)
@@ -201,17 +208,19 @@ pub fn read_android_xmp_review(
 
 /// Saves `review` to a library photo's XMP sidecar when the XMP settings
 /// write XMP; a change of review is saved here before its CalibRaw sidecar,
-/// as on desktop.
+/// as on desktop. That of a virtual copy is in its own sidecar only.
 pub fn save_android_xmp_review(
     app: &AndroidApp,
-    raw_uri: &str,
-    display_name: &str,
+    photo: &LibraryPhoto,
     review: PhotoReview,
 ) -> Result<(), SidecarError> {
+    if photo.copy.is_some() {
+        return Ok(());
+    }
     let files = AndroidXmpFiles {
         app,
-        raw_uri,
-        display_name,
+        raw_uri: &photo.raw_uri,
+        display_name: &photo.display_name,
         photo: None,
         listed: None,
     };

@@ -15,8 +15,8 @@ use super::library_adjustments::LibraryEditReader;
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::sidecar::package::{EditPackage, PackageMissing, PackagePhoto, EDIT_PACKAGE_SUFFIX};
-use crate::sidecar::{EditFingerprint, PhotoReview, SidecarStart};
-use crate::ui::library::{LibraryAsset, LibraryLocator};
+use crate::sidecar::{EditFingerprint, PhotoReview, SidecarStart, SidecarTarget};
+use crate::ui::library::LibraryAsset;
 
 /// [`EDIT_PACKAGE_SUFFIX`] without its dot, for file dialogs.
 const EDIT_FILE_EXTENSIONS: &[&str] = &["calibraw-edit"];
@@ -366,7 +366,7 @@ impl CalibRawApp {
         };
         match saved.destination {
             PackageDestination::File(path) => {
-                self.ui.notice = Some(exported_edit_notice(
+                self.announce(exported_edit_notice(
                     &saved.photo,
                     &path.display().to_string(),
                     &saved.missing,
@@ -403,7 +403,7 @@ impl CalibRawApp {
         };
         match result {
             crate::platform::DocumentSaveResult::Saved(location) => {
-                self.ui.notice = Some(exported_edit_notice(&photo, &location, &missing));
+                self.announce(exported_edit_notice(&photo, &location, &missing));
             }
             crate::platform::DocumentSaveResult::Cancelled => {}
             crate::platform::DocumentSaveResult::Failed(error) => self.report_error(
@@ -496,17 +496,18 @@ fn read_edit_for_export(
     platform: &dyn crate::platform::Platform,
 ) -> Result<ExportedEdit, String> {
     let (metadata, bytes) = match &asset.locator {
-        LibraryLocator::Desktop(path) => (
-            crate::sidecar::load_sidecar_metadata(path).map_err(|error| error.to_string())?,
-            std::fs::metadata(path).ok().map(|metadata| metadata.len()),
+        SidecarTarget::Desktop(photo) => (
+            crate::sidecar::load_sidecar_metadata(photo).map_err(|error| error.to_string())?,
+            std::fs::metadata(photo.path())
+                .ok()
+                .map(|metadata| metadata.len()),
         ),
-        LibraryLocator::Android { uri } => {
+        SidecarTarget::Android(photo) => {
             let metadata = platform
-                .load_sidecar_metadata(uri, &asset.display_name)
+                .load_sidecar_metadata(photo)
                 .map_err(|error| error.to_string())?;
             let review = platform.resolve_photo_review(
-                uri,
-                &asset.display_name,
+                photo,
                 metadata.as_ref().map(|metadata| metadata.review),
                 None,
             );

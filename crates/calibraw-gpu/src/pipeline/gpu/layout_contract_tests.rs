@@ -33,10 +33,11 @@ use super::{
     WIDE_MIXER_HUE,
 };
 use super::{
-    DETAIL_PYRAMID_LEVELS, DETAIL_PYRAMID_TEXTURE_LEVELS, RCD_CHROMA_FROM_GREEN_REACH,
-    RCD_DIRECTIONAL_REACH, RCD_GREEN_FROM_DIRECTIONAL_REACH, RCD_OUTPUT_FREQ_CHROMA_REACH,
-    RCD_OUTPUT_GUARD_REACH, RCD_REFERENCE_FROM_CHROMA_REACH, SENSOR_DENOISE_REACH_BALANCED,
-    SENSOR_DENOISE_REACH_FAST, SENSOR_DENOISE_REACH_HIGH,
+    DETAIL_PYRAMID_LEVELS, DETAIL_PYRAMID_TEXTURE_LEVELS, MASK_DENOISE_ENTRIES,
+    MASK_DENOISE_LEVELS, MASK_DENOISE_OCTAVES, RCD_CHROMA_FROM_GREEN_REACH, RCD_DIRECTIONAL_REACH,
+    RCD_GREEN_FROM_DIRECTIONAL_REACH, RCD_OUTPUT_FREQ_CHROMA_REACH, RCD_OUTPUT_GUARD_REACH,
+    RCD_REFERENCE_FROM_CHROMA_REACH, SENSOR_DENOISE_REACH_BALANCED, SENSOR_DENOISE_REACH_FAST,
+    SENSOR_DENOISE_REACH_HIGH,
 };
 use crate::pipeline::{effect_lanes::options, MaskEffect, ReachGroup, OPTION_COUNT};
 use calibraw_core::pipeline::{
@@ -44,10 +45,13 @@ use calibraw_core::pipeline::{
     SceneRendering, CAPTURE_EDGE_MASK_REACH, CAPTURE_MASK_BLUR_REACH, CAPTURE_PREPARE_REACH,
     CAPTURE_SMALL_KERNEL_SIGMA, CA_WINDOW_RADIUS, COLOR_DENOISE_SCALE_REACH,
     DETAIL_CLARITY_SUPPORT, DETAIL_TEXTURE_SUPPORT, HAZE_BOX_SUPPORT, HAZE_GUIDE_SUPPORT,
-    MAX_LATERAL_SHIFT, MAX_RESOLUTION_SCALE, TONE_GUIDE_RADIUS_CELLS,
+    MASK_DENOISE_LEVEL_REACH, MASK_DENOISE_SUPPORT, MAX_LATERAL_SHIFT, MAX_RESOLUTION_SCALE,
+    TONE_GUIDE_RADIUS_CELLS,
 };
 use naga::proc::Layouter;
+use rayon::prelude::*;
 use std::collections::BTreeSet;
+use std::sync::OnceLock;
 
 /// A Rust struct's size and `(field, offset, size)` list, in declaration order.
 pub(super) type RustLayout = (usize, Vec<(&'static str, usize, usize)>);
@@ -158,39 +162,74 @@ fn f32_constant(module: &naga::Module, name: &str) -> Option<f32> {
     })
 }
 
-/// Every production entry module, composed for both qualities with the
-/// registrations of the sensor layout it is built for.
-fn production_modules() -> Vec<(String, naga::Module)> {
-    let mut modules = Vec::new();
-    for quality in [ProcessingQuality::Preview, ProcessingQuality::High] {
-        let format = processing_work_format(quality);
-        for cfa_kind in [CfaKind::Bayer, CfaKind::XTrans] {
-            let mut manager = ShaderManager::new(format, cfa_kind).expect("register WGSL modules");
-            for shader in shaders::ALL_ENTRY_SHADERS {
-                if shader.sensor.unwrap_or(CfaKind::Bayer) != cfa_kind {
-                    continue;
-                }
-                let module_text = shader.source.module_text();
-                let text = if shader.work_format {
-                    work_shader_source(&module_text, format).expect("specialize work format")
-                } else {
-                    std::borrow::Cow::Borrowed(module_text.as_ref())
-                };
-                let module = manager
-                    .compose_naga_module(
-                        text.as_ref(),
+pub(super) struct ComposedProductionModules {
+    pub(super) entries: Vec<(String, naga::Module)>,
+    pub(super) meta: Vec<(ProcessingQuality, &'static str)>,
+}
+
+/// Every production entry module, composed once per test process for both
+/// qualities with the registrations of the sensor layout it is built for.
+pub(super) fn composed_production_modules() -> &'static ComposedProductionModules {
+    static MODULES: OnceLock<ComposedProductionModules> = OnceLock::new();
+    MODULES.get_or_init(|| {
+        let combinations = [
+            (ProcessingQuality::Preview, CfaKind::Bayer),
+            (ProcessingQuality::Preview, CfaKind::XTrans),
+            (ProcessingQuality::High, CfaKind::Bayer),
+            (ProcessingQuality::High, CfaKind::XTrans),
+        ];
+        let groups: Vec<_> = combinations
+            .into_par_iter()
+            .map(|(quality, cfa_kind)| {
+                let format = processing_work_format(quality);
+                let mut manager =
+                    ShaderManager::new(format, cfa_kind).expect("register WGSL modules");
+                let mut group = Vec::new();
+                for shader in shaders::ALL_ENTRY_SHADERS {
+                    if shader.sensor.unwrap_or(CfaKind::Bayer) != cfa_kind {
+                        continue;
+                    }
+                    let module_text = shader.source.module_text();
+                    let text = if shader.work_format {
+                        work_shader_source(&module_text, format).expect("specialize work format")
+                    } else {
+                        std::borrow::Cow::Borrowed(module_text.as_ref())
+                    };
+                    let module = manager
+                        .compose_naga_module(
+                            text.as_ref(),
+                            shader.source.file_name,
+                            EffectSet::all().shader_defs(),
+                        )
+                        .unwrap_or_else(|error| {
+                            panic!("{} did not compose: {error:#}", shader.label)
+                        });
+                    group.push((
+                        format!("{} ({quality:?}, {cfa_kind:?})", shader.label),
+                        quality,
                         shader.source.file_name,
-                        EffectSet::all().shader_defs(),
-                    )
-                    .unwrap_or_else(|error| panic!("{} did not compose: {error:#}", shader.label));
-                modules.push((
-                    format!("{} ({quality:?}, {cfa_kind:?})", shader.label),
-                    module,
-                ));
+                        module,
+                    ));
+                }
+                group
+            })
+            .collect();
+        let mut entries = Vec::new();
+        let mut meta = Vec::new();
+        for group in groups {
+            for (label, quality, file_name, module) in group {
+                entries.push((label, module));
+                meta.push((quality, file_name));
             }
         }
-    }
-    modules
+        ComposedProductionModules { entries, meta }
+    })
+}
+
+/// Every production entry module, composed for both qualities with the
+/// registrations of the sensor layout it is built for.
+fn production_modules() -> &'static [(String, naga::Module)] {
+    &composed_production_modules().entries
 }
 
 /// naga passes a texture or sampler argument as a pointer parameter, which
@@ -344,7 +383,7 @@ fn shared_uniform_and_mask_structs_match_rust_layouts() {
 
     let modules = production_modules();
     let mut checked = BTreeSet::new();
-    for (context, module) in &modules {
+    for (context, module) in modules {
         for (wgsl_name, rust) in &contracts {
             if check_struct_layout(module, wgsl_name, rust, context) {
                 checked.insert(*wgsl_name);
@@ -396,7 +435,7 @@ fn mask_slot_rows_match_the_rust_layout() {
     let (size, fields) = mask_data_layout();
     let modules = production_modules();
     let mut seen = BTreeSet::new();
-    for (context, module) in &modules {
+    for (context, module) in modules {
         if let Some(rows) = u32_constant(module, "MASK_SLOT_ROWS") {
             assert_eq!(rows as usize * ROW_BYTES, size, "{context}: MASK_SLOT_ROWS");
             seen.insert("MASK_SLOT_ROWS".to_owned());
@@ -441,7 +480,7 @@ fn shared_buffer_bindings_match_the_rust_bind_group_layouts() {
     ];
     let modules = production_modules();
     let mut seen = BTreeSet::new();
-    for (context, module) in &modules {
+    for (context, module) in modules {
         for (_, global) in module.global_variables.iter() {
             let Some(name) = global.name.as_deref().map(undecorated) else {
                 continue;
@@ -467,7 +506,7 @@ fn shared_buffer_bindings_match_the_rust_bind_group_layouts() {
 fn the_look_lut_texture_matches_the_view_layout() {
     let modules = production_modules();
     let mut seen = false;
-    for (context, module) in &modules {
+    for (context, module) in modules {
         for (_, global) in module.global_variables.iter() {
             if global.name.as_deref().map(undecorated) != Some("look_lut_tex") {
                 continue;
@@ -498,7 +537,7 @@ fn the_look_lut_texture_matches_the_view_layout() {
 fn the_graphics_atlas_matches_the_view_layout() {
     let modules = production_modules();
     let mut seen = false;
-    for (context, module) in &modules {
+    for (context, module) in modules {
         for (_, global) in module.global_variables.iter() {
             if global.name.as_deref().map(undecorated) != Some("graphics_atlas_tex") {
                 continue;
@@ -542,7 +581,7 @@ fn shared_u32_constant(modules: &[(String, naga::Module)], name: &str) -> u32 {
 #[test]
 fn shared_constants_and_effect_ids_match_rust() {
     let modules = production_modules();
-    let constant = |name: &str| shared_u32_constant(&modules, name);
+    let constant = |name: &str| shared_u32_constant(modules, name);
 
     assert_eq!(
         constant("MAX_RENDER_MASK_SLOTS") as usize,
@@ -563,7 +602,7 @@ fn shared_constants_and_effect_ids_match_rust() {
     {
         let name = format!("MIXER_HUE_{band}");
         let mut found = false;
-        for (context, module) in &modules {
+        for (context, module) in modules {
             for (_, c) in module.constants.iter() {
                 if c.name.as_deref().map(undecorated) == Some(name.as_str()) {
                     let naga::Expression::Literal(naga::Literal::F32(value)) =
@@ -733,7 +772,7 @@ fn shared_constants_and_effect_ids_match_rust() {
 #[test]
 fn detail_pyramid_levels_and_tile_support_match_the_shader() {
     let modules = production_modules();
-    let constant = |name: &str| shared_u32_constant(&modules, name);
+    let constant = |name: &str| shared_u32_constant(modules, name);
     let levels = constant("DETAIL_PYRAMID_LEVEL_COUNT");
     let texture_levels = constant("DETAIL_PYRAMID_TEXTURE_LEVEL_COUNT");
     let radius = constant("DETAIL_PYRAMID_KERNEL_RADIUS");
@@ -753,7 +792,7 @@ fn detail_pyramid_levels_and_tile_support_match_the_shader() {
 #[test]
 fn chromatic_aberration_reach_matches_the_tile_support() {
     let modules = production_modules();
-    let constant = |name: &str| shared_u32_constant(&modules, name);
+    let constant = |name: &str| shared_u32_constant(modules, name);
     assert_eq!(constant("CA_MAX_LATERAL_SHIFT") as f32, MAX_LATERAL_SHIFT);
     assert_eq!(constant("CA_WINDOW_RADIUS"), CA_WINDOW_RADIUS);
 }
@@ -763,13 +802,14 @@ fn chromatic_aberration_reach_matches_the_tile_support() {
 #[test]
 fn tone_guide_taps_cover_the_largest_scaled_radius() {
     let modules = production_modules();
-    let taps = shared_u32_constant(&modules, "TONE_GUIDE_MAX_RADIUS_CELLS");
+    let taps = shared_u32_constant(modules, "TONE_GUIDE_MAX_RADIUS_CELLS");
     assert!(TONE_GUIDE_RADIUS_CELLS * MAX_RESOLUTION_SCALE <= taps);
 }
 
 /// Bounded export dispatch footprints in `gpu.rs` and `tiles.rs` match the
 /// sampling radii declared in `capture_deconvolution.wgsl`,
-/// `color_denoise.wgsl`, `pass1.wgsl`..`pass4.wgsl` and `noise.wgsl`.
+/// `color_denoise.wgsl`, `mask_denoise.wgsl`, `pass1.wgsl`..`pass4.wgsl` and
+/// `noise.wgsl`.
 #[test]
 fn bounded_dispatch_footprints_match_the_shaders() {
     let modules = production_modules();
@@ -824,6 +864,46 @@ fn bounded_dispatch_footprints_match_the_shaders() {
     assert_eq!(color_denoise_support(DenoiseQuality::Fast), 2);
     assert_eq!(color_denoise_support(DenoiseQuality::Balanced), 30);
     assert_eq!(color_denoise_support(DenoiseQuality::High), 78);
+
+    let mask_denoise_src = shaders::MASK_DENOISE_ENTRY.source.module_text();
+    assert!(
+        mask_denoise_src.contains("for (var y = -extent; y <= extent;")
+            && mask_denoise_src.contains("vec2<i32>(x, y) * step"),
+        "mask_denoise.wgsl kernel changed; update MASK_DENOISE_LEVEL_REACH"
+    );
+    let (_, mask_denoise) = modules
+        .iter()
+        .find(|(name, _)| name.starts_with(shaders::MASK_DENOISE_ENTRY.label))
+        .expect("mask denoise module");
+    assert_eq!(
+        f32_constant(mask_denoise, "MASK_DENOISE_OCTAVES"),
+        Some(MASK_DENOISE_OCTAVES)
+    );
+    for (level, (&reach, entry)) in MASK_DENOISE_LEVEL_REACH
+        .iter()
+        .zip(MASK_DENOISE_ENTRIES)
+        .enumerate()
+    {
+        let step = 1u32 << level;
+        assert_eq!(reach, 2 * step, "level {level} reach");
+        assert_eq!(entry, format!("mask_denoise_step_{step}"));
+        assert_eq!(
+            MASK_DENOISE_ENTRIES[MASK_DENOISE_LEVELS + level],
+            format!("mask_denoise_draft_step_{step}")
+        );
+        for extent in [2, 1] {
+            assert!(
+                mask_denoise_src.contains(&format!(
+                    "mask_denoise_level(pos, {step}, {level}.0, {extent})"
+                )),
+                "mask_denoise.wgsl missing expected level {level} step {step} extent {extent}"
+            );
+        }
+    }
+    assert_eq!(
+        MASK_DENOISE_LEVEL_REACH.iter().sum::<u32>(),
+        MASK_DENOISE_SUPPORT
+    );
 
     // Bayer RCD per-pass sampling radii and sensor luminance denoise reach.
     let pass1_src = shaders::BAYER_RCD_P1_ENTRY.source.module_text();
@@ -958,7 +1038,7 @@ fn haze_buffers_and_supports_match_their_wgsl_declarations() {
     let box_max = u32_constant(haze_analysis, "HAZE_BOX_MAX").expect("WGSL declares HAZE_BOX_MAX");
     assert_eq!(box_max - 1, HAZE_BOX_SUPPORT);
     assert_eq!(
-        shared_u32_constant(&modules, "HAZE_GUIDE_MAX_RADIUS"),
+        shared_u32_constant(modules, "HAZE_GUIDE_MAX_RADIUS"),
         HAZE_GUIDE_SUPPORT
     );
 }
@@ -972,7 +1052,7 @@ fn color_fringe_halo_matches_its_wgsl_reach() {
         MaskEffect::ColorFringe.reach().group(),
         Some((
             ReachGroup::Creative,
-            shared_u32_constant(&modules, "COLOR_FRINGE_SUPPORT")
+            shared_u32_constant(modules, "COLOR_FRINGE_SUPPORT")
         ))
     );
 }
@@ -1224,7 +1304,7 @@ fn scene_bake_uniforms_and_buffers_match_their_wgsl_declarations() {
             .count();
         assert!(found > 0, "{wgsl_name} is declared in the bake's modules");
     }
-    let constant = |name: &str| shared_u32_constant(&modules, name);
+    let constant = |name: &str| shared_u32_constant(modules, name);
     assert_eq!(constant("SCENE_FOCUS_DEPTH_BINS"), SCENE_FOCUS_DEPTH_BINS);
     assert_eq!(constant("SCENE_FOCUS_BLUR_BINS"), SCENE_FOCUS_BLUR_BINS);
     assert_eq!(constant("SCENE_LAYER_LEVELS"), SCENE_LAYER_LEVELS);
@@ -1456,7 +1536,7 @@ fn inputs_left_out_of_a_part_are_not_read_by_it() {
         "inputs left out: {after_scene:?}"
     );
     let no_inputs = BTreeSet::new();
-    for (label, module) in &modules {
+    for (label, module) in modules {
         for entry in &module.entry_points {
             let part = output_part_of_entry(&entry.name);
             let left_out = match part {
@@ -1510,7 +1590,7 @@ fn raw_part_of_module(label: &str) -> Option<RawPart> {
 #[test]
 fn raw_inputs_left_out_of_a_part_are_not_read_by_it() {
     let modules = production_modules();
-    for (label, module) in &modules {
+    for (label, module) in modules {
         let Some(part) = raw_part_of_module(label) else {
             continue;
         };

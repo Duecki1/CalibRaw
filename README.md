@@ -79,7 +79,7 @@ CalibRaw processes photos on the GPU through Vulkan, Direct3D 12 or Metal. OpenG
 | **Windows** | Direct3D 12 or Vulkan. Without either, Windows' software renderer (WARP) is used. |
 | **macOS** | Metal. |
 
-Where more than one graphics API works, such as Direct3D 12 and Vulkan on Windows, Settings > Interface > Graphics backend chooses one; it applies from the next start. `WGPU_BACKEND` (for example `vulkan`) limits which APIs CalibRaw may use and takes precedence.
+Where more than one graphics API works, such as Direct3D 12 and Vulkan on Windows, Settings > Performance > Graphics backend chooses one; it applies from the next start. `WGPU_BACKEND` (for example `vulkan`) limits which APIs CalibRaw may use and takes precedence.
 
 ---
 
@@ -91,7 +91,7 @@ Where more than one graphics API works, such as Direct3D 12 and Vulkan on Window
 - **Android support:** The Android app uses the same engine and `.calibraw` sidecars as the desktop app, with layouts for touch controls.
 - **Broad camera support:** Opens RAW files supported by LibRaw and Rawler, covering a wide range of camera makers and models; see the linked support lists below.
 - **Fast library browsing:** Generates proxy-based previews and caches thumbnails and display metadata for quicker browsing.
-- **Library organization:** Filter photos by rating and pick/reject flags, and sort by file modification date, filename, file size, rating or flag.
+- **Library organization:** Filter photos by rating, pick/reject flags, color labels, edits, camera, lens, ISO and focal length, and sort by file modification date, filename, file size, rating or flag.
 - **Effects with masks:** Apply depth-based fog and relighting, smoke, light rays, glow, halation, edge glow, neon and lens, motion, radial or tilt-shift blur to the whole photo or inside a mask.
 - **Edit Replay:** Export a 30 FPS MP4 showing your edit step by step for Reels, Shorts or before/after posts, or a vertical Showcase that draws your masks and then reveals the edit.
 
@@ -106,6 +106,7 @@ Where more than one graphics API works, such as Direct3D 12 and Vulkan on Window
 - **Local AI Tools (Offline):** Subject, sky, depth and object masks, AI Denoise, and AI Remove.
 - **Android App:** An ARM64 NDK build with 16 KB memory page support, touch layouts, and MediaStore exporting.
 - **Non-Destructive Edits:** All sliders, curves, and masks are saved to lightweight `.calibraw` JSON sidecar files. Importing a photo brings its sidecar and XMP file along; on Android, select them together with the photo.
+- **Virtual Copies:** Give a photo several independent edits without copying its file; each copy has its own sidecar, rating, flag and color label.
 - **Presets:** Save any combination of adjustment groups, masks and profile choices as a named preset, apply it in Develop or to a whole Library selection, and share it as a `.calibraw-preset` file. Imported `.xmp` presets stay as their source, so unsupported settings are kept for later versions; their tone curves, Point Color, lens corrections and Subject, Background, Sky, gradient and luminance-range masks are translated on load.
 - **LUTs:** Import `.cube` 3D LUTs, or link a folder of them and use its files where they are, and apply one per photo with an Amount slider. Batch exports can apply a preset and a LUT to every photo without changing their edits.
 - **Tiled Export & CLI:** Exports large RAW files in tiles to avoid GPU memory limits, plus a command-line tool for batch rendering.

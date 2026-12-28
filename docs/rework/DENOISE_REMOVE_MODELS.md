@@ -139,6 +139,75 @@ restoration, feathering and repeated passes. Reconstructing hidden pixels
 does not measure whether an invented background looks plausible or
 whether a particular object leaves a visible seam.
 
+### Object fringes and specks
+
+28 December 2026. Fills had covered exactly the selected pixels since the
+seam blend. Around an object that left a rim of its blur and glow, and the
+blend carried the rim's colours up to 16 pixels into the fill. Object
+selections also leave specks of a few pixels beside the object, and each one
+got a pass of its own.
+
+**Fringe.** Selected one object with one stroke in nine photos (eight
+Demo2.5 RAWs at 33 MP, Demo3.5's `DSC01000.jpg` at 20 MP), with the Low and
+High object quality. Compared the local mean colour at each distance outside
+the outline with that 44–56 pixels out. Where the outline ran along the
+object, the steep part of the difference ended 5 to 6 pixels out for High and
+6 to 12 for Low at 33 MP, and about 5 at 20 MP. Past that it followed the
+background's own slope. In the other selections, the model had picked only
+part of an object, so its outline has no fringe to measure.
+
+Then filled with Big-LaMa at several growths. The rim is the largest mean
+difference, in 8-bit sRGB levels, between the colours within 18 pixels of the
+outline and a straight line between those 28–46 pixels inside and outside it.
+Backgrounds without a rim score about 5 to 13.
+
+| Selection | Exact | 0.1% | 0.2% | 0.25% | 0.3% |
+|---|---:|---:|---:|---:|---:|
+| Plush in rain, High | 24.0 | 13.4 | 11.9 | 11.9 | 11.3 |
+| Plush in rain, Low | 41.0 | 22.6 | 15.5 | 14.1 | 12.5 |
+| Plush in grass, High | 16.3 | 14.6 | 13.8 | – | 12.9 |
+| Plush in grass, Low | 71.7 | 38.8 | 25.0 | 22.4 | 15.7 |
+| Plush in flowers, High | 20.7 | – | 13.9 | – | – |
+| Ship, High | 18.8 | – | 11.7 | 11.9 | 11.2 |
+| Ship, Low | 22.2 | – | 10.0 | 10.1 | 9.5 |
+| Pink train, High | 10.7 | – | 5.4 | – | – |
+| Pink train, Low | 17.6 | – | 7.5 | – | – |
+| Train in snow, High | 16.4 | – | 16.0 | – | 14.7 |
+
+An added Object part now fills 0.25% of the photo's shorter edge beyond its
+outline (12 pixels at 33 MP). The size follows Low's outlines. High needs
+less: 0.1% already removed most of its rim in the rain photo. Whether the
+pixels it gives up beyond that cost visible detail beside an object was not
+tested. What the outline misses by more than 0.25% stays in the photo.
+
+The fringe is filled only beside object pixels that are still selected, so a
+part erased from the selection keeps its surroundings too. Brush strokes,
+paths, radials and subtractions stay exactly as drawn. Whether an object is
+thin enough for native-resolution tiles is judged without its fringe: a
+bollard about 80 pixels wide took one downscaled pass (2.8 s) with the fringe
+counted and smeared the fence behind it, and four native tiles (15.5 s)
+without, which kept the rail and posts sharp.
+
+**Specks.** The 18 selections had up to 16 specks. The ship at Medium took
+five passes and 31 s, four of them for specks of at most 9 × 4 pixels. With
+the fringe, the specks touch the ship, which leaves one pass and 7 s (debug
+build, RTX 4070 Ti). Specks farther out, up to 64 pixels from a larger spot,
+are filled in that spot's pass when they measure at most 16 pixels. A speck
+gets no fringe of its own. A painted stroke's spots are meant, so they keep
+passes of their own.
+
+The limit comes from test specks filled in the downscaled pass of a disc and
+in passes of their own, and compared with the hidden photo:
+
+- Eight specks of 8 to 32 pixels beside a disc 800 pixels wide, on flowers
+  and on rock: up to 16 pixels both were equally close. At 24 and 32 pixels
+  the shared pass was softer on fine rock.
+- Eighteen specks of 8, 12 and 16 pixels beside a disc 2,700 pixels wide, on
+  flowers and on a train: seventeen looked the same at 3× zoom. One of 12
+  pixels across a petal's edge was visibly softer in the shared pass. One
+  pass took 7 to 9 s for disc and specks, against 16 to 22 s for the nine
+  specks alone.
+
 ### FLUX.2 Klein 4B removal benchmark
 
 **Keep Big-LaMa as the default.** At 512 × 512 it reconstructed the

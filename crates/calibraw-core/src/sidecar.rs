@@ -1,6 +1,6 @@
 use crate::file_ops::write_atomically;
 use crate::luts::LookLut;
-use crate::pipeline::camera_look::{CameraLook, CameraMatch};
+use crate::pipeline::camera_look::CameraMatch;
 use crate::pipeline::remove::RemovePatchSidecarCache;
 use crate::pipeline::{
     lensfun_catalog, CardSwitch, DisparityMap, ExposureParams, GeometryTransform, LensCorrection,
@@ -21,10 +21,13 @@ use std::sync::Arc;
 mod conflict;
 mod edit_fingerprint;
 mod files;
+mod hex_u64;
 mod mask_assets;
 pub mod package;
 mod remove_assets;
 mod size_limits;
+mod snapshots;
+mod virtual_copy;
 pub mod xmp_review;
 use crate::migrations::{self, LegacyEdits};
 pub use conflict::{conflict_copy_suffix, KnownEdits, StoredEdits};
@@ -35,6 +38,14 @@ pub(crate) use mask_assets::decode_mask_png;
 use mask_assets::*;
 use remove_assets::*;
 pub use size_limits::*;
+pub use snapshots::{
+    decode_replaced_sidecar, encode_save, EncodedSave, OpenPhoto, RefusedSnapshot, ReplacedSidecar,
+    SnapshotChange, SnapshotId, SnapshotInfo, SnapshotRefusal, Snapshots, MAX_SNAPSHOTS,
+};
+pub use virtual_copy::{
+    create_virtual_copy, photo_versions, raw_companion_paths, version_suffix, virtual_copies,
+    LibraryPhoto, PhotoFile, VirtualCopy,
+};
 
 // The newest schema of the "CalibRaw edit sidecar" format. Bump this for every incompatible
 // serialized layout change; pre-release AuRaw sidecars use a different format discriminator.
@@ -56,8 +67,11 @@ pub use size_limits::*;
 // sidecars as needing an AI update (`migrations::scene_depth_model`); `normals_version` tells
 // normals development builds saved from today's (`migrations::scene_depth_normals`).
 // Schema 16 adds the scale of Depth Range masks (`migrations::depth_range_scale`).
-// Edits use the oldest schema that holds them (`migrations::older_readers`).
-pub const SIDECAR_SCHEMA_VERSION: u32 = 16;
+// Schema 17 adds the snapshots (`snapshots`).
+// Schema 18 adds the image a Camera match look is fitted to in place of the embedded preview.
+// A sidecar uses the oldest schema that holds its edits, and at least 17 with snapshots
+// (`migrations::older_readers`).
+pub const SIDECAR_SCHEMA_VERSION: u32 = 18;
 /// Mixed into a developed thumbnail's saved fingerprint. Changing it renders
 /// every edited thumbnail again, so a rendering change that is slight at
 /// thumbnail size, or limited to some photos, keeps it and decides per photo
@@ -165,16 +179,58 @@ const MAX_REMOVE_PATCH_EDGE: u32 = 32_768;
 const REMOVE_PATCH_BYTES_PER_PIXEL: u64 = 3 * 2 + 1;
 const MAX_EDIT_NAME_BYTES: usize = 4096;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Whose edits are meant: a photo's own or a virtual copy's, by where they are
+/// kept.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum SidecarTarget {
-    Desktop {
-        raw_path: PathBuf,
-    },
-    /// A photo in Android's media library.
-    Android {
-        raw_uri: String,
-        display_name: String,
-    },
+    /// Beside the photo file.
+    Desktop(PhotoFile),
+    /// With a photo in Android's media library, reached through the platform.
+    Android(LibraryPhoto),
+}
+
+impl SidecarTarget {
+    /// The virtual copy, or `None` for the photo's own edits.
+    pub const fn copy(&self) -> Option<VirtualCopy> {
+        match self {
+            Self::Desktop(photo) => photo.copy(),
+            Self::Android(photo) => photo.copy,
+        }
+    }
+
+    /// The version `copy` of the same photo file.
+    pub fn with_copy(&self, copy: Option<VirtualCopy>) -> Self {
+        match self {
+            Self::Desktop(photo) => Self::Desktop(PhotoFile::new(photo.path(), copy)),
+            Self::Android(photo) => Self::Android(LibraryPhoto {
+                copy,
+                ..photo.clone()
+            }),
+        }
+    }
+
+    /// Whether `other` is a version of the same photo file.
+    pub fn same_file(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Desktop(photo), Self::Desktop(other)) => photo.path() == other.path(),
+            (Self::Android(photo), Self::Android(other)) => {
+                photo.raw_uri == other.raw_uri && photo.display_name == other.display_name
+            }
+            _ => false,
+        }
+    }
+
+    /// The photo's file name.
+    pub fn file_name(&self) -> std::borrow::Cow<'_, str> {
+        match self {
+            Self::Desktop(photo) => photo
+                .path()
+                .file_name()
+                .unwrap_or(photo.path().as_os_str())
+                .to_string_lossy(),
+            Self::Android(photo) => photo.display_name.as_str().into(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -374,7 +430,7 @@ pub struct EditState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look_lut: Option<LookLut>,
     /// Camera match: off, or on with the look fitted to this photo's own
-    /// embedded preview or a fit to come. Presets never change it; a paste
+    /// embedded preview or an image chosen for it, or a fit to come. Presets never change it; a paste
     /// with its category sets whether it is on and its amount
     /// (`transfer_edits`).
     #[serde(flatten)]
@@ -447,10 +503,9 @@ pub fn reset_edit_state(previous: Option<&EditState>, camera_match: bool) -> Edi
     let defaults = default_edit_state();
     let camera_match = match previous {
         _ if !camera_match => CameraMatch::Off,
-        Some(edits) if edits.exposure.scene_rendering == defaults.exposure.scene_rendering => edits
-            .camera_match
-            .clone()
-            .with_amount(CameraLook::DEFAULT_AMOUNT),
+        Some(edits) if edits.exposure.scene_rendering == defaults.exposure.scene_rendering => {
+            edits.camera_match.clone().reset()
+        }
         _ => CameraMatch::PENDING_DEFAULT,
     };
     EditState {
@@ -461,7 +516,7 @@ pub fn reset_edit_state(previous: Option<&EditState>, camera_match: bool) -> Edi
 
 /// Whether `edits` hold anything the user edited. The camera look is part of
 /// how a photo starts, so a sidecar holding only that opens like a first
-/// import that keeps it.
+/// import that keeps it, unless the user chose the image it matches.
 pub fn edit_state_has_adjustments(edits: &EditState) -> bool {
     let default = default_edit_state();
     edits.exposure != default.exposure
@@ -472,6 +527,7 @@ pub fn edit_state_has_adjustments(edits: &EditState) -> bool {
         || edits.subject_refinement != default.subject_refinement
         || edits.lens != default.lens
         || edits.remove != default.remove
+        || edits.camera_match.reference_image().is_some()
 }
 
 fn synchronize_subject_refinement(edits: &mut EditState) {
@@ -493,11 +549,56 @@ pub enum PhotoFlag {
     Picked,
 }
 
+/// A photo's color label, one of the five Lightroom Classic has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorLabel {
+    #[default]
+    None,
+    Red,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+}
+
+impl ColorLabel {
+    /// The labels with a color, in the order apps list them.
+    pub const COLORS: [Self; 5] = [
+        Self::Red,
+        Self::Yellow,
+        Self::Green,
+        Self::Blue,
+        Self::Purple,
+    ];
+
+    /// Whether the photo has no label.
+    pub const fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    /// The color's English name; `None` for [`Self::None`].
+    pub const fn english_name(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::Red => Some("Red"),
+            Self::Yellow => Some("Yellow"),
+            Self::Green => Some("Green"),
+            Self::Blue => Some("Blue"),
+            Self::Purple => Some("Purple"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct PhotoReview {
     pub flag: PhotoFlag,
     pub rating: u8,
+    /// Left out while there is none, so a review without a label is stored as
+    /// it was before labels.
+    #[serde(skip_serializing_if = "ColorLabel::is_none")]
+    pub label: ColorLabel,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -542,6 +643,8 @@ struct SidecarDocument {
     remove_assets: Vec<SidecarRemoveAsset>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     remove_asset_refs: Vec<SidecarRemoveAssetRef>,
+    #[serde(default, skip_serializing_if = "Snapshots::is_empty")]
+    snapshots: Snapshots,
 }
 
 const fn is_zero_u64(value: &u64) -> bool {
@@ -648,6 +751,7 @@ pub struct LoadedSidecar {
     pub edited: bool,
     /// Which edits it holds, to tell later whether it still does.
     pub stored: StoredEdits,
+    pub snapshots: Snapshots,
     pub migrated: bool,
 }
 
@@ -714,23 +818,29 @@ pub use desktop::{
     ai_denoise_path_for_raw, copy_developed_thumbnail_cache, desktop_sidecar_fingerprint,
     developed_thumbnail_cache_is_fresh, developed_thumbnail_path_for_raw,
     invalidate_developed_thumbnail_cache, is_raw_companion_name, load_developed_thumbnail_cache,
-    people_analysis_path_for_raw, raw_companion_paths, remove_desktop_edits,
-    save_developed_thumbnail_cache, xmp_sidecar_path_for_raw, RAW_COMPANION_SUFFIXES,
+    people_analysis_path_for_raw, remove_desktop_edits, save_developed_thumbnail_cache,
+    xmp_sidecar_path_for_raw, RAW_COMPANION_SUFFIXES,
 };
+use desktop::{path_beside_raw, VERSION_SUFFIXES};
 
 /// `edits` alone, for a photo that starts at the defaults.
 pub fn encode(edits: EditState) -> Result<Vec<u8>, SidecarError> {
+    encode_with_snapshots(edits, Snapshots::default())
+}
+
+fn encode_with_snapshots(edits: EditState, snapshots: Snapshots) -> Result<Vec<u8>, SidecarError> {
     let start = EditFingerprint::of_defaults()?;
-    encode_with_review_and_editing_time(edits, PhotoReview::default(), 0, start)
+    encode_with_review_and_editing_time(edits, PhotoReview::default(), 0, start, snapshots)
         .map(|encoded| encoded.bytes)
 }
 
-/// `edits` with the photo's review, editing time and `start`.
+/// `edits` with the photo's review, editing time, `start` and `snapshots`.
 pub fn encode_with_review_and_editing_time(
     mut edits: EditState,
     review: PhotoReview,
     editing_time_ms: u64,
     start: EditFingerprint,
+    snapshots: Snapshots,
 ) -> Result<EncodedSidecar, SidecarError> {
     if review.rating > 5 {
         return Err(SidecarError::Invalid(
@@ -740,7 +850,12 @@ pub fn encode_with_review_and_editing_time(
     synchronize_subject_refinement(&mut edits);
     validate_edit_state(&edits)?;
     let edit_fingerprint = EditFingerprint::of(&edits)?;
-    let schema_version = migrations::older_readers::schema_version(&edits, SIDECAR_SCHEMA_VERSION);
+    let edits_schema = migrations::older_readers::schema_version(&edits);
+    let schema_version = if snapshots.is_empty() {
+        edits_schema
+    } else {
+        edits_schema.max(migrations::older_readers::V17_SCHEMA_VERSION)
+    };
     migrations::mixer_hue::leave_out_wide(&mut edits, schema_version);
     let mask_assets = extract_mask_assets(&mut edits)?;
     let (remove_assets, remove_asset_refs) = extract_remove_assets(&mut edits)?;
@@ -758,6 +873,7 @@ pub fn encode_with_review_and_editing_time(
         scene_depth: mask_assets.scene_depth,
         remove_assets,
         remove_asset_refs,
+        snapshots,
     };
     let mut writer = CappedVec::new(MAX_SIDECAR_BYTES);
     serde_json::to_writer(&mut writer, &document).map_err(|error| {
@@ -809,6 +925,8 @@ fn decode_versioned_document(
         | migrations::older_readers::V13_SCHEMA_VERSION
         | migrations::older_readers::V14_SCHEMA_VERSION
         | migrations::older_readers::V15_SCHEMA_VERSION
+        | migrations::older_readers::V16_SCHEMA_VERSION
+        | migrations::older_readers::V17_SCHEMA_VERSION
         | SIDECAR_SCHEMA_VERSION => Ok((document()?, None)),
         version if version > SIDECAR_SCHEMA_VERSION => Err(SidecarError::Unsupported(format!(
             "sidecar schema {version} is newer than supported schema {SIDECAR_SCHEMA_VERSION}"
@@ -901,6 +1019,7 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
         start,
         edited,
         stored: StoredEdits::in_sidecar(document.edit_fingerprint),
+        snapshots: document.snapshots,
         migrated: depth_migrated
             || depth_model_migrated
             || restored_depth.normals_migrated

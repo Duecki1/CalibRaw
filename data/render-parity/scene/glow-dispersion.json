@@ -6,12 +6,12 @@
           "effect": "StyledGlow",
           "settings": {
             "styled_glow": {
-              "style": "Bloom",
               "amount": 100.0,
+              "dispersion": 80.0,
               "range": 60.0,
               "spread": 75.0,
-              "warmth": 0.0,
-              "dispersion": 80.0
+              "style": "Bloom",
+              "warmth": 0.0
             }
           }
         }

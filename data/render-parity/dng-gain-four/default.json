@@ -1,3 +1,7 @@
 {
-  "edits": { "exposure": { "sharpen_amount": 0 } }
+  "edits": {
+    "exposure": {
+      "sharpen_amount": 0
+    }
+  }
 }

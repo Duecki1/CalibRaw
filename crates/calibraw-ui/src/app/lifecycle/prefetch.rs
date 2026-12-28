@@ -4,6 +4,7 @@
 //! module chooses the neighbours and runs it off the UI thread.
 
 use super::*;
+use crate::sidecar::SidecarTarget;
 use crate::ui::library::LibraryAssetId;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -15,7 +16,7 @@ pub(crate) struct NeighbourPrefetch {
     /// Set to stop the running prefetch.
     running: Option<Arc<AtomicBool>>,
     /// The photo the last prefetch started from, to tell the browsing direction.
-    origin: Option<PathBuf>,
+    origin: Option<LibraryAssetId>,
 }
 
 impl CalibRawApp {
@@ -57,7 +58,12 @@ impl CalibRawApp {
     /// neighbour still covers browsing backwards.
     fn prefetch_neighbour_raws(&mut self) {
         self.cancel_neighbour_prefetch();
-        let Some(current) = self.develop.current_path.clone() else {
+        let Some(current) = self
+            .persistence
+            .sidecar_target
+            .as_ref()
+            .map(LibraryAssetId::from)
+        else {
             return;
         };
         let previous_origin = self
@@ -66,15 +72,17 @@ impl CalibRawApp {
             .origin
             .replace(current.clone());
         let browsing_backwards = previous_origin
-            .and_then(|origin| self.library.filmstrip_index_for_path(&origin))
-            .zip(self.library.filmstrip_index_for_path(&current))
+            .and_then(|origin| self.library.filmstrip_index(&origin))
+            .zip(self.library.filmstrip_index(&current))
             .is_some_and(|(origin, current)| current < origin);
-        let current = LibraryAssetId::Desktop(current);
         let neighbours = [!browsing_backwards, browsing_backwards]
             .into_iter()
             .filter_map(|forward| {
                 let neighbour = self.library.adjacent_library_asset(&current, forward)?;
-                Some(neighbour.desktop_path()?.to_owned())
+                match &neighbour.locator {
+                    SidecarTarget::Desktop(photo) => Some(photo.clone()),
+                    SidecarTarget::Android(_) => None,
+                }
             })
             .take(self.develop.decoded_raws.limit().saturating_sub(1))
             .collect::<Vec<_>>();
@@ -97,12 +105,13 @@ impl CalibRawApp {
             .name("calibraw-raw-prefetch".to_owned())
             .spawn(move || {
                 let is_cancelled = || worker_cancelled.load(Ordering::Acquire);
-                for path in neighbours {
+                for photo in neighbours {
                     if is_cancelled() {
                         return;
                     }
                     let started = Instant::now();
-                    match prepare_ahead_of_open(&context, &path, is_cancelled) {
+                    let path = photo.path().to_owned();
+                    match prepare_ahead_of_open(&context, photo, is_cancelled) {
                         Ok(()) => calibraw_core::diagnostics::record(format!(
                             "Prefetched {} in {:.3}s",
                             path.display(),

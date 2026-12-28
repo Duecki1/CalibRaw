@@ -77,7 +77,7 @@ impl LibraryState {
                 Ok(()) => folder,
                 Err(error) => {
                     // The platform still lists from the root's top.
-                    self.status = error;
+                    self.report(error);
                     String::new()
                 }
             }
@@ -114,7 +114,7 @@ impl LibraryState {
             return false;
         }
         if let Err(error) = self.platform.select_library_folder(&folder) {
-            self.status = error;
+            self.report(error);
             return false;
         }
         self.media.folder = folder;
@@ -128,16 +128,5 @@ impl LibraryState {
         self.reset_folder_contents();
         self.rescan(context);
         true
-    }
-
-    pub(crate) fn android_loading_thumbnail_for_uri(
-        &mut self,
-        uri: &str,
-        context: &egui::Context,
-    ) -> Option<(egui::TextureHandle, [u32; 2], Option<egui::Color32>)> {
-        let asset_id = LibraryAssetId::Android(uri.to_owned());
-        let index = self.entry_indices.get(&asset_id).copied()?;
-        self.restore_resident_thumbnail_texture(index, context);
-        self.loading_thumbnail_for_index(index)
     }
 }

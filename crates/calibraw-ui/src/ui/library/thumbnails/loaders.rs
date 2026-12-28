@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::photo_label::photo_label;
 use crate::sidecar::xmp_review::{self, XmpReview, XmpSidecarName};
 use crate::sidecar::SidecarSummary;
 use calibraw_core::display_metadata_cache::XmpSidecarStamps;
@@ -12,7 +13,7 @@ use calibraw_core::pipeline::RawDisplayMetadata;
 /// `maximum_edge` with `renderer`, or the camera's preview when it has none or
 /// they cannot render.
 pub(crate) fn load_reference_preview(
-    photo: &crate::app::EditedPhoto,
+    photo: &SidecarTarget,
     maximum_edge: u32,
     renderer: Option<(&crate::app::SavedEditsGpu, &crate::app::SavedEditsSettings)>,
     platform: &dyn Platform,
@@ -22,8 +23,8 @@ pub(crate) fn load_reference_preview(
         return Err(tr("reference preview edge must be non-zero").to_owned());
     }
 
-    if let crate::app::EditedPhoto::File(path) = photo {
-        match crate::sidecar::load_developed_thumbnail_cache(path, maximum_edge) {
+    if let SidecarTarget::Desktop(file) = photo {
+        match crate::sidecar::load_developed_thumbnail_cache(file, maximum_edge) {
             Ok(Some(thumbnail))
                 if maximum_edge <= THUMBNAIL_EDGE
                     || thumbnail.width.max(thumbnail.height)
@@ -34,7 +35,7 @@ pub(crate) fn load_reference_preview(
             Ok(_) => {}
             Err(error) => log::warn!(
                 "could not use the developed thumbnail of {}: {error}",
-                path.display()
+                photo_label(photo)
             ),
         }
     }
@@ -55,7 +56,7 @@ pub(crate) fn load_reference_preview(
             Ok(crate::app::EditedRender::Unedited | crate::app::EditedRender::Cancelled) => {}
             Err(error) => log::warn!(
                 "could not render the edits of reference photo {}: {error}",
-                photo.label()
+                photo_label(photo)
             ),
         }
     }
@@ -70,13 +71,12 @@ pub(crate) fn load_reference_preview(
         )
     };
     match photo {
-        crate::app::EditedPhoto::File(path) => {
-            load_raw_thumbnail(path, maximum_edge).map_err(|error| failed(&format!("{error:#}")))
-        }
-        crate::app::EditedPhoto::MediaLibrary { uri, display_name } => {
+        SidecarTarget::Desktop(file) => load_raw_thumbnail(file.path(), maximum_edge)
+            .map_err(|error| failed(&format!("{error:#}"))),
+        SidecarTarget::Android(photo) => {
             let mut thumbnail = None;
             platform
-                .read_library_photo(uri, display_name, &mut |path| {
+                .read_library_photo(&photo.raw_uri, &photo.display_name, &mut |path| {
                     let read = load_raw_thumbnail(path, maximum_edge)
                         .map_err(|error| format!("{error:#}"))?;
                     thumbnail = Some(read);
@@ -89,18 +89,18 @@ pub(crate) fn load_reference_preview(
 }
 
 pub(crate) fn load_desktop_cached_thumbnail(
-    path: &Path,
+    file: &PhotoFile,
     maximum_edge: u32,
 ) -> Result<Option<RawThumbnail>, String> {
-    match crate::sidecar::load_developed_thumbnail_cache(path, maximum_edge) {
+    match crate::sidecar::load_developed_thumbnail_cache(file, maximum_edge) {
         Ok(Some(thumbnail)) => return Ok(Some(thumbnail)),
         Ok(None) => {}
         Err(error) => log::warn!(
             "could not use developed loading thumbnail for {}: {error}",
-            path.display()
+            file.path().display()
         ),
     }
-    calibraw_core::thumbnail_cache::load_desktop_raw_thumbnail(path, maximum_edge)
+    calibraw_core::thumbnail_cache::load_desktop_raw_thumbnail(file.path(), maximum_edge)
 }
 
 /// A desktop photo's thumbnail: the developed one while it matches the
@@ -110,10 +110,11 @@ pub(in crate::ui::library) fn load_desktop_library_thumbnail(
     asset: &LibraryAsset,
     deferred_metadata: &DeferredFolderMetadata,
 ) -> Result<LoadedLibraryThumbnail, String> {
-    let Some(path) = asset.desktop_path() else {
+    let SidecarTarget::Desktop(file) = &asset.locator else {
         return Err(tr("invalid desktop thumbnail request").to_owned());
     };
-    match crate::sidecar::load_developed_thumbnail_cache(path, THUMBNAIL_EDGE) {
+    let path = file.path();
+    match crate::sidecar::load_developed_thumbnail_cache(file, THUMBNAIL_EDGE) {
         Ok(Some(thumbnail)) => {
             let mut loaded = loaded_library_thumbnail(thumbnail, LoadedEdits::Developed);
             loaded.display_metadata = deferred_metadata.read_pending(&asset.id, path);
@@ -125,18 +126,19 @@ pub(in crate::ui::library) fn load_desktop_library_thumbnail(
             path.display()
         ),
     }
-    let has_edits = crate::sidecar::sidecar_path_for_raw(path).is_file();
-    load_desktop_raw_library_thumbnail(&asset.id, path, has_edits, deferred_metadata)
+    let has_edits = crate::sidecar::sidecar_path_for_raw(file).is_file();
+    load_desktop_raw_library_thumbnail(&asset.id, file, has_edits, deferred_metadata)
 }
 
 fn load_desktop_raw_library_thumbnail(
     asset_id: &LibraryAssetId,
-    path: &Path,
+    file: &PhotoFile,
     has_edits: bool,
     deferred_metadata: &DeferredFolderMetadata,
 ) -> Result<LoadedLibraryThumbnail, String> {
+    let path = file.path();
     let (geometry, has_edits) =
-        crate::sidecar::load_photo_preview_info(path).unwrap_or_else(|error| {
+        crate::sidecar::load_photo_preview_info(file).unwrap_or_else(|error| {
             log::warn!(
                 "Could not read preview edits for {}: {error}",
                 path.display()
@@ -206,7 +208,7 @@ pub(in crate::ui::library) fn load_media_library_thumbnail(
     extraction: &ExtractionPermits,
     asset: &LibraryAsset,
 ) -> Result<LoadedLibraryThumbnail, String> {
-    let Some(uri) = asset.android_uri() else {
+    let SidecarTarget::Android(photo) = &asset.locator else {
         return Err(tr("invalid Android thumbnail request").to_owned());
     };
     let photo = MediaPhoto {
@@ -214,10 +216,10 @@ pub(in crate::ui::library) fn load_media_library_thumbnail(
         folder,
         extraction,
         asset,
-        uri,
+        photo,
     };
     let written_since_listing =
-        platform.sidecar_written_since(uri, folder.sidecar_writes_before_listing());
+        platform.sidecar_written_since(photo.photo, folder.sidecar_writes_before_listing());
     let sidecar = match folder.sidecar(&asset.id) {
         PhotoSidecar::Unlisted => return photo.load_unlisted(),
         // A rating, paste or edit since the listing: what it says is out of date.
@@ -229,8 +231,7 @@ pub(in crate::ui::library) fn load_media_library_thumbnail(
     let badges = photo.badges(sidecar.as_ref(), written_since_listing);
     if let Some(summary) = &sidecar {
         match platform.load_current_developed_thumbnail(
-            uri,
-            &asset.display_name,
+            photo.photo,
             summary.render_fingerprint,
             THUMBNAIL_EDGE,
         ) {
@@ -255,7 +256,8 @@ struct MediaPhoto<'a> {
     folder: &'a DeferredFolderMetadata,
     extraction: &'a ExtractionPermits,
     asset: &'a LibraryAsset,
-    uri: &'a str,
+    /// `asset`'s photo.
+    photo: &'a LibraryPhoto,
 }
 
 impl MediaPhoto<'_> {
@@ -264,12 +266,12 @@ impl MediaPhoto<'_> {
         let display_name = self.asset.display_name.as_str();
         match self
             .platform
-            .load_developed_thumbnail_cache(self.uri, display_name, THUMBNAIL_EDGE)
+            .load_developed_thumbnail_cache(self.photo, THUMBNAIL_EDGE)
         {
             Ok(Some(thumbnail)) => {
                 let badges = self
                     .platform
-                    .load_sidecar_metadata(self.uri, display_name)
+                    .load_sidecar_metadata(self.photo)
                     .unwrap_or_else(|error| {
                         log::warn!(
                             "could not inspect Android review sidecar for {display_name}: {error}"
@@ -289,7 +291,7 @@ impl MediaPhoto<'_> {
         }
         let sidecar = self
             .platform
-            .load_sidecar(self.uri, display_name)
+            .load_sidecar(self.photo)
             .unwrap_or_else(|error| {
                 log::warn!("could not inspect Android edit sidecar for {display_name}: {error}");
                 None
@@ -315,11 +317,16 @@ impl MediaPhoto<'_> {
         sidecar: Option<&SidecarSummary>,
         written_since_listing: bool,
     ) -> SidecarBadges {
-        let review =
-            xmp_review::resolve_review_from(sidecar.map(|summary| summary.review), |preferred| {
+        let sidecar_review = sidecar.map(|summary| summary.review);
+        let review = if self.photo.copy.is_some() {
+            // XMP describes the photo, not its virtual copies.
+            sidecar_review
+        } else {
+            xmp_review::resolve_review_from(sidecar_review, |preferred| {
                 Some(self.xmp_review(preferred, written_since_listing))
             })
-            .unwrap_or_default();
+        }
+        .unwrap_or_default();
         SidecarBadges {
             review,
             edited: sidecar.is_some_and(|summary| summary.edited),
@@ -336,7 +343,7 @@ impl MediaPhoto<'_> {
                 let review = self.read_xmp_review(preferred, Some(sources.sidecars()));
                 // The settings may have changed since the listing.
                 if sources.preferred() == preferred {
-                    self.folder.record_xmp(&self.asset.id, review);
+                    self.folder.record_xmp(&self.asset.id, review.clone());
                 }
                 review
             }
@@ -355,18 +362,19 @@ impl MediaPhoto<'_> {
     ) -> XmpReview {
         // Reads the photo itself when no XMP sidecar records a review.
         let _permit = self.extraction.acquire();
-        self.platform
-            .read_xmp_review(self.uri, &self.asset.display_name, preferred, listed)
+        self.platform.read_xmp_review(
+            &self.photo.raw_uri,
+            &self.photo.display_name,
+            preferred,
+            listed,
+        )
     }
 
     /// Reads the photo's sidecar. With `record`, its summary is kept under the
     /// stamp the listing gave, which it must still have: not after the app
     /// wrote it since.
     fn read_sidecar_summary(&self, record: bool) -> Option<crate::sidecar::SidecarSummary> {
-        match self
-            .platform
-            .load_sidecar_summary(self.uri, &self.asset.display_name)
-        {
+        match self.platform.load_sidecar_summary(self.photo) {
             Ok(Some(summary)) => {
                 if record {
                     self.folder.record_sidecar(&self.asset.id, summary.clone());
@@ -422,8 +430,8 @@ impl MediaPhoto<'_> {
     fn embedded_preview(&self) -> Result<(RawThumbnail, Option<RawDisplayMetadata>), String> {
         let metadata = &self.asset.metadata;
         match self.platform.load_cached_library_preview(
-            self.uri,
-            &self.asset.display_name,
+            &self.photo.raw_uri,
+            &self.photo.display_name,
             metadata.bytes,
             metadata.modified_seconds,
             THUMBNAIL_EDGE,
@@ -439,8 +447,8 @@ impl MediaPhoto<'_> {
         let (thumbnail, read) = {
             let _permit = self.extraction.acquire();
             self.platform.extract_library_preview(
-                self.uri,
-                &self.asset.display_name,
+                &self.photo.raw_uri,
+                &self.photo.display_name,
                 metadata.bytes,
                 metadata.modified_seconds,
                 THUMBNAIL_EDGE,
@@ -452,10 +460,7 @@ impl MediaPhoto<'_> {
         } else {
             read
         };
-        Ok((
-            thumbnail,
-            display_metadata.map(media_library_display_metadata),
-        ))
+        Ok((thumbnail, display_metadata))
     }
 
     /// Reads the display metadata the folder cache lacks, on its own; `None`
@@ -467,11 +472,9 @@ impl MediaPhoto<'_> {
         let read = {
             let _permit = self.extraction.acquire();
             self.platform
-                .load_library_display_metadata(self.uri, &self.asset.display_name)
+                .load_library_display_metadata(&self.photo.raw_uri, &self.photo.display_name)
         };
         let read = read.map_err(|error| log::warn!("{error}")).ok();
-        self.folder
-            .complete(&self.asset.id, read)
-            .map(media_library_display_metadata)
+        self.folder.complete(&self.asset.id, read)
     }
 }

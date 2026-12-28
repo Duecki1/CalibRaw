@@ -26,12 +26,14 @@
 //!
 //! The camera profile is named in the sidecar only, and the companions
 //! beside a photo (AI denoise, people analysis) are not carried: they can be
-//! made again.
+//! made again. Neither are the photo's snapshots: a package is one edit, and
+//! importing it keeps the snapshots of the photo it is applied to, also when
+//! it is a bare sidecar that has some.
 
 use super::conflict::photo_name_of_sidecar;
 use super::{
     decode, encode_with_review_and_editing_time, EditFingerprint, EditState, LoadedSidecar,
-    PhotoReview, SidecarError, MAX_SIDECAR_BYTES,
+    PhotoReview, SidecarError, Snapshots, MAX_SIDECAR_BYTES,
 };
 use crate::luts::{LutId, LutLibraryError, LutStore, MAX_CUBE_FILE_BYTES};
 use crate::pipeline::graphics::fonts::{
@@ -303,8 +305,14 @@ impl EditPackage {
         }
         // Encoding moves the edits; the sidecar is read back once, as an
         // import reads it.
-        let sidecar_bytes =
-            encode_with_review_and_editing_time(edits, review, editing_time_ms, start)?.bytes;
+        let sidecar_bytes = encode_with_review_and_editing_time(
+            edits,
+            review,
+            editing_time_ms,
+            start,
+            Snapshots::default(),
+        )?
+        .bytes;
         // A package this device could not read again is refused here.
         let total = sidecar_bytes.len() as u64
             + lut_files

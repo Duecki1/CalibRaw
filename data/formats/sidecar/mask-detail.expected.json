@@ -1,0 +1,49 @@
+{
+  "edited": true,
+  "migrated": false,
+  "saved": {
+    "edit_fingerprint": "8d6ec794eeed0424",
+    "edits": {
+      "exposure": {
+        "scene_rendering": "hue_preserving"
+      },
+      "masks": {
+        "masks": [
+          {
+            "adjustments": {
+              "color_denoise": 45.0,
+              "luminance_denoise": 30.0,
+              "saturation": 20.0,
+              "sharpness": -25.0
+            },
+            "adjustments_enabled": true,
+            "components": [
+              {
+                "combine": "Add",
+                "enabled": true,
+                "geometry": {
+                  "Radial": {
+                    "center": [0.4,0.45],
+                    "feather": 0.6,
+                    "initialized": true,
+                    "radius": [0.25,0.2],
+                    "rotation": 0.3
+                  }
+                },
+                "invert": false,
+                "kind": "Radial",
+                "name": "Radial Gradient"
+              }
+            ],
+            "effect": "Adjustment",
+            "enabled": true,
+            "invert": false,
+            "name": "Mask 1",
+            "opacity": 1.0
+          }
+        ]
+      }
+    },
+    "schema_version": 14
+  }
+}

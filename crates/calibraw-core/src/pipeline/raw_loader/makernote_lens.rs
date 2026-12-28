@@ -3,7 +3,7 @@
 //! EXIF lens name at all, and OM Digital bodies name newer versions of lenses
 //! that Lensfun files under the earlier version's name.
 
-use super::LoadedRaw;
+use super::{LoadedRaw, RawDisplayMetadata};
 use rawler::lens::{get_lenses, LensDescription};
 
 /// Rawler's mount names for the lenses these IDs identify.
@@ -17,11 +17,22 @@ pub(super) fn record(raw: &mut LoadedRaw, lens: Option<&LensDescription>) {
     let Some(lens) = lens.filter(|lens| !lens.lens_name.trim().is_empty()) else {
         return;
     };
-    if raw.lens_model.trim().is_empty() {
-        raw.lens_make.clone_from(&lens.lens_make);
-        raw.lens_model.clone_from(&lens.lens_model);
-    }
+    fill_missing_name(&mut raw.lens_make, &mut raw.lens_model, lens);
     raw.makernote_lens_model.clone_from(&lens.lens_name);
+}
+
+/// [`record`] for a photo whose metadata alone is read.
+pub(super) fn record_display(metadata: &mut RawDisplayMetadata, lens: Option<&LensDescription>) {
+    if let Some(lens) = lens.filter(|lens| !lens.lens_name.trim().is_empty()) {
+        fill_missing_name(&mut metadata.lens_make, &mut metadata.lens_model, lens);
+    }
+}
+
+fn fill_missing_name(make: &mut String, model: &mut String, lens: &LensDescription) {
+    if model.trim().is_empty() {
+        make.clone_from(&lens.lens_make);
+        model.clone_from(&lens.lens_model);
+    }
 }
 
 /// The lens a LibRaw maker-note `LensID` names, read as Pentax, Olympus or

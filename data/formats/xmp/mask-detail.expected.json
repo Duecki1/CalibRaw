@@ -1,0 +1,80 @@
+{
+  "saved": {
+    "edits": {
+      "masks": {
+        "masks": [
+          {
+            "adjustments": {
+              "luminance_denoise": 40.0,
+              "sharpness": 29.518
+            },
+            "adjustments_enabled": true,
+            "components": [
+              {
+                "combine": "Add",
+                "enabled": true,
+                "geometry": {
+                  "Ai": {
+                    "feather": 0.0,
+                    "grow": 0.0,
+                    "mask": null
+                  }
+                },
+                "invert": false,
+                "kind": "Subject",
+                "name": "Subject 1"
+              }
+            ],
+            "effect": "Adjustment",
+            "enabled": true,
+            "invert": false,
+            "name": "Sharpened subject",
+            "opacity": 1.0
+          },
+          {
+            "adjustments": {
+              "sharpness": -50.0
+            },
+            "adjustments_enabled": true,
+            "components": [
+              {
+                "combine": "Add",
+                "enabled": true,
+                "geometry": {
+                  "Ai": {
+                    "feather": 0.0,
+                    "grow": 0.0,
+                    "mask": null
+                  }
+                },
+                "invert": false,
+                "kind": "Sky",
+                "name": "Sky 1"
+              }
+            ],
+            "effect": "Adjustment",
+            "enabled": true,
+            "invert": false,
+            "name": "Soft sky",
+            "opacity": 1.0
+          }
+        ]
+      }
+    },
+    "name": "mask-detail",
+    "schema_version": 14,
+    "selection": {
+      "adjustment_groups": [],
+      "camera_match": "$absent",
+      "camera_profile": false,
+      "geometry": false,
+      "lens_correction": false,
+      "lut": false,
+      "masks": false,
+      "raw_processing": false
+    }
+  },
+  "warnings": [
+    "Some local adjustments of the mask “Soft sky” were not imported."
+  ]
+}

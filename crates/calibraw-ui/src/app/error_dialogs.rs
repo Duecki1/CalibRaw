@@ -31,6 +31,7 @@ pub(crate) enum ErrorKind {
     PhotoOpenedWithProblems,
     CameraProfile,
     Presets,
+    Snapshots,
     Luts,
     Watermark,
     /// A Text font or Image picture could not be imported.
@@ -89,6 +90,7 @@ impl ErrorKind {
             Self::PhotoOpenedWithProblems => tr("Photo opened with problems"),
             Self::CameraProfile => tr("Camera profile failed"),
             Self::Presets => tr("Presets failed"),
+            Self::Snapshots => tr("Snapshots failed"),
             Self::Luts => tr("LUTs failed"),
             Self::Watermark => tr("Watermark failed"),
             Self::EffectGraphic => tr("Import failed"),
@@ -163,6 +165,13 @@ impl ErrorDialogQueue {
         !self.dialogs.is_empty()
     }
 
+    /// Whether an error on screen or waiting contains `text`.
+    pub(crate) fn says(&self, text: &str) -> bool {
+        self.dialogs
+            .iter()
+            .any(|dialog| dialog.message.contains(text))
+    }
+
     /// How many errors were reported so far, for [`Self::latest_since`].
     pub(crate) fn reported(&self) -> u64 {
         self.reported
@@ -203,6 +212,32 @@ impl CalibRawApp {
         self.ui.notice = Some(message.clone());
         self.ui.error_dialogs.push(kind, message, Instant::now());
         self.egui_ctx.request_repaint();
+    }
+
+    /// Shows `message` over every tab for a few seconds and keeps it as the
+    /// notice: what an action did where nothing else shows it, or why it did
+    /// nothing.
+    pub(crate) fn announce(&mut self, message: String) {
+        self.ui.notice = Some(message.clone());
+        self.ui.announcements.push(message);
+        self.egui_ctx.request_repaint();
+    }
+
+    /// Takes back the message announced last, for a dialog that says the same.
+    pub(in crate::app) fn withdraw_announcement(&mut self) {
+        if let Some(notice) = &self.ui.notice {
+            self.ui.announcements.remove(notice);
+        }
+    }
+
+    pub(in crate::app) fn show_announcements(&mut self, ctx: &egui::Context) {
+        for message in self.library.take_reported() {
+            self.ui.announcements.push(message);
+        }
+        if !self.task_may_show_toast() {
+            let area = self.unobscured_area(ctx);
+            self.ui.announcements.show(ctx, area);
+        }
     }
 
     pub(in crate::app) fn show_error_dialog(&mut self, ctx: &egui::Context) {

@@ -38,10 +38,24 @@ pub struct LocalAdjustments {
     pub tint: f32,
     #[serde(default)]
     pub hue: f32,
+    /// As [`ExposureParams::vibrance`](crate::pipeline::ExposureParams::vibrance),
+    /// inside the mask. Left out of files while zero.
+    #[serde(default, skip_serializing_if = "crate::pipeline::geometry::is_zero")]
+    pub vibrance: f32,
     pub saturation: f32,
     pub texture: f32,
     pub clarity: f32,
     pub dehaze: f32,
+    /// Noise reduction of the brightness inside the mask, on top of the
+    /// photo's own (`mask_denoise.wgsl`). Left out of files while zero.
+    #[serde(default, skip_serializing_if = "crate::pipeline::geometry::is_zero")]
+    pub luminance_denoise: f32,
+    /// The same for colour noise.
+    #[serde(default, skip_serializing_if = "crate::pipeline::geometry::is_zero")]
+    pub color_denoise: f32,
+    /// Sharpens above zero and softens below it. Left out of files while zero.
+    #[serde(default, skip_serializing_if = "crate::pipeline::geometry::is_zero")]
+    pub sharpness: f32,
     #[serde(
         default,
         rename = "legacy_dehaze",
@@ -109,10 +123,14 @@ impl Default for LocalAdjustments {
             temperature: adjustment::TEMPERATURE.default,
             tint: adjustment::TINT.default,
             hue: adjustment::HUE.default,
+            vibrance: adjustment::VIBRANCE.default,
             saturation: adjustment::SATURATION.default,
             texture: adjustment::TEXTURE.default,
             clarity: adjustment::CLARITY.default,
             dehaze: adjustment::DEHAZE.default,
+            luminance_denoise: adjustment::LUMINANCE_DENOISE.default,
+            color_denoise: adjustment::COLOR_DENOISE.default,
+            sharpness: adjustment::SHARPNESS.default,
             added_haze_response: crate::pipeline::AddedHazeResponse::Protected,
             brightness: adjustment::BRIGHTNESS.default,
             tone_curve: crate::pipeline::PointCurve::linear(),

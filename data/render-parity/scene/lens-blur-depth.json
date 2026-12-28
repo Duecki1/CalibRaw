@@ -7,10 +7,10 @@
           "settings": {
             "defocus": {
               "blur_amount": 60.0,
-              "highlight_boost": 40.0,
               "focus_by_depth": true,
+              "focus_far": 28.0,
               "focus_near": 20.0,
-              "focus_far": 28.0
+              "highlight_boost": 40.0
             }
           }
         }

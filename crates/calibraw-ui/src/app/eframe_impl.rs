@@ -276,6 +276,7 @@ impl CalibRawApp {
     fn advance_background_work(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.sync_preset_hover_preview();
         self.sync_history_hover_preview();
+        self.advance_snapshots(frame);
         self.sync_lut_hover_preview();
         self.sync_camera_profile_preview();
         self.sync_preview_visibility();
@@ -380,6 +381,7 @@ impl CalibRawApp {
         self.show_runtime_restart_dialog(ctx);
         crate::ui::manual_lens_dialog::show(ctx, self);
         crate::ui::presets::show_dialogs(ctx, self);
+        crate::ui::snapshots::show_dialog(ctx, self);
         self.show_error_dialog(ctx);
         self.show_foreground_operation_dialog(ctx);
         self.show_mask_source_dialog(ctx);
@@ -762,7 +764,6 @@ impl eframe::App for CalibRawApp {
         // The panel menu and filmstrip share the Library's photo dialogs.
         if self.ui.active_tab == AppTab::Develop {
             crate::ui::library::show_library_action_overlays(ui, self, frame);
-            crate::ui::library::show_develop_adjustment_feedback(ui, self);
         }
 
         watch.end_part("the views");
@@ -772,6 +773,7 @@ impl eframe::App for CalibRawApp {
             show_raw_drop_overlay(ui, self.library.folder());
         }
         crate::ui::library::show_review_feedback(ui.ctx(), &mut self.ui.review_feedback);
+        self.show_announcements(ui.ctx());
         let shown_progress = self.show_dialogs(ui.ctx(), frame);
         if self.ui.active_tab == laid_out_tab {
             self.ui.tab_transition.end_frame(ui.ctx());

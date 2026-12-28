@@ -1,8 +1,9 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::photo_label::{photo_label, photo_name};
 use crate::pipeline::{AdjustmentGroup, FilmSettlement, FilmSource, WhiteBalance};
-use crate::sidecar::{LensEditState, LensSource};
-use crate::ui::library::{LibraryAsset, LibraryAssetId, LibraryLocator};
+use crate::sidecar::{LensEditState, LensSource, PhotoFile, SidecarTarget};
+use crate::ui::library::{LibraryAsset, LibraryAssetId};
 use crate::ui::progress_dialog::TaskDone;
 
 /// Settings to apply to one or more photos.
@@ -246,7 +247,8 @@ impl CalibRawApp {
                 || self.develop.lens_correction.source != merged.lens.source);
 
         if masks_changed {
-            crate::sidecar::preflight_mask_change(&merged.masks).map_err(|error| {
+            let snapshots = self.persistence.snapshots.stored();
+            crate::sidecar::preflight_mask_change(&merged.masks, snapshots).map_err(|error| {
                 tr_fmt(
                     "The adjustments were not applied because the resulting edit could not be saved: {error}",
                     &[("error", &error)],
@@ -333,7 +335,8 @@ impl CalibRawApp {
         Ok(needs_ai_refresh)
     }
 
-    fn reload_current_after_edit_transfer(
+    /// Opens the photo again with its new camera profile and `edit_override`.
+    pub(in crate::app) fn reload_current_after_edit_transfer(
         &mut self,
         frame: &eframe::Frame,
         profile_selection: CameraProfileChoice,
@@ -347,20 +350,15 @@ impl CalibRawApp {
             camera_profile: profile_selection,
             edits: edit_override,
             view: None,
+            custom_match: self.develop.custom_match.clone(),
         };
 
         match sidecar_target {
-            crate::sidecar::SidecarTarget::Desktop { raw_path } => {
-                self.reopen_desktop_with_camera_profile(raw_path, reload, frame);
+            SidecarTarget::Desktop(photo) => {
+                self.reopen_desktop_with_camera_profile(photo, reload, frame);
             }
-            crate::sidecar::SidecarTarget::Android {
-                raw_uri,
-                display_name,
-            } => match self.platform.open_library_document(&raw_uri, &display_name) {
-                Ok(()) => {
-                    self.android.pending_android_profile_reload = Some(reload);
-                    self.android.picker_pending = true;
-                }
+            SidecarTarget::Android(photo) => match self.request_library_document(&photo) {
+                Ok(()) => self.android.pending_android_profile_reload = Some(reload),
                 Err(error) => {
                     self.report_error(ErrorKind::LibraryAdjustments, tr_fmt(
                         "The adjustments were applied, but the camera profile could not be reloaded: {error}",
@@ -378,25 +376,8 @@ impl CalibRawApp {
         }
     }
 
-    pub(crate) fn library_asset_is_current(
-        &self,
-        asset: &crate::ui::library::LibraryAsset,
-    ) -> bool {
-        match &asset.locator {
-            LibraryLocator::Desktop(path) => {
-                self.develop.current_path.as_deref() == Some(path.as_path())
-                    && self.develop.loaded_raw.is_some()
-            }
-            LibraryLocator::Android { uri } => {
-                matches!(
-                    self.persistence.sidecar_target.as_ref(),
-                    Some(crate::sidecar::SidecarTarget::Android {
-                        raw_uri: current_uri,
-                        display_name: current_name,
-                    }) if current_uri == uri && current_name == &asset.display_name
-                ) && self.develop.loaded_raw.is_some()
-            }
-        }
+    pub(crate) fn library_asset_is_current(&self, asset: &LibraryAsset) -> bool {
+        self.photo_is_open(&asset.locator) && self.develop.loaded_raw.is_some()
     }
 
     /// Snapshot the open editor on its owning thread. The worker reads whether
@@ -439,10 +420,10 @@ pub(crate) struct LibraryEditReader {
 impl LibraryEditReader {
     pub(crate) fn read(&mut self, asset: &LibraryAsset) -> Result<SidecarEditState, String> {
         let persisted = match &asset.locator {
-            LibraryLocator::Desktop(path) => desktop_library_sidecar_edits(path)?,
-            LibraryLocator::Android { uri } => self
+            SidecarTarget::Desktop(photo) => desktop_library_sidecar_edits(photo)?,
+            SidecarTarget::Android(photo) => self
                 .platform
-                .load_sidecar(uri, &asset.display_name)
+                .load_sidecar(photo)
                 .map_err(|error| error.to_string())?
                 .map(|loaded| loaded.edits),
         };
@@ -487,15 +468,15 @@ impl LibraryEditReader {
                         && !raster
                         && library_asset_ai_denoise_missing(&*self.platform, &asset));
                 let saved = match &asset.locator {
-                    LibraryLocator::Desktop(path) => {
-                        let saved = crate::sidecar::save_desktop(path, edits)
+                    SidecarTarget::Desktop(photo) => {
+                        let saved = crate::sidecar::save_desktop(photo, edits)
                             .map_err(|error| error.to_string())?;
-                        crate::sidecar::invalidate_developed_thumbnail_cache(path)?;
+                        crate::sidecar::invalidate_developed_thumbnail_cache(photo)?;
                         saved
                     }
-                    LibraryLocator::Android { uri } => self
+                    SidecarTarget::Android(photo) => self
                         .platform
-                        .save_sidecar(uri, &asset.display_name, edits)
+                        .save_sidecar(photo, edits)
                         .map_err(|error| error.to_string())?,
                 };
                 Ok::<_, String>((refresh, saved.edited))
@@ -510,7 +491,7 @@ impl LibraryEditReader {
                 }
                 Err(error) => outcome
                     .failures
-                    .push(format!("{}: {error}", asset.display_name)),
+                    .push(format!("{}: {error}", photo_name(&asset.locator))),
             }
         }
         outcome
@@ -559,16 +540,12 @@ impl FirstOpenDefaults {
 
 fn library_asset_ai_denoise_missing(platform: &dyn Platform, asset: &LibraryAsset) -> bool {
     match &asset.locator {
-        LibraryLocator::Desktop(path) => {
+        SidecarTarget::Desktop(photo) => {
             platform.caps().has_folders()
-                && !crate::sidecar::ai_denoise_path_for_raw(path).is_file()
+                && !crate::sidecar::ai_denoise_path_for_raw(photo).is_file()
         }
-        LibraryLocator::Android { uri } => platform
-            .photo_companion_exists(
-                uri,
-                &asset.display_name,
-                crate::sidecar::PhotoCompanion::AiDenoise,
-            )
+        SidecarTarget::Android(photo) => platform
+            .photo_companion_exists(photo, crate::sidecar::PhotoCompanion::AiDenoise)
             .map(|exists| !exists)
             .unwrap_or_else(|error| {
                 log::warn!("{error}");
@@ -583,13 +560,12 @@ fn library_asset_ai_denoise_missing(platform: &dyn Platform, asset: &LibraryAsse
 /// its white balance reset when it is opened.
 fn library_asset_is_raster(asset: &crate::ui::library::LibraryAsset) -> bool {
     match &asset.locator {
-        LibraryLocator::Desktop(path) => {
-            crate::pipeline::decodes_as_raster(path).unwrap_or_else(|error| {
-                log::warn!("Could not identify {}: {error:#}", path.display());
+        SidecarTarget::Desktop(photo) => crate::pipeline::decodes_as_raster(photo.path())
+            .unwrap_or_else(|error| {
+                log::warn!("Could not identify {}: {error:#}", photo.path().display());
                 false
-            })
-        }
-        LibraryLocator::Android { .. } => crate::pipeline::RenderedImageFormat::from_path(
+            }),
+        SidecarTarget::Android(_) => crate::pipeline::RenderedImageFormat::from_path(
             std::path::Path::new(&asset.display_name),
         )
         .is_some(),
@@ -597,14 +573,14 @@ fn library_asset_is_raster(asset: &crate::ui::library::LibraryAsset) -> bool {
 }
 
 pub(super) fn desktop_library_sidecar_edits(
-    raw_path: &std::path::Path,
+    photo: &PhotoFile,
 ) -> Result<Option<SidecarEditState>, String> {
-    match crate::sidecar::load_desktop(raw_path) {
+    match crate::sidecar::load_desktop(photo) {
         Ok(loaded) => Ok(loaded.map(|loaded| loaded.edits)),
         Err(crate::sidecar::SidecarError::Invalid(error)) => {
             log::warn!(
                 "ignoring invalid sidecar while handling library adjustments for {}: {error}",
-                raw_path.display()
+                photo.path().display()
             );
             Ok(None)
         }
@@ -644,7 +620,7 @@ impl CalibRawApp {
                 LibraryAiMaskRefreshPhase::Denoising => job.mask_targets,
                 LibraryAiMaskRefreshPhase::Saving => job.ai_runs(),
             });
-            let current = state.current.as_ref().map(|job| job.photo.name());
+            let current = state.current.as_ref().map(|job| photo_name(&job.photo));
             (
                 state.mask_completed + current_mask_progress,
                 state.mask_total,
@@ -654,43 +630,16 @@ impl CalibRawApp {
         })
     }
 
-    pub(crate) fn start_library_ai_mask_refresh_paths(
+    pub(crate) fn start_library_ai_mask_refresh(
         &mut self,
-        paths: Vec<PathBuf>,
-        frame: &eframe::Frame,
-    ) {
-        self.start_library_ai_mask_refresh(
-            paths.into_iter().map(LibraryJobPhoto::File).collect(),
-            frame,
-        );
-    }
-
-    pub(crate) fn start_library_ai_mask_refresh_android(
-        &mut self,
-        targets: Vec<(String, String)>,
-        frame: &eframe::Frame,
-    ) {
-        self.start_library_ai_mask_refresh(
-            targets
-                .into_iter()
-                .map(|(uri, display_name)| {
-                    LibraryJobPhoto::MediaLibrary(AndroidLibraryExportTarget { uri, display_name })
-                })
-                .collect(),
-            frame,
-        );
-    }
-
-    fn start_library_ai_mask_refresh(
-        &mut self,
-        photos: Vec<LibraryJobPhoto>,
+        photos: Vec<SidecarTarget>,
         frame: &eframe::Frame,
     ) {
         if photos.is_empty() {
             return;
         }
         if !self.can_start_library_ai_mask_refresh() {
-            self.ui.notice = Some(
+            self.announce(
                 tr("Finish the current editing operation or sidecar save before refreshing AI masks.")
                     .to_owned(),
             );
@@ -747,8 +696,8 @@ impl CalibRawApp {
             };
 
             match &job.photo {
-                LibraryJobPhoto::File(source) => {
-                    self.open_path(source.clone(), frame);
+                SidecarTarget::Desktop(source) => {
+                    self.open_photo_file(source.clone(), None, frame);
                     // AI mask refresh owns this transition; activating interactively
                     // would cancel the refresh's document-bound operation.
                     self.ui.active_tab = AppTab::Library;
@@ -759,22 +708,18 @@ impl CalibRawApp {
                     if let Some(state) = self.ai.library_mask_refresh.as_mut() {
                         state.failures.push(tr_fmt(
                             "{photo}: could not start photo load",
-                            &[("photo", &source.display())],
+                            &[("photo", &photo_label(&job.photo))],
                         ));
                         complete_library_ai_mask_refresh_item(state);
                     }
                 }
                 // The platform opens the photo; its picker result continues the refresh.
-                LibraryJobPhoto::MediaLibrary(target) => {
-                    match self
-                        .platform
-                        .open_library_document(&target.uri, &target.display_name)
-                    {
+                SidecarTarget::Android(target) => {
+                    match self.request_library_document(target) {
                         Ok(()) => {
-                            self.android.picker_pending = true;
                             self.ui.notice = None;
                             self.ui.status =
-                                tr_fmt("Opening {name}…", &[("name", &target.display_name)]);
+                                tr_fmt("Opening {name}…", &[("name", &photo_name(&job.photo))]);
                             // AI mask refresh owns this transition; activating interactively
                             // would cancel the refresh's document-bound operation.
                             self.ui.active_tab = AppTab::Library;
@@ -784,7 +729,7 @@ impl CalibRawApp {
                             if let Some(state) = self.ai.library_mask_refresh.as_mut() {
                                 state
                                     .failures
-                                    .push(format!("{}: {error}", target.display_name));
+                                    .push(format!("{}: {error}", photo_name(&job.photo)));
                                 complete_library_ai_mask_refresh_item(state);
                             }
                         }
@@ -820,7 +765,7 @@ impl CalibRawApp {
         }
 
         if !success {
-            let label = current.photo.label();
+            let label = photo_label(&current.photo);
             if let Some(state) = self.ai.library_mask_refresh.as_mut() {
                 state
                     .failures
@@ -862,7 +807,7 @@ impl CalibRawApp {
             .library_mask_refresh
             .as_ref()
             .and_then(|state| state.current.as_ref())
-            .map(|job| job.photo.label())
+            .map(|job| photo_label(&job.photo))
             .unwrap_or_else(|| tr("image").to_owned());
         if let Some(state) = self.ai.library_mask_refresh.as_mut() {
             if state.cancel_requested {
@@ -930,7 +875,7 @@ impl CalibRawApp {
             .library_mask_refresh
             .as_ref()
             .and_then(|state| state.current.as_ref())
-            .map(|job| job.photo.label())
+            .map(|job| photo_label(&job.photo))
             .unwrap_or_else(|| tr("image").to_owned());
 
         match phase {
@@ -1061,7 +1006,7 @@ impl CalibRawApp {
         };
         self.library.set_status(summary.clone());
         if state.failures.is_empty() {
-            self.ui.notice = Some(summary);
+            self.announce(summary);
         } else {
             self.report_error(ErrorKind::AiMaskRefresh, summary);
         }
@@ -1075,8 +1020,12 @@ pub(crate) enum LibraryJob {
     /// Edits are read and written in one step that cannot be stopped.
     Adjust,
     CreateFolder,
+    /// Adds virtual copies.
+    VirtualCopy,
     Rename,
     Delete,
+    /// Stops showing a linked folder.
+    Unlink,
     ClearThumbnails,
 }
 
@@ -1084,7 +1033,9 @@ impl LibraryJob {
     pub(super) fn title(self) -> &'static str {
         match self {
             Self::Adjust => tr("Adjustments"),
-            Self::CreateFolder | Self::Rename | Self::Delete => tr("Library"),
+            Self::CreateFolder | Self::VirtualCopy | Self::Rename | Self::Delete | Self::Unlink => {
+                tr("Library")
+            }
             Self::ClearThumbnails => tr("Thumbnail cache"),
         }
     }
@@ -1093,19 +1044,26 @@ impl LibraryJob {
         match self {
             Self::Adjust => tr("Saving edits…"),
             Self::CreateFolder => tr("Creating folder…"),
+            Self::VirtualCopy => tr("Creating virtual copy…"),
             Self::Rename => tr("Renaming…"),
             Self::Delete => tr("Deleting…"),
+            Self::Unlink => tr("Unlinking folder…"),
             Self::ClearThumbnails => tr("Clearing…"),
         }
     }
 
-    /// Where the finished job says what it did.
+    /// What the finished job is called, and where it says what it did. That can
+    /// be that some or all of it failed, except for a job whose failure is an
+    /// error dialog.
     pub(super) fn done(self) -> TaskDone {
         match self {
-            Self::Adjust | Self::CreateFolder | Self::Rename | Self::Delete => {
-                TaskDone::LibraryStatus(self.title())
-            }
-            Self::ClearThumbnails => TaskDone::Notice(self.title()),
+            Self::Adjust => TaskDone::LibraryStatus(tr("Adjustments finished")),
+            Self::CreateFolder => TaskDone::LibraryStatus(tr("Folder creation finished")),
+            Self::VirtualCopy => TaskDone::LibraryStatus(tr("Virtual copy creation finished")),
+            Self::Rename => TaskDone::LibraryStatus(tr("Renaming finished")),
+            Self::Delete => TaskDone::LibraryStatus(tr("Deletion finished")),
+            Self::Unlink => TaskDone::LibraryStatus(tr("Library")),
+            Self::ClearThumbnails => TaskDone::Notice(tr("Thumbnail cache cleared")),
         }
     }
 }
@@ -1152,6 +1110,8 @@ impl CalibRawApp {
             Box::new(move |app, frame, ctx| finish(app, frame, ctx, result))
         }));
         self.adjustment_job = Some((job, work));
+        // The status the job leaves is its own report (`LibraryJob::done`).
+        self.library.set_status("");
         self.egui_ctx.request_repaint();
     }
 

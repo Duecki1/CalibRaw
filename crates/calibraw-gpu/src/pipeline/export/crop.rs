@@ -1,4 +1,5 @@
-//! Developed crops rendered outside a full export: remove-scene sources and linear crops.
+//! Scene crops rendered outside a full export: the sources of Remove, Clone,
+//! Heal and RAW merges.
 
 use super::*;
 
@@ -46,7 +47,6 @@ pub fn render_remove_scene_crop_resized(
         .clamp(0.0, f64::from(i32::MAX)) as i32;
 
     let empty_masks = MaskStack::default();
-    let mask_edge = mask_atlas_edge();
     let params = GpuParams::new_for_tile(
         &job.exposure,
         &empty_masks,
@@ -56,7 +56,7 @@ pub fn render_remove_scene_crop_resized(
         full_width,
         full_height,
     );
-    let pipeline = create_crop_pipeline(&job, &working_raw, &params, mask_edge)?;
+    let pipeline = create_crop_pipeline(&job, &working_raw, &params)?;
 
     pipeline.dispatch_stage(&job.queue, &job.device, &params, ProcessingStage::Raw);
     pipeline.upload_remove_scene_patches(
@@ -97,7 +97,6 @@ pub fn render_remove_scene_crop(job: DevelopedCropJob, wait: GpuWait<'_>) -> Res
         global_origin_y: job.crop.y as i32 - halo as i32,
     };
     let tile_raw = extract_padded_tile(&job.raw, tile);
-    let mask_edge = mask_atlas_edge();
     let params = GpuParams::new_for_tile(
         &job.exposure,
         &empty_masks,
@@ -107,7 +106,7 @@ pub fn render_remove_scene_crop(job: DevelopedCropJob, wait: GpuWait<'_>) -> Res
         job.raw.width,
         job.raw.height,
     );
-    let pipeline = create_crop_pipeline(&job, &tile_raw, &params, mask_edge)?;
+    let pipeline = create_crop_pipeline(&job, &tile_raw, &params)?;
 
     pipeline.dispatch_stage(&job.queue, &job.device, &params, ProcessingStage::Raw);
     pipeline.upload_remove_scene_patches(
@@ -155,9 +154,7 @@ pub struct DevelopedCropJob {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub raw: Arc<LoadedRaw>,
-    pub geometry: GeometryTransform,
     pub exposure: ExposureParams,
-    pub masks: MaskStack,
     pub remove: RemoveEditState,
     pub crop: NativeRect,
     pub program_prewarm: Option<Arc<GpuProgramPrewarm>>,
@@ -167,84 +164,13 @@ fn create_crop_pipeline(
     job: &DevelopedCropJob,
     raw: &LoadedRaw,
     params: &GpuParams,
-    mask_edge: u32,
 ) -> Result<RawGpuPipeline> {
     RawGpuPipeline::new_reusing(
         &job.device,
         &job.queue,
         raw,
         params,
-        PipelineOptions::new(ProcessingQuality::High).mask_atlas_edge(mask_edge),
+        PipelineOptions::new(ProcessingQuality::High).mask_atlas_edge(mask_atlas_edge()),
         job.program_prewarm.as_deref(),
     )
-}
-
-pub fn render_developed_linear_crop(job: DevelopedCropJob) -> Result<Vec<f32>> {
-    prepare_crop_source(&job)?;
-    let halo = required_export_tile_halo(&job.exposure, &job.masks, ToneGuide::Runs);
-    let tile = tone_grid_aligned_crop_tile(job.crop, halo)?;
-    let tile_raw = extract_padded_tile(&job.raw, tile);
-    let mask_region = tile_mask_source_region(
-        &job.masks,
-        tile.global_origin_x,
-        tile.global_origin_y,
-        tile.padded_width,
-        tile.padded_height,
-        job.raw.width,
-        job.raw.height,
-    );
-    let mask_edge = if job.masks.masks.is_empty() {
-        mask_atlas_edge()
-    } else {
-        export_mask_atlas_edge(tile.padded_width, tile.padded_height)
-    };
-    let mask_extent = mask_region_texture_extent(mask_region, mask_edge);
-    let params = GpuParams::new_for_tile(
-        &job.exposure,
-        &job.masks,
-        &tile_raw,
-        tile.global_origin_x,
-        tile.global_origin_y,
-        job.raw.width,
-        job.raw.height,
-    )
-    .with_vignette_geometry(job.geometry)
-    .with_mask_uv_rect_and_extent(
-        mask_source_region_uv(mask_region, job.raw.width, job.raw.height),
-        mask_extent,
-    );
-    let pipeline = create_crop_pipeline(&job, &tile_raw, &params, mask_edge)?;
-    upload_mask_atlas(
-        &pipeline,
-        &job.queue,
-        &job.masks,
-        &params,
-        job.raw.width,
-        job.raw.height,
-        mask_region,
-        job.raw.lens_geometry.as_deref(),
-        &mut Vec::new(),
-    )?;
-    pipeline.update_full_image_mask_layers(
-        &job.queue,
-        &job.masks,
-        job.raw.width,
-        job.raw.height,
-        job.raw.lens_geometry.as_deref(),
-    )?;
-    pipeline.dispatch_stage(&job.queue, &job.device, &params, ProcessingStage::Raw);
-    pipeline.dispatch_stage(&job.queue, &job.device, &params, ProcessingStage::Tone);
-    pipeline.dispatch_stage(&job.queue, &job.device, &params, ProcessingStage::Output);
-    // An export must not lack an effect whose resources did not fit.
-    pipeline.ensure_effects_rendered()?;
-    let mut rgb = pipeline.read_display_linear_region_blocking(
-        &job.device,
-        &job.queue,
-        tile.local_core_x,
-        tile.local_core_y,
-        tile.core_width,
-        tile.core_height,
-    )?;
-    crate::pipeline::composite_remove_edits_into_linear_region(&job.remove, job.crop, &mut rgb);
-    Ok(rgb)
 }

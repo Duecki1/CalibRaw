@@ -1,6 +1,11 @@
 {
   "edits": {
-    "exposure": { "sharpen_amount": 0 },
-    "lens": { "enabled": true, "maker": "", "model": "", "embedded": true }
+    "exposure": {
+      "sharpen_amount": 0
+    },
+    "lens": {
+      "embedded": true,
+      "enabled": true
+    }
   }
 }

@@ -174,6 +174,7 @@ pub(super) const XTRANS_DEMOSAIC: ShaderSource = wgsl!("xtrans_demosaic.wgsl");
 pub(super) const XTRANS_FINISH: ShaderSource = wgsl!("xtrans_finish.wgsl");
 pub(super) const RASTER_FINISH: ShaderSource = wgsl!("raster_finish.wgsl");
 pub(super) const COLOR_DENOISE: ShaderSource = wgsl!("color_denoise.wgsl");
+pub(super) const MASK_DENOISE: ShaderSource = wgsl!("mask_denoise.wgsl");
 pub(super) const CHROMATIC_ABERRATION: ShaderSource = wgsl!("chromatic_aberration.wgsl");
 pub(super) const CAPTURE_DECONVOLUTION: ShaderSource = wgsl!("capture_deconvolution.wgsl");
 pub(super) const TONE_ANALYSIS: ShaderSource = wgsl!("tone_analysis.wgsl");
@@ -368,6 +369,8 @@ pub(super) const HAZE_ANALYSIS_ENTRY: EntryShader =
     entry("calibraw haze analysis", HAZE_ANALYSIS, false, None);
 pub(super) const SCENE_ADJUSTMENTS_ENTRY: EntryShader =
     entry("calibraw scene adjustments", SCENE_ADJUSTMENTS, true, None);
+pub(super) const MASK_DENOISE_ENTRY: EntryShader =
+    entry("calibraw mask denoise", MASK_DENOISE, true, None);
 pub(super) const CREATIVE_EFFECTS_ENTRY: EntryShader =
     entry("calibraw creative effects", CREATIVE_EFFECTS, false, None);
 pub(super) const VIEW_TRANSFORM_ENTRY: EntryShader =
@@ -408,7 +411,7 @@ pub(super) const SCENE_BAKE_ACCUMULATE_ENTRY: EntryShader = entry(
 /// pipeline (scene/bake.rs, geometry_resample.rs, output_finish.rs) but are
 /// validated with the rest.
 #[cfg(test)]
-pub(super) const ALL_ENTRY_SHADERS: [EntryShader; 31] = [
+pub(super) const ALL_ENTRY_SHADERS: [EntryShader; 32] = [
     HIGHLIGHTS_ENTRY,
     BAYER_RCD_P1_ENTRY,
     BAYER_RCD_P2_ENTRY,
@@ -424,6 +427,7 @@ pub(super) const ALL_ENTRY_SHADERS: [EntryShader; 31] = [
     TONE_ANALYSIS_ENTRY,
     HAZE_ANALYSIS_ENTRY,
     SCENE_ADJUSTMENTS_ENTRY,
+    MASK_DENOISE_ENTRY,
     CREATIVE_EFFECTS_ENTRY,
     VIEW_TRANSFORM_ENTRY,
     REMOVE_COMPOSITE_ENTRY,
@@ -444,7 +448,7 @@ pub(super) const ALL_ENTRY_SHADERS: [EntryShader; 31] = [
 
 /// The shaders whose entry points the processing pipeline and the scene bake
 /// (scene/program.rs) dispatch through `WorkEncoder` (work.rs).
-const WORK_SHADERS: [ShaderSource; 26] = [
+const WORK_SHADERS: [ShaderSource; 27] = [
     HIGHLIGHTS,
     BAYER_RCD_P1,
     BAYER_RCD_P2,
@@ -460,6 +464,7 @@ const WORK_SHADERS: [ShaderSource; 26] = [
     TONE_ANALYSIS,
     HAZE_ANALYSIS,
     SCENE_ADJUSTMENTS,
+    MASK_DENOISE,
     CREATIVE_EFFECTS,
     VIEW_TRANSFORM,
     SCENE_BAKE_ACCUMULATE,

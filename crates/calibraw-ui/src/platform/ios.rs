@@ -7,8 +7,8 @@ use super::{
 };
 use calibraw_core::pipeline::RawThumbnail;
 use calibraw_core::sidecar::{
-    EditState, KnownEdits, LoadedSidecar, PhotoReview, SavedSidecar, SidecarError, SidecarMetadata,
-    SidecarStart,
+    EditState, LibraryPhoto, LoadedSidecar, OpenPhoto, PhotoReview, ReplacedSidecar, SavedSidecar,
+    SidecarError, SidecarMetadata, SidecarStart,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde::Deserialize;
@@ -426,73 +426,88 @@ impl Platform for IosPlatform {
         self.state.library.delete_library_document(uri, name)
     }
 
-    fn load_sidecar(&self, uri: &str, name: &str) -> Result<Option<LoadedSidecar>, SidecarError> {
-        self.state.library.load_sidecar(uri, name)
+    fn load_sidecar(&self, photo: &LibraryPhoto) -> Result<Option<LoadedSidecar>, SidecarError> {
+        self.state
+            .library
+            .load_sidecar(&photo.raw_uri, &photo.display_name)
     }
 
     fn load_sidecar_metadata(
         &self,
-        uri: &str,
-        name: &str,
+        photo: &LibraryPhoto,
     ) -> Result<Option<SidecarMetadata>, SidecarError> {
-        self.state.library.load_sidecar_metadata(uri, name)
+        self.state
+            .library
+            .load_sidecar_metadata(&photo.raw_uri, &photo.display_name)
+    }
+
+    fn load_replaced_sidecar(
+        &self,
+        photo: &LibraryPhoto,
+    ) -> Result<Option<ReplacedSidecar>, SidecarError> {
+        self.state.library.load_replaced_sidecar(&photo.raw_uri)
     }
 
     fn save_sidecar(
         &self,
-        uri: &str,
-        name: &str,
+        photo: &LibraryPhoto,
         edits: EditState,
     ) -> Result<SavedSidecar, SidecarError> {
-        self.state.library.save_sidecar(uri, name, edits)
+        self.state
+            .library
+            .save_sidecar(&photo.raw_uri, &photo.display_name, edits)
     }
 
     fn save_sidecar_with_review_and_editing_time(
         &self,
-        uri: &str,
-        name: &str,
+        photo: &LibraryPhoto,
         edits: EditState,
         review: PhotoReview,
         editing_time_ms: u64,
         start: SidecarStart,
-        known: Option<&KnownEdits>,
+        open: Option<&OpenPhoto>,
     ) -> Result<SavedSidecar, SidecarError> {
         self.state
             .library
             .save_sidecar_with_review_and_editing_time(
-                uri,
-                name,
+                &photo.raw_uri,
+                &photo.display_name,
                 edits,
                 review,
                 editing_time_ms,
                 start,
-                known,
+                open,
             )
     }
 
     fn reset_adjustments(
         &self,
-        uri: &str,
-        name: &str,
+        photo: &LibraryPhoto,
         editing_time_ms: Option<u64>,
         _camera_match: bool,
     ) -> Result<(), String> {
         // The iOS library reset starts every photo without a camera look.
         self.state
             .library
-            .reset_adjustments(uri, name, editing_time_ms)
+            .reset_adjustments(&photo.raw_uri, &photo.display_name, editing_time_ms)
     }
 
-    fn materialize_raw_sidecar(&self, uri: &str, name: &str) -> Result<Option<PathBuf>, String> {
-        self.state.library.materialize_raw_sidecar(uri, name)
+    fn materialize_raw_sidecar(&self, photo: &LibraryPhoto) -> Result<Option<PathBuf>, String> {
+        self.state
+            .library
+            .materialize_raw_sidecar(&photo.raw_uri, &photo.display_name)
     }
 
-    fn ai_denoise_result_path(&self, uri: &str, name: &str) -> Result<PathBuf, String> {
-        self.state.library.ai_denoise_result_path(uri, name)
+    fn ai_denoise_result_path(&self, photo: &LibraryPhoto) -> Result<PathBuf, String> {
+        self.state
+            .library
+            .ai_denoise_result_path(&photo.raw_uri, &photo.display_name)
     }
 
-    fn people_analysis_path(&self, uri: &str, name: &str) -> Result<PathBuf, String> {
-        self.state.library.people_analysis_path(uri, name)
+    fn people_analysis_path(&self, photo: &LibraryPhoto) -> Result<PathBuf, String> {
+        self.state
+            .library
+            .people_analysis_path(&photo.raw_uri, &photo.display_name)
     }
 
     fn load_library_thumbnail(
@@ -514,34 +529,36 @@ impl Platform for IosPlatform {
 
     fn load_developed_thumbnail_cache(
         &self,
-        uri: &str,
-        name: &str,
+        photo: &LibraryPhoto,
         maximum_edge: u32,
     ) -> Result<Option<RawThumbnail>, String> {
-        self.state
-            .library
-            .load_developed_thumbnail_cache(uri, name, maximum_edge)
+        self.state.library.load_developed_thumbnail_cache(
+            &photo.raw_uri,
+            &photo.display_name,
+            maximum_edge,
+        )
     }
 
     fn save_developed_thumbnail_cache(
         &self,
-        uri: &str,
-        name: &str,
+        photo: &LibraryPhoto,
         thumbnail: &RawThumbnail,
     ) -> Result<(), String> {
-        self.state
-            .library
-            .save_developed_thumbnail_cache(uri, name, thumbnail)
+        self.state.library.save_developed_thumbnail_cache(
+            &photo.raw_uri,
+            &photo.display_name,
+            thumbnail,
+        )
     }
 
     fn copy_library_developed_thumbnail_cache(
         &self,
-        source_uri: &str,
+        source: &LibraryPhoto,
         destination_uri: &str,
     ) -> Result<(), String> {
         self.state
             .library
-            .copy_library_developed_thumbnail_cache(source_uri, destination_uri)
+            .copy_library_developed_thumbnail_cache(&source.raw_uri, destination_uri)
     }
 
     fn clear_thumbnail_cache(&self) -> Result<(), String> {

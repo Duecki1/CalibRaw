@@ -6,11 +6,11 @@
           "effect": "StyledGlow",
           "settings": {
             "styled_glow": {
-              "style": "Shape",
               "amount": 120.0,
+              "core": 30.0,
               "range": 60.0,
               "spread": 85.0,
-              "core": 30.0
+              "style": "Shape"
             }
           }
         }

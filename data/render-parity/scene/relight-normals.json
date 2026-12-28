@@ -9,10 +9,7 @@
               "ambient": 60.0,
               "amount": 70.0,
               "shadows_enabled": true,
-              "source": [
-                70.0,
-                40.0
-              ]
+              "source": [70.0,40.0]
             }
           }
         }
@@ -37,8 +34,5 @@
     }
   ],
   "scene_depth_asset": 0,
-  "scene_normal_assets": [
-    1,
-    2
-  ]
+  "scene_normal_assets": [1,2]
 }

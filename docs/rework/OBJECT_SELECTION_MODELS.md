@@ -242,8 +242,12 @@ the download, but it was not tested.
    - a second SAM pass on a tighter crop. It wasn't tested; it doesn't change
      the 256² output, and its gain is limited to objects much smaller than
      the first crop.
-5. **Remove keeps Low.** Its area is dilated by 1–12 px anyway, so sharper
-   edges change little there.
+5. **Remove uses the setting too** (changed 2026-12-28). It first kept Low,
+   because its area was dilated by 1–12 px anyway. Since 2026-12-14 the
+   dilation only hides pixels from the fill model
+   (`RemoveMask::inference_context`), and the fill replaces the selected
+   object and its fringe, 0.25% of the photo's shorter edge. An outline that
+   misses the object by more than that shows in the result.
 
 ### Implementation
 
@@ -254,7 +258,8 @@ the download, but it was not tested.
   Low and Medium; High needs standard memory. Both rate each quality for
   the device and setup preselects the recommended one
   ([AI quality ratings](../DEVELOPMENT.md#ai-quality-ratings)).
-  Remove's parts always use Low. It is not stored per selection: a selection
+  Masks, the subject refinement and Remove all use it
+  (`CalibRawApp::object_models`). It is not stored per selection: a selection
   made again, for example after the image changed, uses the current setting,
   as Subject masks do.
 - **HQ-SAM 2** (`packaging/models/sam2_hq_export.py`): the encoder and the

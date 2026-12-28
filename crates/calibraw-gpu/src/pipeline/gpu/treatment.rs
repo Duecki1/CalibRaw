@@ -39,8 +39,8 @@ pub(super) fn treated_exposure(exposure: &ExposureParams) -> ExposureParams {
 /// A mask's `adjustments` as the treatment of its photo packs them, like
 /// [`treated_exposure`]: in black and white (`monochrome`, the photo's
 /// [`ExposureParams::renders_monochrome`]) with the mix in the colour mixer's
-/// Luminance and Hue, Saturation, the mixer's Hue and Saturation and Point
-/// Color at rest; in colour without the mix.
+/// Luminance and Hue, Vibrance, Saturation, the mixer's Hue and Saturation and
+/// Point Color at rest; in colour without the mix.
 pub(super) fn treated_adjustments(
     adjustments: LocalAdjustments,
     monochrome: bool,
@@ -53,6 +53,7 @@ pub(super) fn treated_adjustments(
     }
     LocalAdjustments {
         hue: 0.0,
+        vibrance: 0.0,
         saturation: 0.0,
         hsl_hue: [0.0; 8],
         hsl_saturation: [0.0; 8],

@@ -6,6 +6,7 @@ import android.os.ParcelFileDescriptor;
 import java.io.File;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Where library photos and the files kept beside them live: CalibRaw's own folder, or a folder
@@ -35,13 +36,16 @@ interface LibraryStore {
         }
     }
 
+    /** A photo as listed: with its own edits, or with those of one of its virtual copies. */
     final class Document {
         final String uri;
         final String displayName;
+        /** The number of the virtual copy, or 0 for the photo's own edits. */
+        final int copy;
         final String displayPath;
         final long bytes;
         final long modifiedSeconds;
-        /** The files kept beside the photo, each null when it has none. */
+        /** The files kept beside the photo for these edits, each null when there is none. */
         final Stamp sidecar;
         /** The XMP sidecars {@link AndroidStorageContract#xmpDisplayName} names. */
         final Stamp xmp;
@@ -56,14 +60,38 @@ interface LibraryStore {
                 Stamp sidecar,
                 Stamp xmp,
                 Stamp basenameXmp) {
+            this(
+                    uri, displayName, 0, displayPath, bytes, modifiedSeconds,
+                    sidecar, xmp, basenameXmp);
+        }
+
+        private Document(
+                String uri,
+                String displayName,
+                int copy,
+                String displayPath,
+                long bytes,
+                long modifiedSeconds,
+                Stamp sidecar,
+                Stamp xmp,
+                Stamp basenameXmp) {
             this.uri = uri;
             this.displayName = displayName;
+            this.copy = copy;
             this.displayPath = displayPath;
             this.bytes = bytes;
             this.modifiedSeconds = modifiedSeconds;
             this.sidecar = sidecar;
             this.xmp = xmp;
             this.basenameXmp = basenameXmp;
+        }
+
+        /** The photo with the edits of its virtual copy {@code number}, saved as {@code edits}. */
+        Document virtualCopy(int number, Stamp edits) {
+            // XMP describes the photo file, so a virtual copy has none.
+            return new Document(
+                    uri, displayName, number, displayPath, bytes, modifiedSeconds,
+                    edits, null, null);
         }
     }
 
@@ -84,9 +112,9 @@ interface LibraryStore {
     String listFolders() throws Exception;
 
     /**
-     * The newest {@code limit} photos directly in {@code folder}, in no particular order, with
-     * the size and modification time of each one's sidecar and XMP sidecars, so the library can
-     * tell which changed without reading them.
+     * The newest {@code limit} photos directly in {@code folder} and their virtual copies, in no
+     * particular order, with the size and modification time of each one's sidecar and XMP
+     * sidecars, so the library can tell which changed without reading them.
      */
     ArrayList<Document> listDocuments(String folder, int limit) throws Exception;
 
@@ -112,26 +140,32 @@ interface LibraryStore {
     Stored store(InputStream input, String requestedName, String folder, boolean bringsCompanions)
             throws Exception;
 
-    /** Renames a verified photo and what is kept beside it to a validated, different name. */
-    Uri rename(Uri raw, String displayName, String requestedName) throws Exception;
-
-    /** Deletes a verified photo and what is kept beside it. */
-    void delete(Uri raw, String displayName) throws Exception;
-
-    /** Deletes the sidecar and the files kept beside the photo, leaving the photo. */
-    void deleteEdits(Uri raw, String displayName) throws Exception;
-
-    /** The photo's sidecar, or null when it has none. */
-    InputStream openSidecar(Uri raw, String displayName) throws Exception;
-
-    /** Replaces the photo's sidecar with {@code cached} and returns where it was saved. */
-    String publishSidecar(File cached, Uri raw, String displayName) throws Exception;
+    /** The numbers of the photo's virtual copies as its folder holds them now, in order. */
+    List<Integer> virtualCopies(Uri raw, String displayName) throws Exception;
 
     /**
-     * Saves {@code cached} beside the photo, under the photo's name with {@code suffix}, and
-     * returns where it was saved.
+     * Renames a verified photo and what is kept beside it, for all its virtual copies, to a
+     * validated, different name.
      */
-    String publishSidecarCopy(File cached, Uri raw, String displayName, String suffix)
+    Uri rename(Uri raw, String displayName, String requestedName) throws Exception;
+
+    /** Deletes a verified photo and what is kept beside it, for all its virtual copies. */
+    void delete(Uri raw, String displayName) throws Exception;
+
+    /**
+     * Deletes the sidecar and derived files of virtual copy {@code copy}, or of the photo's own
+     * edits for 0, leaving the photo and its other edits.
+     */
+    void deleteEdits(Uri raw, String displayName, int copy) throws Exception;
+
+    // Sidecars and companions are named by what they add to the photo's name, which for those of
+    // a virtual copy starts with its number (CompanionName.versionSuffix).
+
+    /** The sidecar the photo's name with {@code suffix} names, or null when there is none. */
+    InputStream openSidecar(Uri raw, String displayName, String suffix) throws Exception;
+
+    /** Replaces that sidecar with {@code cached} and returns where it was saved. */
+    String publishSidecar(File cached, Uri raw, String displayName, String suffix)
             throws Exception;
 
     /**

@@ -10,6 +10,7 @@
 use super::*;
 use crate::sidecar::xmp_review::XmpReview;
 use crate::sidecar::SidecarSummary;
+use crate::ui::capture_format::equipment_name;
 use calibraw_core::display_metadata_cache::{FileStamp, FolderDisplayMetadataCache, XmpSources};
 use calibraw_core::pipeline::RawDisplayMetadata;
 use std::sync::{MutexGuard, PoisonError};
@@ -45,9 +46,9 @@ pub(in crate::ui::library) enum PhotoXmp {
 
 impl PhotoXmp {
     /// The review the photo's XMP records, when it is known.
-    pub(in crate::ui::library) const fn known(&self) -> Option<XmpReview> {
+    pub(in crate::ui::library) fn known(&self) -> Option<XmpReview> {
         match self {
-            Self::Read(review) => Some(*review),
+            Self::Read(review) => Some(review.clone()),
             Self::Unknown | Self::Unread(_) => None,
         }
     }
@@ -61,6 +62,7 @@ impl PhotoXmp {
 #[derive(Clone, Debug)]
 struct ListedPhoto {
     key: CacheKey,
+    copy: Option<VirtualCopy>,
     sidecar: PhotoSidecar,
     xmp: PhotoXmp,
 }
@@ -156,10 +158,11 @@ impl DeferredFolderMetadata {
     }
 
     /// Records what the listing and the cache of `folder` say about the
-    /// sidecar and the XMP review of `asset`, called `file_name` there.
+    /// sidecar and the XMP review of `asset`, whose file is called
+    /// `file_name` there.
     pub(in crate::ui::library) fn set_listed(
         &mut self,
-        asset: LibraryAssetId,
+        asset: &LibraryAsset,
         folder: FolderSlot,
         file_name: OsString,
         sidecar: PhotoSidecar,
@@ -168,11 +171,12 @@ impl DeferredFolderMetadata {
         let state = self.state_mut();
         let photo = ListedPhoto {
             key: CacheKey { folder, file_name },
+            copy: asset.virtual_copy(),
             sidecar,
             xmp,
         };
         state.unread += photo.unread();
-        if let Some(previous) = state.listed.insert(asset, photo) {
+        if let Some(previous) = state.listed.insert(asset.id.clone(), photo) {
             state.unread -= previous.unread();
         }
     }
@@ -206,8 +210,8 @@ impl DeferredFolderMetadata {
         let Some((key, stamp)) = state.pending.remove(asset) else {
             return metadata;
         };
-        if let (Some(stamp), Some(metadata)) = (stamp, metadata) {
-            state.caches[key.folder.0].insert(&key.file_name, stamp, metadata);
+        if let (Some(stamp), Some(metadata)) = (stamp, &metadata) {
+            state.caches[key.folder.0].insert(&key.file_name, stamp, metadata.clone());
             state.unsaved += 1;
         }
         state.save_when_due();
@@ -261,6 +265,7 @@ impl DeferredFolderMetadata {
         };
         state.caches[photo.key.folder.0].insert_sidecar(
             &photo.key.file_name,
+            photo.copy,
             stamp,
             summary.clone(),
         );
@@ -281,7 +286,11 @@ impl DeferredFolderMetadata {
         let PhotoXmp::Unread(sources) = photo.xmp else {
             return;
         };
-        state.caches[photo.key.folder.0].insert_xmp_review(&photo.key.file_name, sources, review);
+        state.caches[photo.key.folder.0].insert_xmp_review(
+            &photo.key.file_name,
+            sources,
+            review.clone(),
+        );
         photo.xmp = PhotoXmp::Read(review);
         state.unread -= 1;
         state.unsaved += 1;
@@ -316,27 +325,18 @@ impl DeferredState {
 /// Folds display metadata into the asset; says whether that moves the asset in
 /// the newest/oldest order, which needs the library list to be sorted again.
 pub(in crate::ui::library) fn apply_display_metadata(
-    asset: &mut LibraryAssetMetadata,
-    metadata: RawDisplayMetadata,
+    asset: &mut LibraryAsset,
+    metadata: &RawDisplayMetadata,
 ) -> bool {
     let order_before = asset.date_order_seconds();
-    asset.dimensions_hint = Some(metadata.dimensions);
-    asset.iso_speed = metadata.iso_speed;
-    asset.shutter_seconds = metadata.shutter_seconds;
-    asset.focal_length = metadata.focal_length;
-    asset.aperture = metadata.aperture;
-    asset.taken_seconds = metadata.taken_seconds;
+    let shown = &mut asset.metadata;
+    shown.dimensions_hint = Some(metadata.dimensions);
+    shown.iso_speed = metadata.iso_speed;
+    shown.shutter_seconds = metadata.shutter_seconds;
+    shown.focal_length = metadata.focal_length;
+    shown.aperture = metadata.aperture;
+    shown.taken_seconds = metadata.taken_seconds;
+    shown.camera = equipment_name(&metadata.camera_make, &metadata.camera_model);
+    shown.lens = equipment_name(&metadata.lens_make, &metadata.lens_model);
     order_before != asset.date_order_seconds()
-}
-
-/// The part of a photo's display metadata the media library shows: its
-/// dimensions. Its photos keep their file date and show no capture settings
-/// (see [`LibraryAssetMetadata`]); the folder cache keeps all of it.
-pub(in crate::ui::library) fn media_library_display_metadata(
-    metadata: RawDisplayMetadata,
-) -> RawDisplayMetadata {
-    RawDisplayMetadata {
-        dimensions: metadata.dimensions,
-        ..RawDisplayMetadata::default()
-    }
 }
