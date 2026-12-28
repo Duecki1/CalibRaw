@@ -144,6 +144,7 @@ impl CalibRawApp {
             self.commit_edit_history_now();
             request.revision = self.edit_commit_revision();
             request.edits = self.capture_sidecar_edit_state();
+            request.snapshots = self.persistence.snapshots.to_save();
             request.editing_time_ms = self.raw_editing_time_ms();
             request.review = self.develop.review;
         }

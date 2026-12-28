@@ -14,18 +14,15 @@
 //! `std`'s `DefaultHasher`, is fixed.
 
 use super::*;
-use serde::de::Error as _;
-use serde::{Deserializer, Serializer};
 use serde_json::Value;
 
 /// Bookkeeping in the serialized edits that is not an edit.
 const BOOKKEEPING_FIELDS: [&str; 1] = ["ai_masks_need_update"];
 
 /// A fingerprint of an edit: equal for edits that differ from the defaults in
-/// the same values. Serialized as 16 hexadecimal digits, which JSON tools
-/// that read numbers as doubles keep intact.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct EditFingerprint(u64);
+/// the same values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+pub struct EditFingerprint(#[serde(with = "super::hex_u64")] u64);
 
 impl EditFingerprint {
     pub fn of(edits: &EditState) -> Result<Self, SidecarError> {
@@ -50,21 +47,6 @@ impl EditFingerprint {
         let mut hasher = Fnv1a::new();
         hash_differences(&mut hasher, &mut String::new(), &edits, &defaults)?;
         Ok(Self(hasher.finish()))
-    }
-}
-
-impl Serialize for EditFingerprint {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&format!("{:016x}", self.0))
-    }
-}
-
-impl<'de> Deserialize<'de> for EditFingerprint {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let digits = String::deserialize(deserializer)?;
-        u64::from_str_radix(&digits, 16)
-            .map(Self)
-            .map_err(|_| D::Error::custom("an edit fingerprint is 16 hexadecimal digits"))
     }
 }
 

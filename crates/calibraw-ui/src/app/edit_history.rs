@@ -1,4 +1,5 @@
 use super::hover_preview::HoverPreview;
+use super::lifecycle::{install_missing_range_sources, masks_have_missing_range_sources};
 use super::{
     needs_canonical_mask_source, AppAction, AppTab, CalibRawApp, LensCorrectionState,
     LensfunCorrections,
@@ -7,8 +8,8 @@ use crate::i18n::tr;
 use crate::luts::LookLut;
 use crate::pipeline::camera_look::{CameraLook, CameraMatch};
 use crate::pipeline::{
-    ExposureParams, GeometryTransform, LoadedRaw, MaskGeometry, MaskStack, ProcessingStage,
-    RemoveEditState,
+    ExposureParams, GeometryTransform, LoadedRaw, MaskGeometry, MaskRgbImage, MaskStack,
+    ProcessingStage, RemoveEditState,
 };
 use crate::sidecar::LensSource;
 use eframe::egui;
@@ -16,8 +17,12 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 mod hover;
+mod snapshots;
 mod step_changes;
 mod steps;
+use hover::PreviewedState;
+pub(crate) use snapshots::SnapshotDialog;
+pub(in crate::app) use snapshots::{SnapshotSave, SnapshotSaveId, SnapshotState};
 pub(crate) use steps::EditStep;
 
 const EDIT_HISTORY_LIMIT: usize = if crate::platform::PlatformCaps::CURRENT.constrained_memory() {
@@ -261,9 +266,9 @@ pub(crate) struct EditHistory {
     committed_revision: u64,
     /// The id the next state of the history takes.
     next_id: u64,
-    /// The past or undone state the pointer rests on in the History panel,
-    /// which the preview shows in place of the edit.
-    hover: HoverPreview<EditStepId>,
+    /// What the pointer rests on in the History panel, which the preview
+    /// shows in place of the edit.
+    hover: HoverPreview<PreviewedState>,
 }
 
 impl EditHistory {
@@ -361,7 +366,31 @@ impl EditHistory {
         let brought_by_current =
             reads_depth(&self.current) && self.undo.back().is_some_and(|last| !reads_depth(last));
         let current = self.current.id;
-        // States between which no mask changed share one stack, and still do.
+        self.complete_masks(
+            |state| state.masks.scene_depth_missing() || brought_by_current && state.id == current,
+            give,
+        );
+    }
+
+    /// Hands the photo's mask source to every state with range components
+    /// that lack it, as those of a restored snapshot do. It belongs to the
+    /// photo, so it is no step of its own.
+    pub(super) fn resolve_range_sources(&mut self, source: &MaskRgbImage) {
+        self.complete_masks(
+            |state| masks_have_missing_range_sources(&state.masks),
+            |masks| install_missing_range_sources(masks, source),
+        );
+    }
+
+    /// Completes, through `give`, the masks of every state that `lacks`
+    /// something of them. States between which no mask changed share one
+    /// stack, and still do.
+    fn complete_masks(
+        &mut self,
+        lacks: impl Fn(&EditSnapshot) -> bool,
+        give: impl Fn(&mut MaskStack),
+    ) {
+        let current = self.current.id;
         let mut given: Option<(Arc<MaskStack>, Arc<MaskStack>)> = None;
         let states = self
             .undo
@@ -369,8 +398,7 @@ impl EditHistory {
             .chain(std::iter::once(&mut self.current))
             .chain(self.redo.iter_mut().rev());
         for state in states {
-            let brought_it = brought_by_current && state.id == current;
-            if !state.masks.scene_depth_missing() && !brought_it {
+            if !lacks(state) {
                 continue;
             }
             let before = Arc::clone(&state.masks);
@@ -618,6 +646,12 @@ impl EditHistory {
 
     fn committed_revision(&self) -> u64 {
         self.committed_revision
+    }
+
+    /// Has the photo saved like after a change of the edit, for something
+    /// else its sidecar holds.
+    fn note_unsaved(&mut self) {
+        self.committed_revision = self.committed_revision.wrapping_add(1);
     }
 
     fn committed_masks(&self) -> Arc<MaskStack> {
@@ -891,6 +925,7 @@ impl CalibRawApp {
         if ai_denoise_changed && self.develop.exposure.ai_denoise_enabled {
             self.ai.denoise_resume_pending = true;
         }
+        self.persistence.snapshots.note_returned_to_state();
 
         if lens_changed {
             self.persistence.lens_restore_masks = Some(std::mem::take(&mut self.masks.stack));

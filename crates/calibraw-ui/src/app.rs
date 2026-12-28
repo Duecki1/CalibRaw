@@ -53,8 +53,8 @@ pub(crate) use gamepad::GamepadCommand;
 mod photo_companions;
 use discord_presence::DiscordPresence;
 mod edit_history;
-use edit_history::EditHistory;
-pub(crate) use edit_history::{EditStep, EditStepId, EditStepPosition};
+use edit_history::{EditHistory, SnapshotSave, SnapshotSaveId, SnapshotState};
+pub(crate) use edit_history::{EditStep, EditStepId, EditStepPosition, SnapshotDialog};
 mod version_update;
 pub(crate) use version_update::{
     show_version_check_privacy, GITHUB_UPDATE_CHECKS_AVAILABLE, UPDATE_STORE_NAME,

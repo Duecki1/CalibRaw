@@ -21,10 +21,12 @@ use std::sync::Arc;
 mod conflict;
 mod edit_fingerprint;
 mod files;
+mod hex_u64;
 mod mask_assets;
 pub mod package;
 mod remove_assets;
 mod size_limits;
+mod snapshots;
 mod virtual_copy;
 pub mod xmp_review;
 use crate::migrations::{self, LegacyEdits};
@@ -36,6 +38,10 @@ pub(crate) use mask_assets::decode_mask_png;
 use mask_assets::*;
 use remove_assets::*;
 pub use size_limits::*;
+pub use snapshots::{
+    decode_replaced_sidecar, encode_save, EncodedSave, OpenPhoto, RefusedSnapshot, ReplacedSidecar,
+    SnapshotChange, SnapshotId, SnapshotInfo, SnapshotRefusal, Snapshots, MAX_SNAPSHOTS,
+};
 pub use virtual_copy::{
     create_virtual_copy, photo_versions, raw_companion_paths, version_suffix, virtual_copies,
     LibraryPhoto, PhotoFile, VirtualCopy,
@@ -61,8 +67,10 @@ pub use virtual_copy::{
 // sidecars as needing an AI update (`migrations::scene_depth_model`); `normals_version` tells
 // normals development builds saved from today's (`migrations::scene_depth_normals`).
 // Schema 16 adds the scale of Depth Range masks (`migrations::depth_range_scale`).
-// Edits use the oldest schema that holds them (`migrations::older_readers`).
-pub const SIDECAR_SCHEMA_VERSION: u32 = 16;
+// Schema 17 adds the snapshots (`snapshots`).
+// A sidecar with snapshots uses the newest schema, others the oldest that holds their edits
+// (`migrations::older_readers`).
+pub const SIDECAR_SCHEMA_VERSION: u32 = 17;
 /// Mixed into a developed thumbnail's saved fingerprint. Changing it renders
 /// every edited thumbnail again, so a rendering change that is slight at
 /// thumbnail size, or limited to some photos, keeps it and decides per photo
@@ -634,6 +642,8 @@ struct SidecarDocument {
     remove_assets: Vec<SidecarRemoveAsset>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     remove_asset_refs: Vec<SidecarRemoveAssetRef>,
+    #[serde(default, skip_serializing_if = "Snapshots::is_empty")]
+    snapshots: Snapshots,
 }
 
 const fn is_zero_u64(value: &u64) -> bool {
@@ -740,6 +750,7 @@ pub struct LoadedSidecar {
     pub edited: bool,
     /// Which edits it holds, to tell later whether it still does.
     pub stored: StoredEdits,
+    pub snapshots: Snapshots,
     pub migrated: bool,
 }
 
@@ -813,17 +824,22 @@ use desktop::{path_beside_raw, VERSION_SUFFIXES};
 
 /// `edits` alone, for a photo that starts at the defaults.
 pub fn encode(edits: EditState) -> Result<Vec<u8>, SidecarError> {
+    encode_with_snapshots(edits, Snapshots::default())
+}
+
+fn encode_with_snapshots(edits: EditState, snapshots: Snapshots) -> Result<Vec<u8>, SidecarError> {
     let start = EditFingerprint::of_defaults()?;
-    encode_with_review_and_editing_time(edits, PhotoReview::default(), 0, start)
+    encode_with_review_and_editing_time(edits, PhotoReview::default(), 0, start, snapshots)
         .map(|encoded| encoded.bytes)
 }
 
-/// `edits` with the photo's review, editing time and `start`.
+/// `edits` with the photo's review, editing time, `start` and `snapshots`.
 pub fn encode_with_review_and_editing_time(
     mut edits: EditState,
     review: PhotoReview,
     editing_time_ms: u64,
     start: EditFingerprint,
+    snapshots: Snapshots,
 ) -> Result<EncodedSidecar, SidecarError> {
     if review.rating > 5 {
         return Err(SidecarError::Invalid(
@@ -833,7 +849,11 @@ pub fn encode_with_review_and_editing_time(
     synchronize_subject_refinement(&mut edits);
     validate_edit_state(&edits)?;
     let edit_fingerprint = EditFingerprint::of(&edits)?;
-    let schema_version = migrations::older_readers::schema_version(&edits, SIDECAR_SCHEMA_VERSION);
+    let schema_version = if snapshots.is_empty() {
+        migrations::older_readers::schema_version(&edits)
+    } else {
+        SIDECAR_SCHEMA_VERSION
+    };
     migrations::mixer_hue::leave_out_wide(&mut edits, schema_version);
     let mask_assets = extract_mask_assets(&mut edits)?;
     let (remove_assets, remove_asset_refs) = extract_remove_assets(&mut edits)?;
@@ -851,6 +871,7 @@ pub fn encode_with_review_and_editing_time(
         scene_depth: mask_assets.scene_depth,
         remove_assets,
         remove_asset_refs,
+        snapshots,
     };
     let mut writer = CappedVec::new(MAX_SIDECAR_BYTES);
     serde_json::to_writer(&mut writer, &document).map_err(|error| {
@@ -902,6 +923,7 @@ fn decode_versioned_document(
         | migrations::older_readers::V13_SCHEMA_VERSION
         | migrations::older_readers::V14_SCHEMA_VERSION
         | migrations::older_readers::V15_SCHEMA_VERSION
+        | migrations::older_readers::V16_SCHEMA_VERSION
         | SIDECAR_SCHEMA_VERSION => Ok((document()?, None)),
         version if version > SIDECAR_SCHEMA_VERSION => Err(SidecarError::Unsupported(format!(
             "sidecar schema {version} is newer than supported schema {SIDECAR_SCHEMA_VERSION}"
@@ -994,6 +1016,7 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
         start,
         edited,
         stored: StoredEdits::in_sidecar(document.edit_fingerprint),
+        snapshots: document.snapshots,
         migrated: depth_migrated
             || depth_model_migrated
             || restored_depth.normals_migrated

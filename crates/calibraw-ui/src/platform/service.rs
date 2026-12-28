@@ -2,8 +2,9 @@ use super::{FileDialog, PlatformCaps};
 use crate::pipeline::RawThumbnail;
 use crate::sidecar::xmp_review::{XmpReview, XmpSidecarName};
 use crate::sidecar::{
-    EditState, KnownEdits, LibraryPhoto, LoadedSidecar, PhotoCompanion, PhotoReview, SavedSidecar,
-    SidecarError, SidecarMetadata, SidecarStart, SidecarSummary, VirtualCopy,
+    EditState, LibraryPhoto, LoadedSidecar, OpenPhoto, PhotoCompanion, PhotoReview,
+    ReplacedSidecar, SavedSidecar, SidecarError, SidecarMetadata, SidecarStart, SidecarSummary,
+    VirtualCopy,
 };
 use calibraw_core::display_metadata_cache::{FileStamp, XmpSidecarStamps};
 use calibraw_core::luts::{DiskLutFolder, LutFolderSource};
@@ -832,6 +833,13 @@ pub(crate) trait Platform: Send + Sync {
     ) -> Result<Option<SidecarMetadata>, SidecarError> {
         Ok(None)
     }
+    /// What a save keeps of the photo's sidecar; `None` when it has none.
+    fn load_replaced_sidecar(
+        &self,
+        _photo: &LibraryPhoto,
+    ) -> Result<Option<ReplacedSidecar>, SidecarError> {
+        Ok(None)
+    }
     /// The review of a media-library photo, from the review in its sidecar
     /// (`None` when it has none) and, as the XMP settings say, its XMP.
     /// XMP records none for a virtual copy. `file` is a readable path to the
@@ -868,8 +876,7 @@ pub(crate) trait Platform: Send + Sync {
     ) -> Result<(), SidecarError> {
         Ok(())
     }
-    /// Saves `edits`, keeping the photo's review, and the sidecar's editing
-    /// time and start.
+    /// Saves `edits`, keeping the photo's review and the rest of the sidecar.
     fn save_sidecar(
         &self,
         _photo: &LibraryPhoto,
@@ -879,9 +886,10 @@ pub(crate) trait Platform: Send + Sync {
             "media-library sidecars",
         ))))
     }
-    /// Saves `edits` with `review`, `editing_time_ms` and `start`. `known` is
-    /// given for the open photo: edits its sidecar holds that are not those
-    /// are kept in a copy before they are replaced.
+    /// Saves `edits` with `review`, `editing_time_ms` and `start`, keeping the
+    /// snapshots. `open` is given for the open photo: its snapshot changes are
+    /// saved too, and edits its sidecar holds that are not those it knows are
+    /// kept in a copy before they are replaced.
     // Each value is a separate part of the sidecar; a struct would only name them again.
     #[allow(clippy::too_many_arguments)]
     fn save_sidecar_with_review_and_editing_time(
@@ -891,7 +899,7 @@ pub(crate) trait Platform: Send + Sync {
         _review: PhotoReview,
         _editing_time_ms: u64,
         _start: SidecarStart,
-        _known: Option<&KnownEdits>,
+        _open: Option<&OpenPhoto>,
     ) -> Result<SavedSidecar, SidecarError> {
         Err(SidecarError::Io(std::io::Error::other(unavailable(
             "media-library sidecars",

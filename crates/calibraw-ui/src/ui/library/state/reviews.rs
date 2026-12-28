@@ -8,15 +8,15 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::photo_label::photo_name;
-use crate::sidecar::PhotoReview;
+use crate::sidecar::{OpenPhotoReview, PhotoReview};
 use crate::ui::library::review::ReviewChange;
 
 /// A review change to save for one photo.
 pub(crate) struct ReviewSave {
     pub(crate) asset: LibraryAsset,
     pub(crate) change: ReviewChange,
-    /// The open photo's editing time, saved with its review.
-    pub(crate) editing_time_ms: Option<u64>,
+    /// What the open photo saves with its review.
+    pub(crate) open: Option<OpenPhotoReview>,
 }
 
 struct ReviewSaved {
@@ -101,12 +101,8 @@ fn write_review(platform: &dyn Platform, request: &ReviewSave) -> Result<PhotoRe
     match &asset.locator {
         SidecarTarget::Desktop(photo) => {
             let review = request.change.apply(read_review(platform, asset)?);
-            match request.editing_time_ms {
-                Some(editing_time_ms) => crate::sidecar::save_photo_review_with_editing_time(
-                    photo,
-                    review,
-                    editing_time_ms,
-                ),
+            match &request.open {
+                Some(open) => crate::sidecar::save_open_photo_review(photo, review, open),
                 None => crate::sidecar::save_photo_review(photo, review),
             }
             .map_err(|error| error.to_string())?;
@@ -135,7 +131,7 @@ fn write_review(platform: &dyn Platform, request: &ReviewSave) -> Result<PhotoRe
                     photo,
                     edits,
                     review,
-                    request.editing_time_ms.unwrap_or(editing_time_ms),
+                    editing_time_ms,
                     crate::sidecar::SidecarStart::Keep,
                     None,
                 )

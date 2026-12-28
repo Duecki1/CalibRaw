@@ -18,6 +18,7 @@ pub(crate) struct SidecarSaveRequest {
     pub(super) start: crate::sidecar::SidecarStart,
     /// The photo's [`PersistenceState::known_edits`].
     pub(super) known: crate::sidecar::KnownEdits,
+    pub(super) snapshots: SnapshotSave,
     /// The person chose to back up the sidecar, which cannot be read, and
     /// save a new one in its place.
     pub(super) replace_unreadable: bool,
@@ -33,6 +34,8 @@ pub(crate) struct SidecarSaveJob {
     pub(super) review_changed: bool,
     /// See [`SidecarSaveRequest::replace_unreadable`].
     pub(super) replace_unreadable: bool,
+    /// The snapshot changes the save carries.
+    pub(super) snapshots: SnapshotSaveId,
 }
 
 pub(crate) struct SidecarSaveEvent {
@@ -90,6 +93,7 @@ pub(crate) struct PersistenceState {
     /// The edits the open photo's sidecar held when it was opened, then what
     /// its saves wrote. A save that finds others keeps them in a copy.
     pub(crate) known_edits: crate::sidecar::KnownEdits,
+    pub(crate) snapshots: SnapshotState,
     /// Identifies the open document. It increases whenever another document
     /// is installed, and document-bound jobs record the value they started with.
     pub(crate) document_generation: u64,

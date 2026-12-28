@@ -70,6 +70,12 @@ impl CalibRawApp {
     /// files. In the media library its edits are saved before the library job
     /// that follows starts ([`Self::start_library_job`]).
     pub(crate) fn detach_open_photo(&mut self) {
+        // Also without a change to save: where the sidecar is gone, only this
+        // photo still has its snapshots, and the action would not find them.
+        if !self.snapshots().is_empty() {
+            self.commit_edit_history_now();
+            self.queue_current_sidecar_save(true);
+        }
         if self.caps().has_folders() {
             self.detach_current_sidecar_target_for_library_action();
         } else {

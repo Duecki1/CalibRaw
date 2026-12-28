@@ -3,7 +3,7 @@
 
 use calibraw_core::sidecar::package::EditPackage;
 use calibraw_core::sidecar::{
-    self, EditFingerprint, EditState, KnownEdits, PhotoFile, PhotoReview, SavedSidecar,
+    self, EditFingerprint, EditState, KnownEdits, OpenPhoto, PhotoFile, PhotoReview, SavedSidecar,
     SidecarStart, StoredEdits,
 };
 use std::fs;
@@ -15,20 +15,22 @@ fn edits(exposure: f32) -> EditState {
     edits
 }
 
-fn save(photo: &PhotoFile, exposure: f32, known: Option<&KnownEdits>) -> SavedSidecar {
+fn save(photo: &PhotoFile, exposure: f32, open: Option<&OpenPhoto>) -> SavedSidecar {
     let start = SidecarStart::Set(EditFingerprint::of_defaults().unwrap());
-    sidecar::save_desktop_with_editing_time(photo, edits(exposure), 0, start, known).unwrap()
+    sidecar::save_desktop_with_editing_time(photo, edits(exposure), 0, start, open).unwrap()
 }
 
 /// Opens the photo: its exposure and what its saves then know.
-fn open(photo: &PhotoFile) -> (f32, KnownEdits) {
-    match sidecar::load_desktop(photo).unwrap() {
-        Some(loaded) => (
-            loaded.edits.exposure.exposure,
-            KnownEdits::new(loaded.stored),
-        ),
-        None => (0.0, KnownEdits::new(StoredEdits::None)),
-    }
+fn open(photo: &PhotoFile) -> (f32, OpenPhoto) {
+    let (exposure, stored) = match sidecar::load_desktop(photo).unwrap() {
+        Some(loaded) => (loaded.edits.exposure.exposure, loaded.stored),
+        None => (0.0, StoredEdits::None),
+    };
+    let open = OpenPhoto {
+        known: KnownEdits::new(stored),
+        ..OpenPhoto::default()
+    };
+    (exposure, open)
 }
 
 fn kept_copies(folder: &Path) -> Vec<PathBuf> {

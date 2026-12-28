@@ -12,6 +12,7 @@
 //! instead (`preview_memory.rs`).
 
 use super::*;
+use crate::app::preview_visibility::PreviewVisibility;
 use crate::app::processing_export::ReferenceCapture;
 use crate::i18n::{tr, tr_fmt};
 use crate::ui::progress_dialog::{ProgressCancel, ProgressDialog, TaskDone};
@@ -25,6 +26,8 @@ pub(in crate::app) enum MaskSourceUse {
     Generated(AiMaskModel),
     /// Range components that have no source yet.
     Ranges,
+    /// The range masks of a previewed snapshot.
+    SnapshotPreview,
     /// The people job for these components (mask and component index).
     People(Vec<(usize, usize)>),
     /// The masks of people segmented before (`PeopleState::composes`).
@@ -229,6 +232,7 @@ impl CalibRawApp {
             }
             MaskSourceUse::AiUpdate => self.masks.stack.content_dependencies().needs_ai(),
             MaskSourceUse::Ranges
+            | MaskSourceUse::SnapshotPreview
             | MaskSourceUse::PeopleComposes
             | MaskSourceUse::PeopleChips
             | MaskSourceUse::ObjectStrokes => false,
@@ -493,6 +497,9 @@ impl CalibRawApp {
                 let _ = self.request_generated_mask(model, frame);
             }
             MaskSourceUse::Ranges => self.fill_range_mask_sources(),
+            MaskSourceUse::SnapshotPreview => {
+                PreviewVisibility::refresh_projection(&self.egui_ctx);
+            }
             MaskSourceUse::People(components) => self.request_people_masks(components, frame),
             MaskSourceUse::Object(target) => self.request_object_mask(target),
             MaskSourceUse::AiUpdate => self.start_ai_update(),
@@ -514,6 +521,8 @@ impl CalibRawApp {
                         self.ui.status = error.clone();
                     }
                 }
+                // The preview shows the snapshot without them.
+                MaskSourceUse::SnapshotPreview => {}
                 MaskSourceUse::AiUpdate => {
                     if let Some(error) = &error {
                         self.report_error(ErrorKind::AiUpdate, error.clone());
@@ -551,6 +560,10 @@ impl CalibRawApp {
         let Some(capture) = self.masks.source_capture.as_ref() else {
             return;
         };
+        // Resting the pointer on a snapshot holds nothing up.
+        if capture.waiting == [MaskSourceUse::SnapshotPreview] {
+            return;
+        }
         let delay = DIALOG_DELAY.saturating_sub(capture.asked.elapsed());
         if !delay.is_zero() {
             ctx.request_repaint_after(delay);

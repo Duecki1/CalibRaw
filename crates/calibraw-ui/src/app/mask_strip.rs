@@ -343,7 +343,8 @@ impl CalibRawApp {
         if !edit(&mut candidate) {
             return false;
         }
-        if let Err(error) = crate::sidecar::preflight_mask_change(&candidate) {
+        let snapshots = self.persistence.snapshots.stored();
+        if let Err(error) = crate::sidecar::preflight_mask_change(&candidate, snapshots) {
             self.report_mask_persistence_limit(action, &error);
             return false;
         }
