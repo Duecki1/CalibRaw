@@ -214,7 +214,7 @@ pub(crate) struct PerformanceSettings {
     pub export_location: PublishedExportLocation,
     /// Where Edit In saves its copy, the file it renders and the editors it
     /// offers; folder storage only (`crate::edit_in`).
-    /// How finely Edit Replay breaks the edit into stages. Missing in files
+    /// How Edit Replay shows the edit. Missing in files
     /// written before it existed, which therefore replay as they did.
     #[serde(deserialize_with = "lenient")]
     pub edit_replay_detail: ReplayDetail,

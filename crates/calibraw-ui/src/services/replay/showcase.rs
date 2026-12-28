@@ -53,12 +53,14 @@ pub(super) fn encode_showcase(
     let geometry = plan.after.geometry;
     let photo = canvas.place(cropped_size(&request.raw, geometry));
     let projector = MaskProjector::new(&request.raw, geometry, photo, canvas.size, 1.0);
-    let masks: Vec<DrawnMask<'_>> = projector.as_ref().map_or_else(Vec::new, |projector| {
-        plan.masks
-            .iter()
-            .filter_map(|&index| DrawnMask::new(projector, &plan.after.masks, index))
-            .collect()
-    });
+    let mut masks = Vec::new();
+    if let Some(projector) = &projector {
+        for &index in &plan.masks {
+            ensure_not_cancelled(cancellation)?;
+            masks.extend(DrawnMask::new(projector, &plan.after.masks, index));
+        }
+    }
+    let before = plan.before(request, !masks.is_empty());
     ensure_not_cancelled(cancellation)?;
     let count = masks.len() as u32;
     let mask_frames = (ALL_MASKS_FRAMES / count.max(1)).clamp(SHORTEST_MASK_FRAMES, MASK_FRAMES);
@@ -86,7 +88,7 @@ pub(super) fn encode_showcase(
     );
     // The finished edit has the most masks, so it renders first.
     let after = renderer.render(tr("final edit"), &plan.after)?;
-    let before = renderer.render(tr("original"), &plan.before)?;
+    let before = renderer.render(tr("original"), &before)?;
     // Releases the GPU before the encoder has the rest of the work.
     drop(renderer);
 
@@ -178,10 +180,11 @@ impl Showcase<'_> {
     /// Draws `mask` over the photo and holds it for the rest of `frames` frames.
     fn mask(&mut self, mask: &DrawnMask<'_>, frames: u32) -> Result<(), ReplayError> {
         let drawn = frames * 7 / 10;
-        let mut overlay = mask.at(0.0);
+        let at = |step: u32| mask.at(step as f32 / drawn as f32);
+        let mut overlay = at(1);
         for step in 1..=frames {
-            if step <= drawn {
-                overlay = mask.at(step as f32 / drawn as f32);
+            if (2..=drawn).contains(&step) {
+                overlay = at(step);
             }
             self.show(Some((&overlay, fade(step))), tr("Drawing masks"))?;
         }

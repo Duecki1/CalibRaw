@@ -108,9 +108,6 @@ pub(super) fn replay_stage_plan(request: &ReplayRequest) -> Vec<ReplayStage> {
 
 /// What a showcase compares, and the masks it draws in between.
 pub(super) struct ShowcasePlan {
-    /// The finished edit without its masks and photo-wide effects, or, when no
-    /// mask changes the photo, the photo as it opened. Framed like the edit.
-    pub(super) before: ReplayRenderState,
     pub(super) after: ReplayRenderState,
     /// The masks that change the photo, by index, in the order they render.
     pub(super) masks: Vec<usize>,
@@ -120,24 +117,24 @@ impl ShowcasePlan {
     pub(super) fn new(request: &ReplayRequest) -> Self {
         let after = ReplayRenderState::final_edit(request);
         let masks = shown_masks(&after.masks);
-        let before = if masks.is_empty() {
-            ReplayRenderState {
-                geometry: after.geometry,
+        Self { after, masks }
+    }
+
+    /// The finished edit without its masks and photo-wide effects, or, unless
+    /// the video draws any mask, the photo as it opened. Framed like the edit.
+    pub(super) fn before(&self, request: &ReplayRequest, draws_masks: bool) -> ReplayRenderState {
+        if !draws_masks {
+            return ReplayRenderState {
+                geometry: self.after.geometry,
                 ..ReplayRenderState::original(request.original_exposure)
-            }
-        } else {
-            let mut before = after.clone();
-            before.masks.global_effects.clear();
-            for &index in &masks {
-                before.masks.masks[index].enabled = false;
-            }
-            before
-        };
-        Self {
-            before,
-            after,
-            masks,
+            };
         }
+        let mut before = self.after.clone();
+        before.masks.global_effects.clear();
+        for &index in &self.masks {
+            before.masks.masks[index].enabled = false;
+        }
+        before
     }
 }
 

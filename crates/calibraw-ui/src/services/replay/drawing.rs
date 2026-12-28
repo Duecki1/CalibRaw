@@ -16,6 +16,8 @@ use std::ops::Range;
 const OUTLINE_SEGMENTS: usize = 96;
 /// Points each curve of a drawn path has.
 const PATH_SEGMENTS: usize = 16;
+/// Steps from the middle of a line across the photo to either end.
+const ACROSS_STEPS: i32 = 32;
 /// The smallest ring around a brush, in canvas pixels per pixel of its width.
 /// A ring the size of a finer brush would not be seen on a phone.
 const SMALLEST_RING: f32 = 0.032;
@@ -258,17 +260,21 @@ fn pulled(geometry: &MaskGeometry, progress: f32, source_size: [f32; 2]) -> Mask
             dabs,
             ..
         } => {
-            // Every stroke is painted at once. Their order stays, which
-            // matters between strokes that paint and strokes that erase.
-            let painted = strokes(stroke_starts, dabs.len())
-                .into_iter()
-                .flat_map(|stroke| {
-                    let (count, tip) = painted(&dabs[stroke.clone()], share, source_size);
-                    dabs[stroke][..count].iter().copied().chain([tip])
-                })
-                .collect();
-            *dabs = painted;
-            stroke_starts.clear();
+            // Every stroke is painted at once. Their order and the grouping of
+            // their dabs stay, which matter where strokes overlap or erase.
+            let mut drawn = Vec::with_capacity(dabs.len());
+            let mut drawn_starts = Vec::with_capacity(stroke_starts.len());
+            for stroke in strokes(stroke_starts, dabs.len()) {
+                if stroke_starts.contains(&stroke.start) {
+                    drawn_starts.push(drawn.len());
+                }
+                let stroke = &dabs[stroke];
+                let (count, tip) = painted(stroke, share, source_size);
+                drawn.extend_from_slice(&stroke[..count]);
+                drawn.push(tip);
+            }
+            *dabs = drawn;
+            *stroke_starts = drawn_starts;
         }
         MaskGeometry::Radial { radius, .. } => *radius = radius.map(|edge| edge * share),
         MaskGeometry::Linear { start, end, .. } => {
@@ -380,9 +386,13 @@ impl Guides {
                     (0.5 + half_width, true),
                 ] {
                     let middle = [0, 1].map(|side| ends[0][side] + axis[side] * share);
-                    let line = [-1.0, 1.0]
+                    // In steps, as one end may lie beyond the horizon of a
+                    // perspective correction.
+                    let line = (-ACROSS_STEPS..=ACROSS_STEPS)
+                        .map(|step| step as f32 / ACROSS_STEPS as f32)
                         .map(|way| [0, 1].map(|side| middle[side] + across[side] * way))
-                        .to_vec();
+                        .filter(|&point| on_shape(point).is_some())
+                        .collect();
                     self.line(line, on_shape, faint);
                 }
                 self.line(ends.to_vec(), on_shape, true);
