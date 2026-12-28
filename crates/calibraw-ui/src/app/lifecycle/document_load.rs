@@ -285,6 +285,10 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             Ok(None) | Err(_) => crate::sidecar::StoredEdits::None,
         })
     });
+    let snapshots = reload_edits.is_none().then(|| match &loaded_sidecar {
+        Ok(Some(loaded)) => loaded.snapshots.clone(),
+        Ok(None) | Err(_) => crate::sidecar::Snapshots::default(),
+    });
     let sidecar_unreadable = loaded_sidecar
         .as_ref()
         .err()
@@ -618,6 +622,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             starts_unedited,
             start,
             known_edits,
+            snapshots,
         })
     })();
 

@@ -472,6 +472,9 @@ pub(crate) struct LoadedPreview {
     /// The edits its sidecar held; `None` for a reload, whose edits still
     /// grow from what the open photo's saves wrote.
     pub(super) known_edits: Option<crate::sidecar::KnownEdits>,
+    /// The snapshots its sidecar held; `None` for a reload, which keeps the
+    /// open photo's.
+    pub(super) snapshots: Option<crate::sidecar::Snapshots>,
 }
 
 pub(crate) struct PreparedPreviewRebuild {

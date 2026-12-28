@@ -330,8 +330,7 @@ impl Preset {
         if self.selection.is_empty() {
             return invalid("a preset must include at least one setting");
         }
-        let schema_version =
-            migrations::older_readers::schema_version(&self.edits, PRESET_SCHEMA_VERSION);
+        let schema_version = migrations::older_readers::schema_version(&self.edits);
         let mut edits = self.edits.clone();
         migrations::mixer_hue::leave_out_wide(&mut edits, schema_version);
         let document = PresetDocument {

@@ -4,7 +4,8 @@
 //!
 //! - `sidecar/*.json`: edit sidecars. `migrated` records whether CalibRaw
 //!   saves the file again in the current layout, `edited` whether its edits
-//!   differ from the photo's start.
+//!   differ from the photo's start, and `snapshots` each snapshot's edit as
+//!   it is read and saved.
 //! - `preset/*.json`: native presets.
 //! - `xmp/*.xmp`: Lightroom and Camera Raw presets, with the warnings the
 //!   import shows.
@@ -130,18 +131,39 @@ fn saved_sidecar(loaded: sidecar::LoadedSidecar) -> Result<Value, String> {
     let start = sidecar::SidecarStart::Keep
         .fingerprint(loaded.start)
         .map_err(|error| error.to_string())?;
+    let snapshots = read_snapshots(&loaded.snapshots);
     let saved = sidecar::encode_with_review_and_editing_time(
         loaded.edits,
         loaded.review,
         loaded.editing_time_ms,
         start,
+        loaded.snapshots,
     )
     .map_err(|error| error.to_string())?;
-    Ok(json!({
+    let mut read = json!({
         "migrated": loaded.migrated,
         "edited": loaded.edited,
         "saved": parse(&saved.bytes),
-    }))
+    });
+    if !snapshots.is_empty() {
+        read["snapshots"] = snapshots.into();
+    }
+    Ok(read)
+}
+
+/// Each snapshot by its name, read and saved as a sidecar of its own.
+fn read_snapshots(snapshots: &sidecar::Snapshots) -> serde_json::Map<String, Value> {
+    snapshots
+        .infos()
+        .map(|info| {
+            let saved = snapshots.decode(info.id).and_then(sidecar::encode);
+            let read = saved.map_or_else(
+                |error| json!({ "error": error.to_string() }),
+                |bytes| parse(&bytes),
+            );
+            (info.name, read)
+        })
+        .collect()
 }
 
 fn read_edit(path: &Path) -> Result<Value, String> {
@@ -277,13 +299,15 @@ fn parse(bytes: &[u8]) -> Value {
 }
 
 /// Replaces every `png` field, a base64 grayscale PNG, with its rows of
-/// samples.
+/// samples. A snapshot's names one in the table its snapshots share.
 fn decode_pngs(value: &mut Value) {
     match value {
         Value::Object(fields) => {
             for (key, field) in fields.iter_mut() {
                 match field {
-                    Value::String(encoded) if key == "png" => *field = png_rows(encoded),
+                    Value::String(encoded) if key == "png" && !encoded.starts_with("shared:") => {
+                        *field = png_rows(encoded);
+                    }
                     _ => decode_pngs(field),
                 }
             }

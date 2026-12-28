@@ -276,6 +276,7 @@ impl CalibRawApp {
     fn advance_background_work(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.sync_preset_hover_preview();
         self.sync_history_hover_preview();
+        self.advance_snapshots(frame);
         self.sync_lut_hover_preview();
         self.sync_camera_profile_preview();
         self.sync_preview_visibility();
@@ -380,6 +381,7 @@ impl CalibRawApp {
         self.show_runtime_restart_dialog(ctx);
         crate::ui::manual_lens_dialog::show(ctx, self);
         crate::ui::presets::show_dialogs(ctx, self);
+        crate::ui::snapshots::show_dialog(ctx, self);
         self.show_error_dialog(ctx);
         self.show_foreground_operation_dialog(ctx);
         self.show_mask_source_dialog(ctx);

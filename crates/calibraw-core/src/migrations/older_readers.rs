@@ -58,7 +58,10 @@
 //!   and DR400 modes' exposure, as it always has. No edit is lost either.
 //! - Readers of schema 15, development builds after v1.6.1, read a Depth Range
 //!   mask's positions as disparity (`depth_range_scale`). Edits with a mask
-//!   that selects by distance are written with the current schema.
+//!   that selects by distance are written with schema 16.
+//! - Every reader before schema 17 would drop a sidecar's snapshots with its
+//!   next save. A sidecar with snapshots is written with schema 17, whatever
+//!   its edits need.
 
 use super::effect_sliders::GlobalSliders;
 use crate::pipeline::{
@@ -103,6 +106,8 @@ pub(crate) const V13_SCHEMA_VERSION: u32 = 13;
 pub(crate) const V14_SCHEMA_VERSION: u32 = 14;
 /// Last schema whose Depth Range masks all select in disparity.
 pub(crate) const V15_SCHEMA_VERSION: u32 = 15;
+/// Last schema without snapshots, and the newest an edit needs.
+pub(crate) const V16_SCHEMA_VERSION: u32 = 16;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
 /// Effects-card sliders at rest.
@@ -175,8 +180,8 @@ pub(crate) fn serialize_color_range<S: Serializer>(
 /// Shape style and a built-in lens correction, which no earlier reader
 /// decodes, and a mask's Vibrance and Detail card, which earlier readers drop,
 /// need schema 14, scene depth from the current model schema 15 and Depth Range
-/// masks that select by distance `current`.
-pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
+/// masks that select by distance schema 16.
+pub(crate) fn schema_version(edits: &EditState) -> u32 {
     let masks = &edits.masks;
     let uses_effect = |effects: &[MaskEffect]| {
         masks
@@ -197,7 +202,7 @@ pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
         .chain(masks.masks.iter().map(|mask| &mask.effect_settings))
         .any(|settings| settings.styled_glow.style == GlowStyle::Shape);
     if super::depth_range_scale::uses_distance(masks) {
-        return current;
+        return V16_SCHEMA_VERSION;
     }
     if masks.scene_depth.is_some() {
         return V15_SCHEMA_VERSION;

@@ -364,6 +364,7 @@ impl CalibRawApp {
                 history: edit_history,
                 document_start: DocumentStart::Settled(crate::sidecar::SidecarStart::Keep),
                 known_edits: crate::sidecar::KnownEdits::default(),
+                snapshots: SnapshotState::default(),
                 lens_restore_masks: None,
                 sidecar_target: None,
                 document_generation: 0,

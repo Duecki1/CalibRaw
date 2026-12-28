@@ -149,6 +149,9 @@ impl CalibRawApp {
     }
 
     pub(super) fn fill_range_mask_sources(&mut self) {
+        if let Some(source) = &self.masks.source_cache {
+            self.persistence.history.resolve_range_sources(source);
+        }
         self.set_range_mask_sources(Option::is_none);
     }
 

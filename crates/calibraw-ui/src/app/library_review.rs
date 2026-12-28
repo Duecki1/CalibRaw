@@ -2,7 +2,7 @@
 
 use super::error_dialogs::ErrorKind;
 use super::CalibRawApp;
-use crate::sidecar::{PhotoReview, SidecarTarget};
+use crate::sidecar::{OpenPhotoReview, PhotoReview, SidecarTarget};
 use crate::ui::library::{LibraryAsset, ReviewChange, ReviewFeedback, ReviewSave};
 
 impl CalibRawApp {
@@ -34,7 +34,10 @@ impl CalibRawApp {
                 self.queue_review_sidecar_save();
             } else {
                 saves.push(ReviewSave {
-                    editing_time_ms: current.then(|| self.raw_editing_time_ms()),
+                    open: current.then(|| OpenPhotoReview {
+                        editing_time_ms: self.raw_editing_time_ms(),
+                        snapshots: self.persistence.snapshots.stored().clone(),
+                    }),
                     asset,
                     change,
                 });

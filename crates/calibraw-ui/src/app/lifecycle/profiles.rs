@@ -172,24 +172,44 @@ impl CalibRawApp {
         );
     }
 
-    pub(crate) fn select_camera_profile_for_current(
-        &mut self,
-        selection: CameraProfileChoice,
-        frame: &eframe::Frame,
-    ) {
+    /// Whether the open photo can be opened again with another camera profile
+    /// now; says what to wait for when it cannot.
+    pub(in crate::app) fn can_change_camera_profile(&mut self) -> bool {
         if self.android_foreground_task_active() {
             self.announce(
                 tr("Wait for the current foreground operation to finish before changing camera profile.")
                     .to_owned(),
             );
             self.egui_ctx.request_repaint();
-            return;
+            return false;
         }
         if self.develop.running_load.is_some() {
             self.announce(
                 tr("Wait for the current RAW load to finish before changing camera profile.")
                     .to_owned(),
             );
+            return false;
+        }
+        true
+    }
+
+    /// Whether the open photo can use `choice`: a DCP is one of those found
+    /// for its camera.
+    pub(in crate::app) fn camera_profile_available(&self, choice: &CameraProfileChoice) -> bool {
+        !matches!(choice, CameraProfileChoice::Dcp(_))
+            || self.develop.loaded_raw.as_ref().is_some_and(|raw| {
+                raw.available_camera_profiles
+                    .iter()
+                    .any(|candidate| candidate.choice == *choice)
+            })
+    }
+
+    pub(crate) fn select_camera_profile_for_current(
+        &mut self,
+        selection: CameraProfileChoice,
+        frame: &eframe::Frame,
+    ) {
+        if !self.can_change_camera_profile() {
             return;
         }
         if self.develop.selected_camera_profile == selection {
@@ -199,17 +219,13 @@ impl CalibRawApp {
             self.announce(tr("Open a RAW before choosing a camera profile.").to_owned());
             return;
         };
-        if let CameraProfileChoice::Dcp(_) = &selection {
-            let is_available = self.develop.loaded_raw.as_ref().is_some_and(|raw| {
-                raw.available_camera_profiles
-                    .iter()
-                    .any(|candidate| candidate.choice == selection)
-            });
-            if !is_available {
-                self.report_error(ErrorKind::CameraProfile, tr("That DCP is no longer available for the current camera. Refresh the profile folder and reopen the RAW.")
-                        .to_owned(),);
-                return;
-            }
+        if !self.camera_profile_available(&selection) {
+            self.report_error(
+                ErrorKind::CameraProfile,
+                tr("That DCP is no longer available for the current camera. Refresh the profile folder and reopen the RAW.")
+                    .to_owned(),
+            );
+            return;
         }
 
         self.keep_camera_profile_preview_for(&selection);

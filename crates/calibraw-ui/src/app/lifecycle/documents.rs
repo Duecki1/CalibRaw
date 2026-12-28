@@ -663,6 +663,9 @@ impl CalibRawApp {
                 if let Some(known) = loaded.known_edits {
                     self.persistence.known_edits = known;
                 }
+                if let Some(snapshots) = loaded.snapshots {
+                    self.persistence.snapshots.install(snapshots);
+                }
                 self.install_sidecar_target(
                     loaded.sidecar_target,
                     loaded.document_generation,

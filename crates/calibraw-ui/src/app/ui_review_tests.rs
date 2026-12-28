@@ -312,6 +312,10 @@ enum Setup {
     MaskBrushRail,
     /// Three edits, the last undone, listed in the History panel.
     EditHistory,
+    /// The same below two snapshots.
+    Snapshots,
+    /// The dialog that names a new snapshot.
+    SnapshotName,
     /// The left panel on its Info tab.
     SidePanelInfo,
     /// What a finished export says, below a message too long to show whole.
@@ -381,7 +385,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 102] = [
+const CASES: [Case; 104] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -751,6 +755,10 @@ const CASES: [Case; 102] = [
         ..case("history", AppTab::Develop, SidebarTab::Adjustments)
     },
     Case {
+        setup: Setup::Snapshots,
+        ..case("snapshots", AppTab::Develop, SidebarTab::History)
+    },
+    Case {
         setup: Setup::SidePanelInfo,
         ..case("side-panel-info", AppTab::Develop, SidebarTab::Adjustments)
     },
@@ -868,6 +876,10 @@ const CASES: [Case; 102] = [
         ..case("ai-consent", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
+        setup: Setup::SnapshotName,
+        ..case("snapshot-name", AppTab::Develop, SidebarTab::History)
+    },
+    Case {
         setup: Setup::DamagedSidecar,
         ..case("damaged-sidecar", AppTab::Develop, SidebarTab::Adjustments)
     },
@@ -953,7 +965,9 @@ impl Case {
                 Setup::ExportFrame
                 | Setup::ExportWatermark
                 | Setup::MasksEmpty
-                | Setup::RetouchStrokes => true,
+                | Setup::RetouchStrokes
+                | Setup::Snapshots
+                | Setup::SnapshotName => true,
                 Setup::AiProgress
                 | Setup::AiConsent
                 | Setup::DamagedSidecar
@@ -969,6 +983,27 @@ impl Case {
                 }
                 Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
             }
+    }
+}
+
+/// Three edits, the last undone.
+fn make_edit_history(app: &mut CalibRawApp) {
+    for edit in [
+        |exposure: &mut ExposureParams| exposure.exposure += 0.5,
+        |exposure: &mut ExposureParams| exposure.saturation += 20.0,
+        |exposure: &mut ExposureParams| exposure.clarity += 15.0,
+    ] {
+        app.note_edit_changed();
+        edit(&mut app.develop.exposure);
+        app.commit_edit_history_now();
+    }
+    app.undo_edit();
+}
+
+fn name_snapshot(app: &mut CalibRawApp, name: &str) {
+    match &mut app.persistence.snapshots.dialog {
+        Some(SnapshotDialog::Name(editor)) => editor.name = name.to_owned(),
+        _ => panic!("the snapshot name dialog is open"),
     }
 }
 
@@ -1346,12 +1381,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     app.ui.settings_search.push_str("thumbnail");
                 }
 
-                // Docked Develop shows Info in a popover from the top bar.
+                // Docked Develop shows Info in a popover from the top bar, and
+                // History in its left panel.
                 let docked =
                     crate::ui::layout::DevelopArrangement::of(caps, screen, ui_scale.zoom_factor())
                         == crate::ui::layout::DevelopArrangement::Docked;
                 let info_popover = docked && case.sidebar == SidebarTab::Info;
-                app.ui.sidebar_tab = if info_popover {
+                let history_beside = docked && case.sidebar == SidebarTab::History;
+                app.ui.sidebar_tab = if info_popover || history_beside {
                     SidebarTab::Adjustments
                 } else {
                     case.sidebar
@@ -1538,17 +1575,22 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         rays.set_style(EffectStyle::light_shafts(LightShaftsMode::Flat));
                         app.masks.stack.masks[1].effect_components.push(rays);
                     }
-                    Setup::EditHistory => {
-                        for edit in [
-                            |exposure: &mut ExposureParams| exposure.exposure += 0.5,
-                            |exposure: &mut ExposureParams| exposure.saturation += 20.0,
-                            |exposure: &mut ExposureParams| exposure.clarity += 15.0,
-                        ] {
-                            app.note_edit_changed();
-                            edit(&mut app.develop.exposure);
-                            app.commit_edit_history_now();
+                    Setup::EditHistory => make_edit_history(&mut app),
+                    Setup::Snapshots | Setup::SnapshotName => {
+                        make_edit_history(&mut app);
+                        app.persistence.sidecar_target = Some(SidecarTarget::Desktop(
+                            PhotoFile::original(&library_photos[OPEN_LIBRARY_PHOTO]),
+                        ));
+                        for name in ["Warm", "Black and white, stronger contrast in the sky"] {
+                            app.name_new_snapshot();
+                            name_snapshot(&mut app, name);
+                            app.confirm_snapshot_dialog();
                         }
-                        app.undo_edit();
+                        if case.setup == Setup::SnapshotName {
+                            app.name_new_snapshot();
+                        }
+                        // Nothing is due, so the case writes no file.
+                        app.persistence.sidecar_saved_revision = Some(app.edit_commit_revision());
                     }
                     Setup::SidePanelInfo => {
                         app.develop_ui.side_panel_tab = crate::app::SidePanelTab::Info;
@@ -2714,7 +2756,11 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     app.preferences.onboarding_completed = true;
                     app.ui.setup = None;
                 }
-                if case.setup == Setup::EditHistory {
+                if matches!(
+                    case.setup,
+                    Setup::EditHistory | Setup::Snapshots | Setup::SnapshotName
+                ) {
+                    app.persistence.snapshots = SnapshotState::default();
                     app.develop.exposure = original_exposure;
                     app.reset_edit_history();
                     app.mark_pipeline_dirty();

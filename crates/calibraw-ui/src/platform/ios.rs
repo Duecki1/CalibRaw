@@ -7,8 +7,8 @@ use super::{
 };
 use calibraw_core::pipeline::RawThumbnail;
 use calibraw_core::sidecar::{
-    EditState, KnownEdits, LibraryPhoto, LoadedSidecar, PhotoReview, SavedSidecar, SidecarError,
-    SidecarMetadata, SidecarStart,
+    EditState, LibraryPhoto, LoadedSidecar, OpenPhoto, PhotoReview, ReplacedSidecar, SavedSidecar,
+    SidecarError, SidecarMetadata, SidecarStart,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde::Deserialize;
@@ -441,6 +441,13 @@ impl Platform for IosPlatform {
             .load_sidecar_metadata(&photo.raw_uri, &photo.display_name)
     }
 
+    fn load_replaced_sidecar(
+        &self,
+        photo: &LibraryPhoto,
+    ) -> Result<Option<ReplacedSidecar>, SidecarError> {
+        self.state.library.load_replaced_sidecar(&photo.raw_uri)
+    }
+
     fn save_sidecar(
         &self,
         photo: &LibraryPhoto,
@@ -458,7 +465,7 @@ impl Platform for IosPlatform {
         review: PhotoReview,
         editing_time_ms: u64,
         start: SidecarStart,
-        known: Option<&KnownEdits>,
+        open: Option<&OpenPhoto>,
     ) -> Result<SavedSidecar, SidecarError> {
         self.state
             .library
@@ -469,7 +476,7 @@ impl Platform for IosPlatform {
                 review,
                 editing_time_ms,
                 start,
-                known,
+                open,
             )
     }
 
