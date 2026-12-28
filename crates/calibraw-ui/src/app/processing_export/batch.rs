@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::camera_match::MatchSource;
 use crate::i18n::{tr, tr_fmt};
 use crate::photo_label::version_name;
 use crate::pipeline::camera_look::CameraMatch;
@@ -322,7 +323,12 @@ fn prepare_desktop_library_export_item(
     // A pending Camera match is fitted as opening the photo would fit it.
     if edits.camera_match.is_pending() && edits.exposure.card_on(CardSwitch::CameraMatch) {
         let fit = crate::app::camera_match::camera_match_applies(&raw, &edits.exposure)
-            .then(|| crate::app::camera_match::read_camera_preview(job.source.path()))
+            .then(|| {
+                crate::app::camera_match::match_preview(edits.camera_match.reference(), || {
+                    crate::app::camera_match::read_camera_preview(job.source.path())
+                })
+                .ok()
+            })
             .flatten()
             .map(|preview| {
                 crate::app::camera_match::run_open_photo_fit(
@@ -331,6 +337,7 @@ fn prepare_desktop_library_export_item(
                     &raw,
                     &edits.exposure,
                     &preview,
+                    MatchSource::of(edits.camera_match.reference()),
                     None,
                 )
             });

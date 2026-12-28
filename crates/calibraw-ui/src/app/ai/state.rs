@@ -24,11 +24,28 @@ impl MaskState {
         self.depth_cache = None;
     }
 
-    /// Fills the caches from the restored edit. A result they hold already is
-    /// kept: it was made from the image as it is, since a change of that empties
-    /// them, and an undone effect finds it when it is added again.
+    /// Drops the cached result of `model`, whose quality setting changed, so
+    /// that the next one is made at the new quality.
+    pub(super) fn note_quality_changed(&mut self, model: AiMaskModel) {
+        match model {
+            AiMaskModel::Subject => self.subject_cache = None,
+            AiMaskModel::Sky => self.sky_cache = None,
+            AiMaskModel::Depth => self.depth_cache = None,
+        }
+        self.quality_changed = self.quality_changed.with(generated_feature(model));
+    }
+
+    /// Fills the caches from the restored edit, except those of a model whose
+    /// quality changed since the photo opened (`quality_changed`). A result
+    /// they hold already is kept: it was made from the image as it is, since a
+    /// change of that empties them, and an undone effect finds it when it is
+    /// added again.
     pub(in crate::app) fn restore_generated_caches(&mut self) {
+        let current = |model| !self.quality_changed.contains(generated_feature(model));
         let cached = |model| {
+            if !current(model) {
+                return None;
+            }
             self.stack
                 .masks
                 .iter()
@@ -41,7 +58,11 @@ impl MaskState {
         };
         let subject = cached(AiMaskModel::Subject);
         let sky = cached(AiMaskModel::Sky);
-        let depth = self.stack.scene_depth.clone();
+        let depth = self
+            .stack
+            .scene_depth
+            .clone()
+            .filter(|_| current(AiMaskModel::Depth));
         self.subject_cache = self.subject_cache.take().or(subject);
         self.sky_cache = self.sky_cache.take().or(sky);
         self.depth_cache = self.depth_cache.take().or(depth);

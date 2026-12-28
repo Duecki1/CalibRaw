@@ -33,11 +33,12 @@ rasterizer, combine fold and handles. The first part always adds.
 included. They follow the photo's content the way the subject mask and
 Remove patches do, and are never placed in the lens-corrected image. The
 preview draws them, and reads the pointer for them, through the lens
-projection, so what the overlay shows is what gets filled or refined.
+projection, so what the overlay shows is what gets filled or refined (Remove
+also fills a thin fringe around an object).
 
 | Consumer | Kinds | Reads the area as | Evaluated |
 | --- | --- | --- | --- |
-| Remove | `REMOVE_AREA_KINDS`: Brush, Object, Path (drawn with Freeform), Radial | A binary native-pixel `RemoveMask`: coverage ≥ 0.5, then dilated | Once, when the fill job starts |
+| Remove | `REMOVE_AREA_KINDS`: Brush, Object, Path (drawn with Freeform), Radial | A binary native-pixel `RemoveMask`: coverage ≥ 0.5, objects with their fringe | Once, when the fill job starts |
 | Refine | Brush (its own dabs), `RefineArea::KINDS`: Object, Path (drawn with Path), Radial, Linear | Combined into the subject probability, in stroke order | Live, every rasterization |
 
 ## Core (calibraw-core)
@@ -60,15 +61,21 @@ projection, so what the overlay shows is what gets filled or refined.
   which names it. What was filled is recorded in its patches' alpha, and
   nothing ever re-runs Remove from a stored selection. A brush stroke saves
   exactly as before; a selection adds `area` beside an empty `brush`.
-  `RemoveSelection::into_target` turns a brush or an area into the stroke to
-  store and the mask to fill:
+  `RemoveSelection::into_target` turns a brush or an area into a
+  `RemoveTarget`, the stroke to store and the mask to fill:
   - A draft made only of added, full-strength brush parts fills and saves as
-    a brush stroke (adaptive dilation, `rasterize_remove_brush`), exactly as
-    before.
+    a brush stroke (`rasterize_remove_brush`).
   - Any other area: a 1024 px whole-image pass finds the bounds. The bounds
-    are rasterized at up to 2048 px, sampled up bilinearly, and thresholded.
-    Then the mask is dilated by `round(max_half_width × 0.06)` clamped to
-    1–12 px, using a chamfer distance shared with `max_half_width`.
+    are rasterized at native resolution, in chunks, and thresholded.
+  - The fill covers exactly what was drawn, and beside an added object also
+    its fringe, 0.25% of the photo's shorter edge
+    ([measurements](DENOISE_REMOVE_MODELS.md#object-fringes-and-specks)).
+    Subtractions cut exactly, and leave no fringe around what they cut.
+  - The model sees a mask 1–12 px wider than the fill
+    (`RemoveMask::inference_context`).
+  - `plan_remove_passes` fills each separate spot in passes of its own. A
+    selection's speck of at most 16 px within 64 px of a larger spot joins
+    that spot's pass; a painted stroke's spots never do.
 - Validation checks Refine areas (count, kind, combine, ordered
   `after_stroke`, opacity) and selection strokes (kind, no retouch). The
   people analysis fingerprint hashes a selection by its kind and its patches'

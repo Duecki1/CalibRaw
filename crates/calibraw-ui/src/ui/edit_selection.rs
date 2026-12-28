@@ -172,7 +172,7 @@ fn show_additional_selection(
             if purpose == SelectionPurpose::Copy
                 && moduwu_design::chip(ui, tr("Camera match"), selection.camera_match)
                     .on_hover_text(tr(
-                        "Whether Camera match is on, and its amount. Each photo is matched to its own embedded preview.",
+                        "Whether Camera match is on, and its amount. Each photo is matched to its own embedded preview or chosen image.",
                     ))
                     .clicked()
             {

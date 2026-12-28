@@ -6,7 +6,7 @@ use super::{
 };
 use crate::i18n::tr;
 use crate::luts::LookLut;
-use crate::pipeline::camera_look::{CameraLook, CameraMatch};
+use crate::pipeline::camera_look::{CameraLook, CameraMatch, MatchReference};
 use crate::pipeline::{
     ExposureParams, GeometryTransform, LoadedRaw, MaskGeometry, MaskRgbImage, MaskStack,
     ProcessingStage, RemoveEditState,
@@ -342,18 +342,25 @@ impl EditHistory {
         self.restoring_snapshot = false;
     }
 
-    /// Gives every state of the history that waits for a Camera match fit
-    /// the fit's outcome (`CameraMatch::resolved`): the fit belongs to the
-    /// photo rather than to one step, so undo and redo never bring the wait
-    /// back.
-    pub(super) fn resolve_pending_camera_match(&mut self, fitted: Option<&CameraLook>) {
+    /// Gives every state of the history that waits for a Camera match fit to
+    /// `reference` the fit's outcome (`CameraMatch::resolved`): the fit
+    /// belongs to the photo rather than to one step, so undo and redo never
+    /// bring the wait back. One that waits for a fit to something else is
+    /// fitted when it is brought back.
+    pub(super) fn resolve_pending_camera_match(
+        &mut self,
+        reference: Option<&MatchReference>,
+        fitted: Option<&CameraLook>,
+    ) {
         let snapshots = self
             .undo
             .iter_mut()
             .chain(self.redo.iter_mut())
             .chain(std::iter::once(&mut self.current));
         for snapshot in snapshots {
-            snapshot.camera_match = std::mem::take(&mut snapshot.camera_match).resolved(fitted);
+            if snapshot.camera_match.reference() == reference {
+                snapshot.camera_match = std::mem::take(&mut snapshot.camera_match).resolved(fitted);
+            }
         }
     }
 

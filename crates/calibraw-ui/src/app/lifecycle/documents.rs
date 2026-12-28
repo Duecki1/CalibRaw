@@ -471,6 +471,7 @@ impl CalibRawApp {
         self.develop.current_label = None;
         self.develop.selected_camera_profile = CameraProfileChoice::Automatic;
         self.develop.camera_match = crate::pipeline::camera_look::CameraMatch::Off;
+        self.develop.custom_match = Default::default();
         self.develop.camera_preview = None;
         self.develop.camera_match_requested = None;
         self.install_loaded_look_lut(None, None);
@@ -572,6 +573,7 @@ impl CalibRawApp {
                 self.develop.current_label = Some(loaded.label.clone());
                 self.develop.selected_camera_profile = loaded.selected_camera_profile.clone();
                 self.develop.camera_match = loaded.camera_match;
+                self.develop.custom_match = loaded.custom_match;
                 self.develop.camera_preview = loaded.camera_preview;
                 self.install_loaded_look_lut(loaded.look_lut, loaded.look_lut_table);
                 self.develop.original_raw = Some(loaded.original_raw);
@@ -595,6 +597,7 @@ impl CalibRawApp {
                 // A photo reopened with another camera profile is another
                 // image to the models.
                 self.masks.clear_generated_caches();
+                self.masks.quality_changed = calibraw_ai::AiFeatureSet::EMPTY;
                 self.rehydrate_restored_mask_state();
                 self.ai.update_needed |= loaded.ai_masks_need_update;
                 if loaded.mask_source.is_some() {

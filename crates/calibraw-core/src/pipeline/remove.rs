@@ -116,6 +116,37 @@ impl NativeRect {
             height: y1 - y0,
         })
     }
+
+    fn contains(self, other: Self) -> bool {
+        self.intersect(other) == Some(other)
+    }
+
+    /// Pixels between the two rectangles along the axis they lie further
+    /// apart on; 0 when they touch or overlap.
+    pub fn gap(self, other: Self) -> u32 {
+        let along = |start: u32, end: u32, other_start: u32, other_end: u32| {
+            other_start
+                .saturating_sub(end)
+                .max(start.saturating_sub(other_end))
+        };
+        along(self.x, self.right(), other.x, other.right()).max(along(
+            self.y,
+            self.bottom(),
+            other.y,
+            other.bottom(),
+        ))
+    }
+
+    /// The smallest rectangle around both.
+    fn union(self, other: Self) -> Self {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        Self {
+            x,
+            y,
+            width: self.right().max(other.right()) - x,
+            height: self.bottom().max(other.bottom()) - y,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -392,6 +423,55 @@ impl RemoveMask {
             pixels,
         }
         .shrunk()
+    }
+
+    /// Sets every pixel that is set in `other`, growing the bounds to hold it.
+    fn add(&mut self, other: &Self) {
+        if !self.bounds.contains(other.bounds) {
+            let bounds = self.bounds.union(other.bounds);
+            let inner = std::mem::replace(
+                self,
+                Self {
+                    bounds,
+                    pixels: vec![0; bounds.width as usize * bounds.height as usize],
+                },
+            );
+            self.add(&inner);
+        }
+        let width = self.bounds.width as usize;
+        let left = (other.bounds.x - self.bounds.x) as usize;
+        let top = (other.bounds.y - self.bounds.y) as usize;
+        let columns = other.bounds.width as usize;
+        for (row, source) in other.pixels.chunks_exact(columns.max(1)).enumerate() {
+            let start = (top + row) * width + left;
+            for (pixel, value) in self.pixels[start..start + columns].iter_mut().zip(source) {
+                *pixel |= value;
+            }
+        }
+    }
+
+    /// Clears every pixel that is not set in `other`.
+    fn intersect(&mut self, other: &Self) {
+        let columns = self.bounds.width as usize;
+        for (y, row) in (self.bounds.y..).zip(self.pixels.chunks_exact_mut(columns.max(1))) {
+            for (x, pixel) in (self.bounds.x..).zip(row) {
+                if !other.contains_global(x, y) {
+                    *pixel = 0;
+                }
+            }
+        }
+    }
+
+    /// The mask without its specks beside larger spots.
+    fn without_specks(&self) -> Self {
+        let components = self.connected_components();
+        let mut rest = self.clone();
+        for (spot, is_speck) in components.iter().zip(specks_among(&components)) {
+            if is_speck {
+                rest.subtract(spot);
+            }
+        }
+        rest
     }
 
     /// Clears every pixel that is set in `other`.

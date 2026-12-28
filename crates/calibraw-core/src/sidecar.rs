@@ -1,6 +1,6 @@
 use crate::file_ops::write_atomically;
 use crate::luts::LookLut;
-use crate::pipeline::camera_look::{CameraLook, CameraMatch};
+use crate::pipeline::camera_look::CameraMatch;
 use crate::pipeline::remove::RemovePatchSidecarCache;
 use crate::pipeline::{
     lensfun_catalog, CardSwitch, DisparityMap, ExposureParams, GeometryTransform, LensCorrection,
@@ -68,9 +68,10 @@ pub use virtual_copy::{
 // normals development builds saved from today's (`migrations::scene_depth_normals`).
 // Schema 16 adds the scale of Depth Range masks (`migrations::depth_range_scale`).
 // Schema 17 adds the snapshots (`snapshots`).
-// A sidecar with snapshots uses the newest schema, others the oldest that holds their edits
+// Schema 18 adds the image a Camera match look is fitted to in place of the embedded preview.
+// A sidecar uses the oldest schema that holds its edits, and at least 17 with snapshots
 // (`migrations::older_readers`).
-pub const SIDECAR_SCHEMA_VERSION: u32 = 17;
+pub const SIDECAR_SCHEMA_VERSION: u32 = 18;
 /// Mixed into a developed thumbnail's saved fingerprint. Changing it renders
 /// every edited thumbnail again, so a rendering change that is slight at
 /// thumbnail size, or limited to some photos, keeps it and decides per photo
@@ -429,7 +430,7 @@ pub struct EditState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look_lut: Option<LookLut>,
     /// Camera match: off, or on with the look fitted to this photo's own
-    /// embedded preview or a fit to come. Presets never change it; a paste
+    /// embedded preview or an image chosen for it, or a fit to come. Presets never change it; a paste
     /// with its category sets whether it is on and its amount
     /// (`transfer_edits`).
     #[serde(flatten)]
@@ -502,10 +503,9 @@ pub fn reset_edit_state(previous: Option<&EditState>, camera_match: bool) -> Edi
     let defaults = default_edit_state();
     let camera_match = match previous {
         _ if !camera_match => CameraMatch::Off,
-        Some(edits) if edits.exposure.scene_rendering == defaults.exposure.scene_rendering => edits
-            .camera_match
-            .clone()
-            .with_amount(CameraLook::DEFAULT_AMOUNT),
+        Some(edits) if edits.exposure.scene_rendering == defaults.exposure.scene_rendering => {
+            edits.camera_match.clone().reset()
+        }
         _ => CameraMatch::PENDING_DEFAULT,
     };
     EditState {
@@ -516,7 +516,7 @@ pub fn reset_edit_state(previous: Option<&EditState>, camera_match: bool) -> Edi
 
 /// Whether `edits` hold anything the user edited. The camera look is part of
 /// how a photo starts, so a sidecar holding only that opens like a first
-/// import that keeps it.
+/// import that keeps it, unless the user chose the image it matches.
 pub fn edit_state_has_adjustments(edits: &EditState) -> bool {
     let default = default_edit_state();
     edits.exposure != default.exposure
@@ -527,6 +527,7 @@ pub fn edit_state_has_adjustments(edits: &EditState) -> bool {
         || edits.subject_refinement != default.subject_refinement
         || edits.lens != default.lens
         || edits.remove != default.remove
+        || edits.camera_match.reference_image().is_some()
 }
 
 fn synchronize_subject_refinement(edits: &mut EditState) {
@@ -849,10 +850,11 @@ pub fn encode_with_review_and_editing_time(
     synchronize_subject_refinement(&mut edits);
     validate_edit_state(&edits)?;
     let edit_fingerprint = EditFingerprint::of(&edits)?;
+    let edits_schema = migrations::older_readers::schema_version(&edits);
     let schema_version = if snapshots.is_empty() {
-        migrations::older_readers::schema_version(&edits)
+        edits_schema
     } else {
-        SIDECAR_SCHEMA_VERSION
+        edits_schema.max(migrations::older_readers::V17_SCHEMA_VERSION)
     };
     migrations::mixer_hue::leave_out_wide(&mut edits, schema_version);
     let mask_assets = extract_mask_assets(&mut edits)?;
@@ -924,6 +926,7 @@ fn decode_versioned_document(
         | migrations::older_readers::V14_SCHEMA_VERSION
         | migrations::older_readers::V15_SCHEMA_VERSION
         | migrations::older_readers::V16_SCHEMA_VERSION
+        | migrations::older_readers::V17_SCHEMA_VERSION
         | SIDECAR_SCHEMA_VERSION => Ok((document()?, None)),
         version if version > SIDECAR_SCHEMA_VERSION => Err(SidecarError::Unsupported(format!(
             "sidecar schema {version} is newer than supported schema {SIDECAR_SCHEMA_VERSION}"

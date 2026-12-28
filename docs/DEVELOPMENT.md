@@ -208,6 +208,14 @@ them. Both denoise cases run directly on sensor data. The file header documents 
 
 ### AI quality ratings
 
+A feature's quality setting decides its models wherever the feature is used;
+no tool picks a quality of its own. An object selection runs the Object
+quality's models in a mask, the subject refinement and Remove alike
+(`CalibRawApp::object_models`). A quality applies to results made from then on.
+Changing the Subject, Sky or Scene depth quality also stops the open photo's
+older results from being reused (`MaskState::note_quality_changed`), while a
+photo opened later shares the results its edit holds, whatever their quality.
+
 Desktop Remove defaults to Big-LaMa. FLUX 512 and 1024 share the five files in
 `flux-remove-1/` under the model root. Each pass generates at its crop's
 size, up to 512px or 1024px. On CPU, the four transformer steps can take

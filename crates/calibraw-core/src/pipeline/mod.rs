@@ -152,9 +152,9 @@ pub use remove::{
     remove_model_view_gain, remove_scene_to_model_srgb, remove_scene_white_balance,
     working_rec2020_to_canonical_remove_scene, NativeRect, RemoveArea, RemoveBrushPoint,
     RemoveBrushStroke, RemoveEditState, RemoveMask, RemovePass, RemovePatch, RemoveSelection,
-    RemoveStroke, RetouchAlignment, RetouchStroke, RetouchTool, BIG_LAMA_INPUT_EDGE,
+    RemoveStroke, RemoveTarget, RetouchAlignment, RetouchStroke, RetouchTool, BIG_LAMA_INPUT_EDGE,
     REMOVE_AREA_KINDS, REMOVE_MAX_PATCHES_PER_STROKE, REMOVE_MAX_POINTS_PER_STROKE,
-    REMOVE_MAX_STROKES,
+    REMOVE_MAX_STROKES, REMOVE_SEAM_BAND,
 };
 pub use sigmoid::{SceneRendering, SigmoidColorProcessing, SigmoidParams};
 pub use source_format::{

@@ -3,6 +3,7 @@
 //! A photo renders as the editor's fitted preview shows it, on the editor's
 //! GPU device with the programs the editor compiled, reduced to a small size.
 
+use super::camera_match::MatchSource;
 use super::{
     fitted_pipeline_options, masks_have_missing_range_sources, reconstruct_canonical_mask_source,
     CalibRawApp, ErrorKind,
@@ -136,9 +137,9 @@ fn load_edits(
     }
 }
 
-/// Decodes the photo with the camera profile `edits` name, with its
-/// embedded preview when `camera_preview` (a pending Camera match fits
-/// it); a media-library photo is readable only while it decodes.
+/// Decodes the photo with the camera profile `edits` name, with the picture
+/// its pending Camera match is fitted to when `camera_preview`; a
+/// media-library photo is readable only while it decodes.
 fn decode_photo(
     photo: &SidecarTarget,
     platform: &dyn Platform,
@@ -166,7 +167,12 @@ fn decode_photo(
             )
         })?;
         let preview = camera_preview
-            .then(|| crate::app::camera_match::read_camera_preview(path))
+            .then(|| {
+                crate::app::camera_match::match_preview(edits.camera_match.reference(), || {
+                    crate::app::camera_match::read_camera_preview(path)
+                })
+                .ok()
+            })
             .flatten();
         Ok((raw, preview))
     };
@@ -307,7 +313,8 @@ struct SavedEditsRender<'a> {
     settings: &'a SavedEditsSettings,
     full_raw: LoadedRaw,
     edits: EditState,
-    /// The embedded preview a pending Camera match is fitted to.
+    /// The embedded preview or chosen image a pending Camera match is fitted
+    /// to.
     camera_preview: Option<&'a RawThumbnail>,
     /// The photo, for diagnostics.
     label: &'a str,
@@ -417,14 +424,17 @@ fn render_saved_edits(render: SavedEditsRender<'_>) -> Result<(RawThumbnail, boo
     )?;
     if camera_match.is_pending() && exposure.card_on(CardSwitch::CameraMatch) {
         let fit = camera_preview.map(|preview| {
-            crate::app::camera_match::fit_outcome(crate::app::camera_match::fit_on_pipeline(
-                &gpu.device,
-                &gpu.queue,
-                &pipeline,
-                &preview_raw,
-                &exposure,
-                preview,
-            ))
+            crate::app::camera_match::fit_outcome(
+                crate::app::camera_match::fit_on_pipeline(
+                    &gpu.device,
+                    &gpu.queue,
+                    &pipeline,
+                    &preview_raw,
+                    &exposure,
+                    preview,
+                ),
+                MatchSource::of(camera_match.reference()),
+            )
         });
         camera_match =
             crate::app::camera_match::settle_pending_camera_match(camera_match, fit, label)?;

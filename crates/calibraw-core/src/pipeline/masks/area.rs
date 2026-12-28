@@ -148,6 +148,18 @@ impl Area {
         }
     }
 
+    /// Native pixels around a region of an image of `full` pixels that decide
+    /// the coverage inside it. [`Self::coverage`] sees only its region, so one
+    /// that cuts through a grown or feathered part needs this margin.
+    pub fn shape_margin(&self, full: [u32; 2]) -> u32 {
+        let image_edge = full[0].min(full[1]) as f32;
+        self.parts
+            .iter()
+            .map(|part| component_shape_margin_pixels(part, image_edge).ceil() as u32)
+            .max()
+            .unwrap_or(0)
+    }
+
     /// Coverage of the native region `[x, y, width, height]` of an image of
     /// `full` pixels, rasterized at `extent` pixels, 0 to 1.
     pub fn coverage(&self, extent: [u32; 2], region: [u32; 4], full: [u32; 2]) -> Vec<f32> {

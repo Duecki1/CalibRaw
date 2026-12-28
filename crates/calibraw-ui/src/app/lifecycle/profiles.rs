@@ -1,6 +1,5 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
-use crate::pipeline::camera_look::CameraMatch;
 use crate::pipeline::ProfileToneCurve;
 
 impl CalibRawApp {
@@ -15,9 +14,9 @@ impl CalibRawApp {
         }
         self.develop.exposure.profile_tone_curve = choice;
         self.note_mask_source_changed();
-        if let Some(look) = self.develop.camera_match.look() {
-            let amount = look.amount();
-            self.install_camera_match(CameraMatch::Pending { amount });
+        if self.develop.camera_match.look().is_some() {
+            let state = self.develop.camera_match.clone().awaiting_refit();
+            self.install_camera_match(state);
         }
         self.mark_pipeline_dirty();
     }
@@ -244,6 +243,7 @@ impl CalibRawApp {
             camera_profile: selection,
             edits: edit_override,
             view: self.preview.kept_view(),
+            custom_match: self.develop.custom_match.clone(),
         };
         if self.caps().has_folders() {
             if let SidecarTarget::Desktop(photo) = sidecar_target {

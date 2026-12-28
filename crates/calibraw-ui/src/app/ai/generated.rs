@@ -3,6 +3,8 @@ use crate::i18n::{tr, tr_fmt};
 use calibraw_ai::{AiDownloads, ModelPresence};
 
 impl CalibRawApp {
+    /// Subject masks made from now on use `quality`; existing masks keep
+    /// theirs until they are made again.
     pub(crate) fn set_subject_mask_quality(
         &mut self,
         quality: calibraw_ai::models::subject::SubjectMaskQuality,
@@ -11,7 +13,7 @@ impl CalibRawApp {
             return;
         }
         self.ai.subject_mask_quality = quality;
-        self.masks.subject_cache = None;
+        self.masks.note_quality_changed(AiMaskModel::Subject);
         self.persist_performance_settings();
     }
 
@@ -25,7 +27,7 @@ impl CalibRawApp {
             return;
         }
         self.ai.sky_mask_quality = quality;
-        self.masks.sky_cache = None;
+        self.masks.note_quality_changed(AiMaskModel::Sky);
         self.persist_performance_settings();
     }
 
@@ -37,8 +39,9 @@ impl CalibRawApp {
         self.ai.sky_mask_quality.sky_of(depth).cloned()
     }
 
-    /// Object masks made from now on use `quality`'s models; existing masks
-    /// keep theirs until they are made again.
+    /// Object selections made from now on use `quality`'s models, in masks,
+    /// the subject refinement and Remove; existing ones keep theirs until they
+    /// are made again.
     pub(crate) fn set_object_mask_quality(
         &mut self,
         quality: calibraw_ai::models::object::ObjectMaskQuality,
@@ -60,7 +63,7 @@ impl CalibRawApp {
             return;
         }
         self.ai.scene_depth_quality = quality;
-        self.masks.depth_cache = None;
+        self.masks.note_quality_changed(AiMaskModel::Depth);
         self.persist_performance_settings();
     }
 

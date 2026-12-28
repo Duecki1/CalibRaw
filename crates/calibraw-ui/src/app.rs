@@ -406,7 +406,7 @@ mod ai;
 mod background_tasks;
 pub(crate) mod camera_match;
 pub(crate) mod canvas_gesture;
-pub(crate) use camera_match::CAMERA_MATCH_CARD_TITLE;
+pub(crate) use camera_match::{CameraMatchCard, MatchSource, CAMERA_MATCH_CARD_TITLE};
 mod eframe_impl;
 mod error_dialogs;
 pub(crate) use error_dialogs::{ErrorDialogQueue, ErrorKind};

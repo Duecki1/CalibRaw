@@ -260,6 +260,9 @@ enum Setup {
     /// The LUT card with a linked LUT folder that does not hold the photo's
     /// LUT.
     LutMissing,
+    /// The Camera match card of a photo matched to an image, on its Custom
+    /// image tab.
+    CameraMatchImage,
     /// Phones: the top bar's ⋯ menu tapped open.
     PortraitMenu,
     /// The current panel's ⋯ menu tapped open, found by its accessible
@@ -385,7 +388,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 104] = [
+const CASES: [Case; 105] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -751,6 +754,14 @@ const CASES: [Case; 104] = [
         ..case("lut-missing", AppTab::Develop, SidebarTab::Adjustments)
     },
     Case {
+        setup: Setup::CameraMatchImage,
+        ..case(
+            "camera-match-image",
+            AppTab::Develop,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
         setup: Setup::EditHistory,
         ..case("history", AppTab::Develop, SidebarTab::Adjustments)
     },
@@ -941,6 +952,7 @@ impl Case {
                 | Setup::LensBrand
                 | Setup::LutFolder
                 | Setup::LutMissing
+                | Setup::CameraMatchImage
                 | Setup::PanelMenu
                 | Setup::MaskMenu
                 | Setup::MaskStroke
@@ -1470,6 +1482,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 // So do the LUT cases with their card.
                 let before_lut = matches!(case.setup, Setup::LutFolder | Setup::LutMissing)
                     .then(|| context.memory(Clone::clone));
+                // And the Camera match case with its card.
+                let before_camera_match =
+                    (case.setup == Setup::CameraMatchImage).then(|| context.memory(Clone::clone));
                 // The popup of a mask kind may scroll Portrait's sheet.
                 let before_mask_popup = (case.setup == Setup::MasksEmpty
                     && matches!(case.guide, Guide::Popup { .. }))
@@ -1515,6 +1530,13 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         );
                         state.applied = true;
                         app.develop_ui.reveal_lens_card = true;
+                    }
+                    Setup::CameraMatchImage => {
+                        let matched = crate::sidecar::decode(include_bytes!(
+                            "../../../../data/formats/sidecar/camera-match-image.json"
+                        ))
+                        .expect("read the matched edit");
+                        app.install_camera_match(matched.edits.camera_match);
                     }
                     Setup::LutFolder | Setup::LutMissing => {
                         app.preferences.lut_folder = Some(super::LutFolderSetting {
@@ -1957,7 +1979,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     // The card is revealed first; it scrolls in frame 3, the
                     // list opens in frame 6 and the brand is tapped in frame 9.
                     Setup::LensBrand => SETTLE_FRAMES + 9,
-                    Setup::LutFolder | Setup::LutMissing => SETTLE_FRAMES + 18,
+                    Setup::LutFolder | Setup::LutMissing | Setup::CameraMatchImage => {
+                        SETTLE_FRAMES + 18
+                    }
                     Setup::MaskCurve
                     | Setup::MaskDetail
                     | Setup::LightRays
@@ -2077,6 +2101,11 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 let beside_photo = docked || screen.x > screen.y;
                 // A sideways phone's sheet scrolls, so its filter stays on the
                 // menu it opens with.
+                // The card the LUT and Camera match cases open.
+                let looks_card = match case.setup {
+                    Setup::CameraMatchImage => tr("Camera match"),
+                    _ => tr("LUT"),
+                };
                 let tall = screen.y >= 600.0;
                 let opens_indicator =
                     case.setup == Setup::ExportProgress && !caps.tasks_run_in_service;
@@ -2087,6 +2116,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         Setup::LensBrand
                             | Setup::LutFolder
                             | Setup::LutMissing
+                            | Setup::CameraMatchImage
                             | Setup::CropTurn
                             | Setup::PresetGroupOpened
                     )
@@ -2414,7 +2444,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         // Beside the photo an earlier case may have left the
                         // panel scrolled, so it is scrolled back to its top
                         // first, where the Light card is.
-                        (Setup::LutFolder | Setup::LutMissing, 1) if beside_photo => {
+                        (Setup::LutFolder | Setup::LutMissing | Setup::CameraMatchImage, 1)
+                            if beside_photo =>
+                        {
                             let exposed = crate::ui::preview::exposed_canvas(&context)
                                 .expect("visible canvas");
                             let panel = egui::pos2(exposed.right() + 40.0, exposed.center().y);
@@ -2428,19 +2460,23 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 },
                             ]
                         }
-                        // The panel scrolls until the LUT card is at its top,
+                        // The panel scrolls until the LUT card, or Camera
+                        // match, is at its top,
                         // where the Light card is beside the photo or below
                         // the sheet's handle, and again while the card opens:
                         // the smallest windows show its list only then. Cards
                         // are found by their switch or title: an earlier case
                         // may have folded the Light card, and a folded card
                         // without edits has no switch.
-                        (Setup::LutFolder | Setup::LutMissing, 3 | 10 | 14) => {
+                        (
+                            Setup::LutFolder | Setup::LutMissing | Setup::CameraMatchImage,
+                            3 | 10 | 14,
+                        ) => {
                             let find = |label: &str| {
                                 named_widget(accessible.as_ref(), label)
                                     .unwrap_or_else(|| panic!("{name}: a control named {label}"))
                             };
-                            let card = find(tr("LUT"));
+                            let card = find(looks_card);
                             let top = *drag_start.get_or_insert_with(|| {
                                 if beside_photo {
                                     find(tr("Light"))
@@ -2461,17 +2497,19 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         }
                         // Beside the photo the card is folded: its title,
                         // left of the switch, unfolds it.
-                        (Setup::LutFolder | Setup::LutMissing, 8) if beside_photo => {
+                        (Setup::LutFolder | Setup::LutMissing | Setup::CameraMatchImage, 8)
+                            if beside_photo =>
+                        {
                             let switch =
-                                labelled_widget(accessible.as_ref(), tr("LUT"), screen, true)
-                                    .unwrap_or_else(|| panic!("{name}: the LUT card's switch"));
+                                labelled_widget(accessible.as_ref(), looks_card, screen, true)
+                                    .unwrap_or_else(|| panic!("{name}: the card's switch"));
                             tap(switch - egui::vec2(200.0, 0.0))
                         }
                         (Setup::LutFolder, 18) => {
                             tap(labelled_widget(accessible.as_ref(), "Film", screen, false)
                                 .unwrap_or_else(|| panic!("{name}: the folder Film in the list")))
                         }
-                        (Setup::LutFolder | Setup::LutMissing, 19) => {
+                        (Setup::LutFolder | Setup::LutMissing | Setup::CameraMatchImage, 19) => {
                             vec![egui::Event::PointerGone]
                         }
                         (Setup::MaskPicker, 3) if docked => vec![egui::Event::PointerGone],
@@ -2725,6 +2763,11 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     app.reset_edit_history();
                     app.preferences.lut_folder = None;
                     app.open_lut_folder();
+                    context.memory_mut(|current| *current = memory);
+                }
+                if let Some(memory) = before_camera_match {
+                    app.install_camera_match(crate::pipeline::camera_look::CameraMatch::Off);
+                    app.reset_edit_history();
                     context.memory_mut(|current| *current = memory);
                 }
                 if let Some(memory) = before_mask_popup {

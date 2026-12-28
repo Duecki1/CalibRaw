@@ -1,6 +1,8 @@
-//! A small preview of an image drawn over the photo, beside the button that
-//! replaces it: the export watermark's and each Image effect picture's.
+//! A small preview of an image the user chose, beside the button that
+//! replaces it: the export watermark's, each Image effect picture's and the
+//! one Camera match gives the photo the look of.
 
+use crate::i18n::tr;
 use crate::pipeline::graphics::GraphicImage;
 use eframe::egui::{self, Ui};
 
@@ -23,6 +25,39 @@ pub(crate) fn graphic_thumbnail(
     let image = egui::vec2(size[0].max(1) as f32, size[1].max(1) as f32);
     let fitted = image * (bounds.x / image.x).min(bounds.y / image.y);
     ui.add(egui::Image::new((texture, fitted)).alt_text(alt_text))
+}
+
+/// Choose image, or `picture`, Replace image and, with `show_size`, the
+/// picture's size; whether the button was clicked.
+pub(crate) fn image_choice(ui: &mut Ui, picture: Option<&GraphicImage>, show_size: bool) -> bool {
+    let label = match picture {
+        Some(_) => tr("Replace image"),
+        None => tr("Choose image"),
+    };
+    ui.horizontal(|ui| {
+        if let Some(picture) = picture {
+            if let Some(texture) = thumbnail_texture(ui.ctx(), ui.id().with("thumbnail"), picture) {
+                let size = [picture.width(), picture.height()];
+                graphic_thumbnail(ui, texture.id(), size, tr("Image"));
+            }
+        }
+        ui.vertical(|ui| {
+            let clicked = moduwu_design::labelled_icon_button(
+                ui,
+                moduwu_design::ButtonKind::Secondary,
+                Some(moduwu_design::Icon::Image),
+                label,
+                None,
+            )
+            .clicked();
+            if let Some(picture) = picture.filter(|_| show_size) {
+                ui.weak(format!("{} × {}", picture.width(), picture.height()));
+            }
+            clicked
+        })
+        .inner
+    })
+    .inner
 }
 
 /// `image` reduced to [`THUMBNAIL_EDGE`] and uploaded, for an image the app

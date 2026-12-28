@@ -112,6 +112,18 @@ pub(super) const MAX_TILED_PASSES: usize = 32;
 pub(super) const MAX_MASKED_FRACTION: f32 = 0.4;
 /// Context edge of a downscaled pass relative to its target's edge.
 pub(super) const DOWNSCALED_CONTEXT_FACTOR: f32 = 1.75;
+/// Native pixels over which a fill is matched to the colours around it, inwards
+/// from its edge.
+pub const REMOVE_SEAM_BAND: u32 = 16;
+/// Longest edge in native pixels of a selection's speck, which is filled along
+/// with a larger spot beside it. All of a speck lies within the seam band, so
+/// its colours come from the pixels around it even in a downscaled pass.
+/// Larger spots were measured to lose fine texture there
+/// (docs/rework/DENOISE_REMOVE_MODELS.md, "Object fringes and specks").
+pub(super) const SPECK_EDGE: u32 = 16;
+/// How far in native pixels a speck may lie from a larger spot's bounds to
+/// count as beside it, which limits how much the spot's patch grows for it.
+pub(super) const SPECK_REACH: u32 = MIN_CONTEXT_MARGIN;
 
 /// One model inference within a Remove stroke.
 ///

@@ -463,6 +463,7 @@ pub(crate) struct LoadedPreview {
     /// The Camera match the photo opened with: its saved one, or one fitted
     /// as it opened (`camera_match.rs`).
     pub(super) camera_match: crate::pipeline::camera_look::CameraMatch,
+    pub(super) custom_match: crate::app::camera_match::CustomMatch,
     /// The embedded preview, kept when the file is not readable later.
     pub(super) camera_preview: Option<Arc<crate::pipeline::RawThumbnail>>,
     pub(super) geometry: GeometryTransform,

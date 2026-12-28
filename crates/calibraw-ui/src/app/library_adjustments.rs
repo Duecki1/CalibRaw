@@ -350,6 +350,7 @@ impl CalibRawApp {
             camera_profile: profile_selection,
             edits: edit_override,
             view: None,
+            custom_match: self.develop.custom_match.clone(),
         };
 
         match sidecar_target {
