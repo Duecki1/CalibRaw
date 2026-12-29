@@ -745,8 +745,11 @@ canvases, mask cards, and colour controls in their existing components.
   documented exceptions: interactive tab activation can cancel their AI work.
 - In Portrait Develop, keep Edit and Masks context tabs directly above the tool
   navigation as sideways chips (`moduwu_design::rail_chip`), with Add pinned
-  beside the scrolling tabs. Only Compare and the drawing-tool rail float over
-  the photo in Masks. The rail (`sidebar/masks/quick_controls.rs`) is one
+  beside the scrolling tabs. Each tab, an added effect's included, keeps its
+  own scroll position, as each tool does in every layout
+  (`Sidebar::content_scroll_id`, `sidebar/tab_scroll.rs`). Only Compare and
+  the drawing-tool rail float over the photo in Masks. The rail
+  (`sidebar/masks/quick_controls.rs`) is one
   unlabelled 48 pt column at the photo's lower left, as in Lightroom and
   Procreate Pocket: one toggle for Brush/Eraser (or the refinement brush's
   Add/Subtract) that shows the current mode, and value buttons that change

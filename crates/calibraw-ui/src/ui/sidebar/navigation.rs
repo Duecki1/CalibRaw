@@ -1,5 +1,6 @@
 use super::camera_match::CameraMatchAction;
 use super::film_negative::FilmNegativeAction;
+use super::tab_scroll::{self, TabScroll};
 use super::*;
 use crate::app::{AreaPicker, CAMERA_MATCH_CARD_TITLE, FILM_NEGATIVE_CARD_TITLE};
 use crate::i18n::{tr, tr_fmt};
@@ -344,6 +345,46 @@ impl Sidebar {
         }
     }
 
+    /// The added effect whose tab the vertical layout shows.
+    fn shown_effect(app: &CalibRawApp) -> Option<MaskEffect> {
+        let shown = &app.develop_ui;
+        match app.ui.sidebar_tab {
+            SidebarTab::Adjustments if shown.adjustment_section == AdjustmentSection::Effects => {
+                shown.effect_component
+            }
+            SidebarTab::Masks if shown.mask_section == MaskSection::Effects => {
+                shown.mask_effect_component
+            }
+            _ => None,
+        }
+    }
+
+    /// What the panel keeps a scroll position for: each tool, the mask kinds
+    /// a photo without masks offers, and in the vertical layout, which shows
+    /// one section or added effect of Edit and Masks at a time, each of those.
+    /// The masks share theirs, so a control stays put while masks are switched.
+    fn content_scroll_id(app: &CalibRawApp, layout: ScreenLayout) -> egui::Id {
+        let tab = app.ui.sidebar_tab;
+        let tool = egui::Id::new(("develop-sidebar-content", tab));
+        if tab == SidebarTab::Masks && app.masks.stack.masks.is_empty() {
+            return tool.with("mask-kinds");
+        }
+        if layout == ScreenLayout::Horizontal {
+            return tool;
+        }
+        let effect = Self::shown_effect(app);
+        match tab {
+            SidebarTab::Adjustments => tool.with((app.develop_ui.adjustment_section, effect)),
+            SidebarTab::Masks => tool.with((app.develop_ui.mask_section, effect)),
+            SidebarTab::Presets
+            | SidebarTab::Crop
+            | SidebarTab::Inpainting
+            | SidebarTab::Export
+            | SidebarTab::Info
+            | SidebarTab::History => tool,
+        }
+    }
+
     fn show_sidebar_content(
         ui: &mut Ui,
         app: &mut CalibRawApp,
@@ -375,11 +416,18 @@ impl Sidebar {
             // at the top rather than faded into a colour that would cover it.
             let see_through =
                 layout == ScreenLayout::Vertical && crate::ui::develop_viewport::transparency(app);
-            let area = egui::ScrollArea::vertical()
-                .id_salt("develop-sidebar-content")
+            let scroll_id = Self::content_scroll_id(app, layout);
+            let effect = Self::shown_effect(app);
+            let tab_scroll = TabScroll::begin(ui.ctx(), "develop-sidebar-scroll", scroll_id);
+            let mut area = egui::ScrollArea::vertical()
+                .id_salt(scroll_id)
                 .animated(!single_open_cards::settling(ui.ctx()))
                 .scroll_source(sidebar_scroll_source)
                 .auto_shrink([false, false]);
+            if let Some(offset) = tab_scroll::take_open_at(ui.ctx()) {
+                area = area.vertical_scroll_offset(offset);
+            }
+            // Returns the space it leaves at its end.
             let contents = |ui: &mut Ui| {
                 if layout == ScreenLayout::Vertical {
                     crate::ui::sheet_reveal::begin(ui, below);
@@ -438,15 +486,33 @@ impl Sidebar {
                             },
                         );
                     });
+                let room = if layout == ScreenLayout::Vertical {
+                    tab_scroll.room_in_sheet(ui)
+                } else {
+                    0.0
+                };
+                ui.add_space(room);
+                room
             };
             let scroll_output = if see_through {
                 crate::ui::develop_viewport::show_without_top_fade(area, ui, contents)
             } else {
                 area.show_faded(ui, contents)
             };
+            let room = scroll_output.inner;
+            tab_scroll.end(ui.ctx(), scroll_output.id);
+            // The tab's controls opened an effect's tab: the effect is a new
+            // style of the one shown, or was just added.
+            if layout == ScreenLayout::Vertical {
+                let opened = Self::shown_effect(app);
+                if opened.is_some() && opened != effect {
+                    let offset = effect.map_or(0.0, |_| scroll_output.state.offset.y);
+                    tab_scroll::open_next_at(ui.ctx(), offset);
+                }
+            }
             Self::settle_portrait_fill(
                 ui.ctx(),
-                scroll_output.content_size.y - scroll_output.inner_rect.height(),
+                scroll_output.content_size.y - room - scroll_output.inner_rect.height(),
             );
         });
     }

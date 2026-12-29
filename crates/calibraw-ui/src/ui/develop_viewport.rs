@@ -255,6 +255,8 @@ struct SheetMotion {
     frame: u64,
     /// The last pass that places both at once.
     snap_until: u64,
+    /// How much taller the sheet is than where it rests.
+    sheet_excess: f32,
 }
 
 impl SheetMotion {
@@ -281,6 +283,7 @@ impl SheetMotion {
             pass,
             frame,
             snap_until: pass + 1,
+            sheet_excess: 0.0,
         });
         let switched = std::mem::replace(&mut motion.tab, tab) != tab;
         // A pass egui runs again does not move the sheet twice.
@@ -304,12 +307,28 @@ impl SheetMotion {
             settle_spring(&mut motion.sheet, sheet, SETTLE_STIFFNESS, clock);
             settle_spring(&mut motion.photo, photo, SETTLE_STIFFNESS, clock);
         }
+        motion.sheet_excess = (motion.sheet.value() - sheet).max(0.0);
         if motion.sheet.value() != sheet || motion.photo.value() != photo {
             ctx.request_repaint();
         }
         ctx.data_mut(|data| data.insert_temp(id, motion));
         motion
     }
+}
+
+fn sheet_height_id() -> egui::Id {
+    egui::Id::new("portrait-tool-sheet-height")
+}
+
+fn sheet_motion_id() -> egui::Id {
+    sheet_height_id().with("motion")
+}
+
+/// How much taller the Portrait sheet drawn in this pass is than the height it
+/// is on its way to.
+pub(crate) fn sheet_excess(ctx: &egui::Context) -> f32 {
+    ctx.data(|data| data.get_temp::<SheetMotion>(sheet_motion_id()))
+        .map_or(0.0, |motion| motion.sheet_excess)
 }
 
 /// Steps `spring` towards `target`, and rests it there once it is as good as
@@ -392,7 +411,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         sheet_heights(edit_bars, SheetTop::NONE, None)
     };
 
-    let height_id = egui::Id::new("portrait-tool-sheet-height");
+    let height_id = sheet_height_id();
     let size = app.preferences.develop_sheet_size;
     let dragged = context.data(|data| data.get_temp::<f32>(height_id.with("drag")));
     let reaches = match dragged {
@@ -408,7 +427,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     };
     let motion = SheetMotion::advance(
         &context,
-        height_id.with("motion"),
+        sheet_motion_id(),
         app.ui.sidebar_tab,
         reaches,
         dragged.is_some(),
