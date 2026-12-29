@@ -5,6 +5,7 @@
 //! under its card or tool.
 use super::steps::{Change, EditPart, Label, ValueChange};
 use super::EditSnapshot;
+use crate::app::camera_match::MatchSource;
 use crate::pipeline::effect_params::{self, FloatParamSpec};
 use crate::pipeline::{
     AdjustmentGroup, CardSwitch, ColorGrading, EffectComponent, EffectControl, EffectSettings,
@@ -620,13 +621,27 @@ impl Changes {
             previous.camera_match.component(),
             next.camera_match.component(),
         ) {
-            (Some(before), Some(after)) => self.number(
-                camera,
-                keys(&[camera.name(), "Amount"]),
-                before,
-                after,
-                Format::hundredths(),
-            ),
+            (Some(before), Some(after)) => {
+                let references = [previous, next].map(|state| state.camera_match.reference());
+                if references[0] != references[1] {
+                    let [before, after] =
+                        references.map(|reference| Label::Key(MatchSource::of(reference).name()));
+                    // One image replaced by another has no value to tell them apart.
+                    let change = if before == after {
+                        Change::Changed
+                    } else {
+                        Change::Values(before, after)
+                    };
+                    self.push(camera, keys(&[camera.name()]), change);
+                }
+                self.number(
+                    camera,
+                    keys(&[camera.name(), "Amount"]),
+                    before,
+                    after,
+                    Format::hundredths(),
+                );
+            }
             (before, after) => {
                 self.switch(
                     camera,

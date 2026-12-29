@@ -1,6 +1,6 @@
 use crate::app::{
-    CalibRawApp, CompareLayout, CompareOrientation, GamepadCommand, KeyFocus, ShortcutAction,
-    SidePanelTab, SidebarTab,
+    AppAction, CalibRawApp, CompareLayout, CompareOrientation, GamepadCommand, KeyFocus,
+    ShortcutAction, SidePanelTab, SidebarTab,
 };
 use crate::i18n::tr;
 use crate::photo_label::photo_name;
@@ -189,6 +189,7 @@ impl Develop {
                     ShortcutAction::TurnCropOverlay,
                     ShortcutAction::ShowHistory,
                     ShortcutAction::ShowInfo,
+                    ShortcutAction::NewSnapshot,
                     ShortcutAction::FullScreen,
                 ]
                 .iter()
@@ -213,6 +214,9 @@ impl Develop {
             }
             Some(ShortcutAction::ShowInfo) => {
                 app.toggle_develop_side_panel(SidePanelTab::Info);
+            }
+            Some(ShortcutAction::NewSnapshot) => {
+                app.dispatch_action(AppAction::NewSnapshot);
             }
             Some(ShortcutAction::FullScreen) => app.toggle_full_screen(),
             // Like the Compare button, which needs a preview to compare.

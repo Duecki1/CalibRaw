@@ -151,6 +151,7 @@ pub(crate) enum ShortcutAction {
     TurnCropOverlay,
     ShowHistory,
     ShowInfo,
+    NewSnapshot,
     FullScreen,
     ShowLibrary,
     ShowDevelop,
@@ -197,7 +198,7 @@ pub(crate) enum ShortcutAction {
 
 impl ShortcutAction {
     /// Every action, in the order the settings list them.
-    pub(crate) const ALL: [Self; 58] = [
+    pub(crate) const ALL: [Self; 59] = [
         Self::Undo,
         Self::Redo,
         Self::SaveEdits,
@@ -214,6 +215,7 @@ impl ShortcutAction {
         Self::TurnCropOverlay,
         Self::ShowHistory,
         Self::ShowInfo,
+        Self::NewSnapshot,
         Self::FullScreen,
         Self::ShowLibrary,
         Self::ShowDevelop,
@@ -309,6 +311,7 @@ impl ShortcutAction {
             Self::TurnCropOverlay => tr("Turn the crop overlay"),
             Self::ShowHistory => tr("Show or hide the edit history"),
             Self::ShowInfo => tr("Show or hide the photo info"),
+            Self::NewSnapshot => tr("New snapshot"),
             Self::FullScreen => tr("Show the photo full screen"),
             Self::ShowLibrary => tr("Library"),
             Self::ShowDevelop => tr("Develop"),
@@ -372,6 +375,7 @@ impl ShortcutAction {
             | Self::TurnCropOverlay
             | Self::ShowHistory
             | Self::ShowInfo
+            | Self::NewSnapshot
             | Self::FullScreen => ShortcutGroup::General,
             Self::ShowLibrary
             | Self::ShowDevelop
@@ -541,13 +545,14 @@ impl ShortcutAction {
             // grid, D for Develop, R for Crop and Q for Spot Removal
             // (Adobe, "Keyboard shortcuts in Lightroom Classic",
             // helpx.adobe.com/lightroom-classic/help/keyboard-shortcuts.html).
-            // M for Masks is CalibRaw's own. Edit and Presets start unbound.
+            // M for Masks is CalibRaw's own. Edit, Presets and New snapshot
+            // start unbound.
             Self::ShowLibrary => &const { [KeyBinding::plain(Key::G)] },
             Self::ShowDevelop => &const { [KeyBinding::plain(Key::D)] },
             // The usual settings key on macOS, where the Settings… menu item
             // also answers it, and in Linux and Windows apps that follow it.
             Self::ShowSettings => &const { [KeyBinding::command(Key::Comma)] },
-            Self::EditTool | Self::PresetsTool => &[],
+            Self::EditTool | Self::PresetsTool | Self::NewSnapshot => &[],
             Self::CropTool => &const { [KeyBinding::plain(Key::R)] },
             Self::MasksTool => &const { [KeyBinding::plain(Key::M)] },
             Self::RetouchTool => &const { [KeyBinding::plain(Key::Q)] },
@@ -635,6 +640,7 @@ impl ShortcutAction {
             Self::TurnCropOverlay => "turn_crop_overlay",
             Self::ShowHistory => "show_history",
             Self::ShowInfo => "show_info",
+            Self::NewSnapshot => "new_snapshot",
             Self::FullScreen => "full_screen",
             Self::ShowLibrary => "show_library",
             Self::ShowDevelop => "show_develop",
@@ -719,10 +725,10 @@ impl SideButton {
         }
     }
 
-    const fn label(self) -> &'static str {
+    fn label(self) -> &'static str {
         match self {
-            Self::Back => "Mouse Back",
-            Self::Forward => "Mouse Forward",
+            Self::Back => tr("Mouse Back"),
+            Self::Forward => tr("Mouse Forward"),
         }
     }
 }

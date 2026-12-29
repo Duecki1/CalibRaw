@@ -8,13 +8,10 @@
             "relight": {
               "ambient": 55.0,
               "amount": 75.0,
-              "source": [
-                75.0,
-                60.0
-              ],
               "light_depth": 20.0,
+              "reach": 150.0,
               "size": 60.0,
-              "reach": 150.0
+              "source": [75.0,60.0]
             }
           }
         }

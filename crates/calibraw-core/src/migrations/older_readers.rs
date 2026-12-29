@@ -58,7 +58,14 @@
 //!   and DR400 modes' exposure, as it always has. No edit is lost either.
 //! - Readers of schema 15, development builds after v1.6.1, read a Depth Range
 //!   mask's positions as disparity (`depth_range_scale`). Edits with a mask
-//!   that selects by distance are written with the current schema.
+//!   that selects by distance are written with schema 16.
+//! - Every reader before schema 17 would drop a sidecar's snapshots with its
+//!   next save. A sidecar with snapshots is written with at least schema 17,
+//!   whatever its edits need.
+//! - Every reader before schema 18 ignores the image a Camera match is fitted
+//!   to (`camera_match_image`): it would drop the image with its next save and
+//!   fit the look to the embedded preview. Edits with one are written with
+//!   schema 18.
 
 use super::effect_sliders::GlobalSliders;
 use crate::pipeline::{
@@ -103,6 +110,14 @@ pub(crate) const V13_SCHEMA_VERSION: u32 = 13;
 pub(crate) const V14_SCHEMA_VERSION: u32 = 14;
 /// Last schema whose Depth Range masks all select in disparity.
 pub(crate) const V15_SCHEMA_VERSION: u32 = 15;
+/// Last schema without snapshots.
+pub(crate) const V16_SCHEMA_VERSION: u32 = 16;
+/// Last schema whose Camera match looks are all fitted to the embedded
+/// preview, and the oldest with snapshots.
+pub(crate) const V17_SCHEMA_VERSION: u32 = 17;
+/// The newest schema an edit needs: the first whose Camera match can be fitted
+/// to an image the user chose.
+pub(crate) const V18_SCHEMA_VERSION: u32 = 18;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
 /// Effects-card sliders at rest.
@@ -174,9 +189,10 @@ pub(crate) fn serialize_color_range<S: Serializer>(
 /// fitted Camera Match gains schema 13. Local Color Mixer Hue, the Glow's
 /// Shape style and a built-in lens correction, which no earlier reader
 /// decodes, and a mask's Vibrance and Detail card, which earlier readers drop,
-/// need schema 14, scene depth from the current model schema 15 and Depth Range
-/// masks that select by distance `current`.
-pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
+/// need schema 14, scene depth from the current model schema 15, Depth Range
+/// masks that select by distance schema 16 and an image Camera match is fitted
+/// to schema 18.
+pub(crate) fn schema_version(edits: &EditState) -> u32 {
     let masks = &edits.masks;
     let uses_effect = |effects: &[MaskEffect]| {
         masks
@@ -196,8 +212,11 @@ pub(crate) fn schema_version(edits: &EditState, current: u32) -> u32 {
         .map(|component| &component.settings)
         .chain(masks.masks.iter().map(|mask| &mask.effect_settings))
         .any(|settings| settings.styled_glow.style == GlowStyle::Shape);
+    if edits.camera_match.reference_image().is_some() {
+        return V18_SCHEMA_VERSION;
+    }
     if super::depth_range_scale::uses_distance(masks) {
-        return current;
+        return V16_SCHEMA_VERSION;
     }
     if masks.scene_depth.is_some() {
         return V15_SCHEMA_VERSION;

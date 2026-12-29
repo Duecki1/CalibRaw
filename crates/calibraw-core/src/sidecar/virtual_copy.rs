@@ -189,7 +189,7 @@ pub fn create_virtual_copy(source: &PhotoFile) -> Result<PhotoFile, SidecarError
     let copy = VirtualCopy::after(virtual_copies(source.path())?)
         .ok_or_else(|| SidecarError::Invalid("the photo has too many virtual copies".to_owned()))?;
     let destination = PhotoFile::new(source.path(), Some(copy));
-    let sidecar = sidecar_with_review(source, load_photo_review(source)?, None)?;
+    let sidecar = sidecar_with_review(source, load_photo_review(source)?)?;
     let result = copy_derived_files(source, &destination)
         // Last: the copy exists once its sidecar does.
         .and_then(|()| atomic_write(&sidecar_path_for_raw(&destination), &sidecar));

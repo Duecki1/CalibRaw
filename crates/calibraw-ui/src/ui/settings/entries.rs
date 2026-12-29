@@ -393,7 +393,7 @@ const DEVELOP: &[Group] = &[
         help: "What Copy edits takes from a photo. The dialog that asks what to copy starts with these choices.",
         settings: &[
             Setting::copy("copy-adjustments", "Adjustments", "Exposure, color, tone, detail, effects, and other Develop adjustments.", |copy| &mut copy.adjustments),
-            Setting::copy("copy-camera-match", "Camera match", "Whether Camera match is on, and its amount. Each photo is matched to its own embedded preview.", |copy| &mut copy.camera_match),
+            Setting::copy("copy-camera-match", "Camera match", "Whether Camera match is on, and its amount. Each photo is matched to its own embedded preview or chosen image.", |copy| &mut copy.camera_match),
             Setting::copy("copy-profile", "Camera profile", "The selected camera profile, when it is available for the destination image.", |copy| &mut copy.camera_profile),
             Setting::copy("copy-lut", "LUT", "The LUT and its amount.", |copy| &mut copy.lut),
             Setting::copy("copy-manual-masks", "Masks", "Brush, radial-gradient, and linear-gradient mask components, including local adjustments. Mixed groups are split so disabling this never copies their manual components.", |copy| &mut copy.masks)
@@ -455,7 +455,7 @@ const EXPORT: &[Group] = &[
         title: "Edit replay",
         help: "",
         settings: &[Setting::form("replay", "Edit replay detail",
-            "Normal replays the edit category by category. Detailed replays every Develop card and every mask on its own, highlighting each mask before it applies.",
+            "Normal replays the edit category by category. Detailed replays every Develop card and every mask on its own, highlighting each mask before it applies. Showcase makes a short vertical video for social apps: it draws each mask over the photo, then shows the finished edit.",
             Settings::show_edit_replay_detail)
             .found_by(&["Video"])],
     },
@@ -578,7 +578,7 @@ const AI: &[Group] = &[
                 .when(|_| calibraw_ai::models::people::PeopleMaskQuality::available().len() >= 2)
                 .in_setup(SetupSection::AiQuality),
             Setting::form("object-quality", "Object",
-                "Applies to newly generated object masks, also in Subject refinement.\n\
+                "Applies to new object selections in masks, Subject refinement and Remove.\n\
                  Low: fastest\n\
                  Medium: closer edges on fine detail · 870 MB download, takes longer\n\
                  High: Medium with refined edges · 1.1 GB download, for computers with \

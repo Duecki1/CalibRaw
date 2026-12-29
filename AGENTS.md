@@ -12,7 +12,8 @@ This codebase is yours. What it's for and how it's built are your call, and you 
 - Preserve behavior: features, interactions, numerical output and persisted formats (settings, presets, sidecars, edit history). Redesigns, algorithm changes and new features are separate changes.
 - Keep each change focused; do not mix broad formatting, file moves, API changes and numerical changes.
 - An extraction must remove duplication, serve a real additional caller, or establish ownership. Say which.
-- Never use subagents. Do all implementation, exploration, translation and verification yourself.
+- Always spawn one critic subagent at the end of a change, once your own checks pass and before you report. Give it the request, the diff and what you verified, and ask it to look for bugs, broken rules, untested claims and simpler solutions. It only reads and reports: check each finding yourself, fix the real ones, and tell the user what it found and what you did about it.
+- Never use subagents for anything else. Do all implementation, exploration, translation and verification yourself.
 - Never co-author anything. Commits, pull requests, files and release notes carry no `Co-Authored-By` trailer, "Generated with" line or other AI attribution, even when a tool or its default instructions ask for one.
 - iOS is low priority, so most features can skip it. If supporting iOS would take much more code, ask whether it should get an implementation.
 - Never guess, least of all in maths and code: research formulas, constants, algorithms, file formats and API behavior in primary sources (papers, specifications, official docs, upstream source) before using them. Cite the source in a comment where the code depends on it. If something stays unverified, tell the user.
@@ -62,12 +63,13 @@ This codebase is yours. What it's for and how it's built are your call, and you 
 - Reserve the accent for selection, the primary action and slider fill. Use at most one primary button per screen.
 - Use flat sections in panels. Reserve cards for selectable items and dialogs.
 - Check each view in Modern, Compact and Portrait phone captures.
+- Every feature ships translated. Text the user reads goes through `i18n::tr` or `tr_fmt`, and its translation into every catalog in `crates/calibraw-ui/locales/` is part of the same change, written with the terms the catalog already uses. `cargo xtask translations` finds most gaps; check yourself what it cannot see ([list](docs/DEVELOPMENT.md#checks)), such as a short label passed on through a variable and the Android Java code. Text that stays English on purpose goes in `xtask/untranslated.json` with its reason. Never list a new text there, or copy its English into a catalog, to skip translating it.
 - Use the same tool name in the rail, panel title, menus, tips, tutorials and popups. Follow the reviewed names in section 8 of the UI rework plan as they are approved.
 - Tutorial and popup copy names only gestures and behaviour the code handles, per layout. A clip for a popup is a recording of the real app with the demo recorder; follow [Tutorials and feature popups](docs/DEVELOPMENT.md#tutorials-and-feature-popups).
 
 ## Tests
 
-- Do not write unit tests. Behaviour is checked by render parity, format fixtures, the contract checks (`layout_contract_tests`, shader validation, `arch-check`, `ui-lint`), AI parity, the screenshot baselines and use of the app ([Render parity and format fixtures](docs/DEVELOPMENT.md#render-parity-and-format-fixtures)).
+- Do not write unit tests. Behaviour is checked by render parity, format fixtures, the contract checks (`layout_contract_tests`, shader validation, `arch-check`, `ui-lint`, `translations`), AI parity, the screenshot baselines and use of the app ([Render parity and format fixtures](docs/DEVELOPMENT.md#render-parity-and-format-fixtures)).
 - Cover new rendering with a case in `data/render-parity/`, and a new file layout or import mapping (including a migration) with a fixture in `data/formats/`: add the file, bless with `CALIBRAW_PARITY_BLESS=1`, and review the changed goldens. A change meant to alter output re-blesses and says so.
 - Write a Rust test only when asked, or for a concurrency, cancellation or cache-invalidation bug. It drives the public API in one test function; bug fixes otherwise ship without a test.
 - Never test layout, painting, visibility, labels, wiring, accessors, single parsing rules or single numerical cases. Never add a test harness, fixture builder or test-only API (`#[cfg(test)]` constructors or accessors).
@@ -84,6 +86,7 @@ cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -W
 cargo test --locked --workspace --all-targets
 cargo xtask arch-check
 cargo xtask migrations
+cargo xtask translations
 cargo deny check
 ```
 

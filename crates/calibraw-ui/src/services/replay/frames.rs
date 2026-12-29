@@ -4,6 +4,7 @@
 
 use image::{imageops::FilterType, ImageBuffer, Rgba};
 use rayon::prelude::*;
+use std::ops::Range;
 
 use crate::i18n::tr_fmt;
 use crate::pipeline::{downscale_display_rgba8, RawThumbnail};
@@ -40,35 +41,119 @@ pub(super) fn replay_canvas_dimensions(width: u32, height: u32) -> (u32, u32) {
     (even_dimension(output_width), even_dimension(output_height))
 }
 
-/// Where a photo of `width` × `height` goes on the canvas:
-/// `[x, y, width, height]` in canvas pixels, centred and as large as fits.
-pub(super) fn fitted_rect(
-    [width, height]: [u32; 2],
-    [canvas_width, canvas_height]: [u32; 2],
-) -> [u32; 4] {
-    let scale = (canvas_width as f64 / width.max(1) as f64)
-        .min(canvas_height as f64 / height.max(1) as f64);
-    let fitted_width = (width as f64 * scale)
-        .round()
-        .clamp(1.0, canvas_width as f64) as u32;
-    let fitted_height = (height as f64 * scale)
-        .round()
-        .clamp(1.0, canvas_height as f64) as u32;
-    [
-        (canvas_width - fitted_width) / 2,
-        (canvas_height - fitted_height) / 2,
-        fitted_width,
-        fitted_height,
-    ]
+/// Where a photo lies on the canvas, in canvas pixels. It reaches past the
+/// canvas where the frame cuts off its edges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PhotoRect {
+    pub(super) origin: [i32; 2],
+    pub(super) size: [u32; 2],
 }
 
-/// The canvas with `still` resampled into `photo_rect` ([`fitted_rect`]).
-pub(super) fn fit_to_canvas(
-    still: &RawThumbnail,
-    photo_rect: [u32; 4],
-    [canvas_width, canvas_height]: [u32; 2],
-) -> Vec<u8> {
-    let [x0, y0, width, height] = photo_rect;
+impl PhotoRect {
+    /// The canvas columns and rows the photo covers.
+    pub(super) fn visible(self, canvas: [u32; 2]) -> [Range<u32>; 2] {
+        [0, 1].map(|axis| {
+            let start = self.origin[axis].max(0) as u32;
+            let end = (i64::from(self.origin[axis]) + i64::from(self.size[axis]))
+                .clamp(i64::from(start), i64::from(canvas[axis])) as u32;
+            start..end
+        })
+    }
+}
+
+/// How the photo sits on the canvas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Framing {
+    /// All of it, centred on dark grey.
+    Whole,
+    /// It fills the canvas where that cuts off no more than a third of it
+    /// ([`SHOWCASE_LEAST_SHOWN`]). A wider photo shows whole, over a dark, blurred
+    /// copy of itself.
+    Showcase,
+}
+
+/// The least share of a photo a showcase shows to fill its frame. 9:16 shows 84 %
+/// of a 2:3 photo, 75 % of a 3:4 one and 70 % of a 4:5 one.
+const SHOWCASE_LEAST_SHOWN: f64 = 2.0 / 3.0;
+
+/// The video frame and how photos sit on it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Canvas {
+    /// In pixels.
+    pub(super) size: [u32; 2],
+    pub(super) framing: Framing,
+}
+
+impl Canvas {
+    /// Where a photo of `photo` pixels goes on the canvas, centred.
+    pub(super) fn place(self, photo: [u32; 2]) -> PhotoRect {
+        let canvas = self.size;
+        let [across, down] =
+            [0, 1].map(|axis| f64::from(canvas[axis]) / f64::from(photo[axis].max(1)));
+        let (fit, fill) = (across.min(down), across.max(down));
+        let fills = self.framing == Framing::Showcase && fit / fill >= SHOWCASE_LEAST_SHOWN;
+        let size = [0, 1].map(|axis| {
+            let edge = f64::from(canvas[axis]);
+            if fills {
+                (f64::from(photo[axis]) * fill).round().max(edge) as u32
+            } else {
+                (f64::from(photo[axis]) * fit).round().clamp(1.0, edge) as u32
+            }
+        });
+        PhotoRect {
+            origin: [0, 1].map(|axis| (canvas[axis] as i32 - size[axis] as i32) / 2),
+            size,
+        }
+    }
+
+    /// The canvas behind the photo.
+    fn background(self, still: &RawThumbnail) -> Vec<u8> {
+        let [width, height] = self.size;
+        match self.framing {
+            Framing::Whole => vec![18u8; width as usize * height as usize * 3],
+            Framing::Showcase => blurred_backdrop(still, self.size),
+        }
+    }
+}
+
+/// Canvas pixels across each pixel of the picture a backdrop is enlarged from.
+const BACKDROP_REDUCTION: u32 = 40;
+/// How bright the backdrop is beside the photo it repeats.
+const BACKDROP_BRIGHTNESS: f32 = 0.35;
+
+/// `still` enlarged to cover the canvas, blurred and darkened.
+fn blurred_backdrop(still: &RawThumbnail, [width, height]: [u32; 2]) -> Vec<u8> {
+    let source =
+        ImageBuffer::<Rgba<u8>, _>::from_raw(still.width, still.height, still.rgba.as_slice())
+            .expect("a rendered still has the byte count of its size");
+    let [small_width, small_height] =
+        [width, height].map(|edge| edge.div_ceil(BACKDROP_REDUCTION).max(1));
+    let scale = (f64::from(small_width) / f64::from(still.width.max(1)))
+        .max(f64::from(small_height) / f64::from(still.height.max(1)));
+    let covering = [(still.width, small_width), (still.height, small_height)]
+        .map(|(edge, small)| ((f64::from(edge) * scale).round() as u32).max(small));
+    let small = image::imageops::thumbnail(&source, covering[0], covering[1]);
+    let small = image::imageops::crop_imm(
+        &small,
+        (covering[0] - small_width) / 2,
+        (covering[1] - small_height) / 2,
+        small_width,
+        small_height,
+    )
+    .to_image();
+    let small = image::imageops::blur(&small, 1.5);
+    image::imageops::resize(&small, width, height, FilterType::Gaussian)
+        .pixels()
+        .flat_map(|pixel| {
+            let [red, green, blue, _] = pixel.0;
+            [red, green, blue].map(|channel| to_level(f32::from(channel) * BACKDROP_BRIGHTNESS))
+        })
+        .collect()
+}
+
+/// `canvas` with `still` resampled into `rect` ([`Canvas::place`]).
+pub(super) fn fit_to_canvas(still: &RawThumbnail, rect: PhotoRect, canvas: Canvas) -> Vec<u8> {
+    let [width, height] = rect.size;
     let resized;
     let pixels = if [width, height] == [still.width, still.height] {
         &still.rgba
@@ -84,17 +169,31 @@ pub(super) fn fit_to_canvas(
         resized = image::imageops::resize(&source, width, height, FilterType::Lanczos3).into_raw();
         &resized
     };
-    let mut canvas = vec![18u8; canvas_width as usize * canvas_height as usize * 3];
+    let canvas_size = canvas.size;
+    let mut canvas = canvas.background(still);
+    let [columns, rows] = rect.visible(canvas_size);
+    // The photo's first column and row on the canvas.
+    let [left, top] = [(0, columns.start), (1, rows.start)]
+        .map(|(axis, start)| (start as i32 - rect.origin[axis]) as usize);
     let photo_rows = canvas
-        .chunks_exact_mut(canvas_width as usize * 3)
-        .skip(y0 as usize);
-    for (row, source) in photo_rows.zip(pixels.chunks_exact(width as usize * 4)) {
-        let row = &mut row[x0 as usize * 3..][..width as usize * 3];
-        for (pixel, source) in row.chunks_exact_mut(3).zip(source.chunks_exact(4)) {
+        .chunks_exact_mut(canvas_size[0] as usize * 3)
+        .skip(rows.start as usize)
+        .take(rows.len());
+    for (row, source) in photo_rows.zip(pixels.chunks_exact(width as usize * 4).skip(top)) {
+        let row = &mut row[columns.start as usize * 3..columns.end as usize * 3];
+        for (pixel, source) in row
+            .chunks_exact_mut(3)
+            .zip(source.chunks_exact(4).skip(left))
+        {
             pixel.copy_from_slice(&source[..3]);
         }
     }
     canvas
+}
+
+pub(super) fn smoothstep(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 pub(super) fn smootherstep(t: f32) -> f32 {
@@ -148,6 +247,41 @@ pub(super) fn highlight_mask(frame: &mut [u8], coverage: &[u8], amount: f32) {
                 for (channel, highlight) in pixel.iter_mut().zip(MASK_HIGHLIGHT_RGB) {
                     let value = f32::from(*channel) * dim;
                     *channel = to_level(value + (highlight - value) * tint);
+                }
+            }
+        });
+}
+
+/// The colours a showcase shows a mask's areas in, in the order of
+/// [`MaskOverlay::areas`](super::drawing::MaskOverlay::areas): red adds, green
+/// is taken away and blue is what an intersection applies to.
+const SHOWCASE_RGB: [[f32; 3]; 3] = [
+    [235.0, 26.0, 20.0],
+    [30.0, 200.0, 84.0],
+    [40.0, 104.0, 255.0],
+];
+/// Opacity of those colours where an area covers a pixel fully: strong enough
+/// to follow on a phone, with the photo still visible beneath.
+const SHOWCASE_ALPHA: f32 = 0.6;
+
+/// Tints `frame` in the colours of `areas`, by `amount` from 0 (unchanged) to 1.
+pub(super) fn tint_areas(frame: &mut [u8], areas: &[[u8; 3]], amount: f32) {
+    let strength = SHOWCASE_ALPHA * amount.clamp(0.0, 1.0) / 255.0;
+    frame
+        .par_chunks_mut(PARALLEL_PIXELS * 3)
+        .zip(areas.par_chunks(PARALLEL_PIXELS))
+        .for_each(|(frame, areas)| {
+            for (pixel, areas) in frame.chunks_exact_mut(3).zip(areas) {
+                if *areas == [0; 3] {
+                    continue;
+                }
+                let alphas = areas.map(|area| f32::from(area) * strength);
+                let rest = 1.0 - alphas.iter().sum::<f32>();
+                for (index, channel) in pixel.iter_mut().enumerate() {
+                    let tint: f32 = (0..3)
+                        .map(|area| alphas[area] * SHOWCASE_RGB[area][index])
+                        .sum();
+                    *channel = to_level(f32::from(*channel) * rest + tint);
                 }
             }
         });

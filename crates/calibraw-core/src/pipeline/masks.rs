@@ -52,6 +52,7 @@ pub use brush::*;
 pub use layers::MaskRegion;
 pub use names::MaskNames;
 pub use output::{MaskOutput, MaskOutputError};
+pub(super) use probability::mask_grow_radius;
 use probability::*;
 pub use range_filters::guided_filter_rgb_rgba;
 use range_filters::*;

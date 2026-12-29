@@ -34,8 +34,14 @@ impl Write for CappedVec {
     }
 }
 
-pub fn preflight_mask_change(masks: &MaskStack) -> Result<(), SidecarError> {
-    preflight_sidecar_dynamic_data_with_limit(masks, MAX_SIDECAR_BYTES)
+/// Whether an edit with `masks` can be saved beside the photo's `snapshots`.
+pub fn preflight_mask_change(masks: &MaskStack, snapshots: &Snapshots) -> Result<(), SidecarError> {
+    let taken = snapshots.bytes();
+    let room = MAX_SIDECAR_BYTES.saturating_sub(taken);
+    preflight_sidecar_dynamic_data_with_limit(masks, room).map_err(|error| match error {
+        SidecarError::TooLarge(bytes) => SidecarError::TooLarge(bytes.saturating_add(taken)),
+        error => error,
+    })
 }
 
 pub(super) fn preflight_sidecar_dynamic_data_with_limit(

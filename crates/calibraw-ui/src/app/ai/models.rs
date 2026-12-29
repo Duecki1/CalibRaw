@@ -200,16 +200,10 @@ impl CalibRawApp {
         self.platform.model_root()
     }
 
-    /// The models the staged object job needs: the object-mask quality's,
-    /// except for Remove's parts, which only outline what to remove and
-    /// always use Low.
-    pub(in crate::app) fn object_models(&self) -> calibraw_ai::models::object::ObjectModels {
-        use calibraw_ai::models::object::{ObjectMaskQuality, ObjectModels};
-        let quality = match self.ai.object_pending_target {
-            Some(ObjectTarget::RemoveDraft { .. }) => ObjectMaskQuality::Low,
-            Some(ObjectTarget::Edit(_)) | None => self.ai.object_mask_quality,
-        };
-        ObjectModels::new(quality, &self.ai_model_root())
+    /// The models every object selection made now needs, in a mask, the
+    /// subject refinement or Remove: the object-mask quality's.
+    pub(in crate::app) fn object_models(&self) -> ObjectModels {
+        ObjectModels::new(self.ai.object_mask_quality, &self.ai_model_root())
     }
 
     /// What people masks made now are made from: the people-mask quality on
@@ -400,8 +394,8 @@ impl CalibRawApp {
         if self.ui.desktop_picker_receiver.is_some() {
             return;
         }
-        let mut dialog =
-            crate::platform::FileDialog::new().set_title("Select the ONNX Runtime shared library");
+        let mut dialog = crate::platform::FileDialog::new()
+            .set_title(tr("Select the ONNX Runtime shared library"));
         if let Some(parent) = self
             .ai
             .manual_runtime

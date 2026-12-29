@@ -109,7 +109,7 @@ pub(in crate::app) fn needs_canonical_mask_source(masks: &MaskStack) -> bool {
         })
 }
 
-fn install_missing_range_sources(masks: &mut MaskStack, source: &MaskRgbImage) {
+pub(in crate::app) fn install_missing_range_sources(masks: &mut MaskStack, source: &MaskRgbImage) {
     for mask in &mut masks.masks {
         for component in &mut mask.components {
             match &mut component.geometry {

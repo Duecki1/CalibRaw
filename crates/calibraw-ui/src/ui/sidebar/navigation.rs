@@ -1,7 +1,7 @@
 use super::camera_match::CameraMatchAction;
 use super::film_negative::FilmNegativeAction;
 use super::*;
-use crate::app::{AreaPicker, FILM_NEGATIVE_CARD_TITLE};
+use crate::app::{AreaPicker, CAMERA_MATCH_CARD_TITLE, FILM_NEGATIVE_CARD_TITLE};
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::{CameraProfileChoice, CardSwitch, ProfileToneCurve};
 use crate::ui::components::lut_browser::{CurrentLut, LutSelection};
@@ -889,6 +889,10 @@ impl Sidebar {
             }
             Some(mask_effects::EffectPick::CameraMatch) => {
                 app.request_camera_match();
+                // One the fit adds is revealed once it is there.
+                if app.camera_match_card().is_some() {
+                    app.develop_ui.reveal_camera_match_card = true;
+                }
                 // Its card follows the Light controls in the vertical layout.
                 if layout == ScreenLayout::Vertical {
                     app.develop_ui.adjustment_section = AdjustmentSection::Light;
@@ -901,14 +905,19 @@ impl Sidebar {
     }
 
     /// The Camera match card, while Camera match is on (fitted, or waiting
-    /// for its fit).
+    /// for its fit) or its Custom image tab is open.
     fn show_camera_match_card(ui: &mut Ui, app: &mut CalibRawApp, layout: ScreenLayout) {
-        let Some(amount) = app.develop.camera_match.component() else {
+        let Some(card) = app.camera_match_card() else {
             return;
         };
+        if std::mem::take(&mut app.develop_ui.reveal_camera_match_card) {
+            adjustment_cards::reveal_adjustment_card(ui.ctx(), CAMERA_MATCH_CARD_TITLE);
+        }
         let foldable = layout == ScreenLayout::Horizontal;
         let on = app.develop.exposure.card_on(CardSwitch::CameraMatch);
-        match Self::show_camera_match(ui, amount, on, foldable) {
+        match Self::show_camera_match(ui, &card, on, foldable) {
+            Some(CameraMatchAction::Source(source)) => app.select_match_source(source),
+            Some(CameraMatchAction::ChooseImage) => app.choose_reference_image(),
             Some(CameraMatchAction::Amount(amount)) => app.set_camera_match_amount(amount),
             // A look fitted later starts on.
             Some(CameraMatchAction::Remove) => {

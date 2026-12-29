@@ -218,7 +218,7 @@ fn photo_wide_tiles(photo_tiles: PhotoTiles) -> impl Iterator<Item = Tile> {
             EffectPick::CameraMatch,
             CAMERA_MATCH_CARD_TITLE,
             moduwu_design::Icon::Camera,
-            tr("Match the colors and tones of the camera's own JPEG."),
+            tr("Match the colors and tones of the camera's own JPEG or of another image."),
         ),
     ]
     .into_iter()

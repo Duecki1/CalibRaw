@@ -47,9 +47,6 @@ fn allow_no_libraw() -> bool {
 }
 
 fn configure_source_revision() {
-    for path in ["../../Cargo.toml", "../../Cargo.lock", "../../crates"] {
-        println!("cargo:rerun-if-changed={path}");
-    }
     for variable in [
         "CALIBRAW_REQUIRE_COMMITTED_SOURCE",
         "CALIBRAW_SOURCE_REVISION",
@@ -71,6 +68,11 @@ fn configure_source_revision() {
         std::env::var("CALIBRAW_REQUIRE_COMMITTED_SOURCE").as_deref() == Ok("1");
 
     if require_committed {
+        // Reproducible release builds verify a clean working tree via
+        // `git status`, so they must rerun when workspace sources change.
+        for path in ["../../Cargo.lock", "../../crates"] {
+            println!("cargo:rerun-if-changed={path}");
+        }
         let revision = git_revision.as_deref().unwrap_or_else(|| {
             panic!("reproducible builds must run from a Git checkout with a committed revision")
         });
@@ -466,6 +468,9 @@ fn write_bindings(bindings: bindgen::Bindings, file_name: &str, library_name: &s
             normalized.push_str(content);
         }
         normalized.push('\n');
+    }
+    if std::fs::read_to_string(&output).ok().as_deref() == Some(normalized.as_str()) {
+        return;
     }
     std::fs::write(&output, normalized).unwrap_or_else(|error| {
         panic!(

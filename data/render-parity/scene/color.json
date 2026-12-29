@@ -6,18 +6,12 @@
         "blending": 60.0,
         "global": {
           "hue": 200.0,
-          "luminance": 0.0,
           "saturation": 10.0
         },
         "highlights": {
           "hue": 50.0,
           "luminance": 5.0,
           "saturation": 25.0
-        },
-        "midtones": {
-          "hue": 0.0,
-          "luminance": 0.0,
-          "saturation": 0.0
         },
         "shadows": {
           "hue": 220.0,

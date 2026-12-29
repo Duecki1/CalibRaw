@@ -7,10 +7,7 @@
           "settings": {
             "radial_blur": {
               "amount": 100.0,
-              "center": [
-                35.0,
-                60.0
-              ]
+              "center": [35.0,60.0]
             }
           }
         }

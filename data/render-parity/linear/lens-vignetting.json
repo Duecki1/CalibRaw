@@ -5,7 +5,9 @@
     },
     "lens": {
       "enabled": true,
-      "manual": {"vignetting": 35.0}
+      "manual": {
+        "vignetting": 35.0
+      }
     }
   }
 }

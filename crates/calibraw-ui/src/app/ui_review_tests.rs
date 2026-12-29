@@ -260,6 +260,9 @@ enum Setup {
     /// The LUT card with a linked LUT folder that does not hold the photo's
     /// LUT.
     LutMissing,
+    /// The Camera match card of a photo matched to an image, on its Custom
+    /// image tab.
+    CameraMatchImage,
     /// Phones: the top bar's ⋯ menu tapped open.
     PortraitMenu,
     /// The current panel's ⋯ menu tapped open, found by its accessible
@@ -312,6 +315,10 @@ enum Setup {
     MaskBrushRail,
     /// Three edits, the last undone, listed in the History panel.
     EditHistory,
+    /// The same below two snapshots.
+    Snapshots,
+    /// The dialog that names a new snapshot.
+    SnapshotName,
     /// The left panel on its Info tab.
     SidePanelInfo,
     /// What a finished export says, below a message too long to show whole.
@@ -381,7 +388,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 102] = [
+const CASES: [Case; 105] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -747,8 +754,20 @@ const CASES: [Case; 102] = [
         ..case("lut-missing", AppTab::Develop, SidebarTab::Adjustments)
     },
     Case {
+        setup: Setup::CameraMatchImage,
+        ..case(
+            "camera-match-image",
+            AppTab::Develop,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
         setup: Setup::EditHistory,
         ..case("history", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::Snapshots,
+        ..case("snapshots", AppTab::Develop, SidebarTab::History)
     },
     Case {
         setup: Setup::SidePanelInfo,
@@ -868,6 +887,10 @@ const CASES: [Case; 102] = [
         ..case("ai-consent", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
+        setup: Setup::SnapshotName,
+        ..case("snapshot-name", AppTab::Develop, SidebarTab::History)
+    },
+    Case {
         setup: Setup::DamagedSidecar,
         ..case("damaged-sidecar", AppTab::Develop, SidebarTab::Adjustments)
     },
@@ -929,6 +952,7 @@ impl Case {
                 | Setup::LensBrand
                 | Setup::LutFolder
                 | Setup::LutMissing
+                | Setup::CameraMatchImage
                 | Setup::PanelMenu
                 | Setup::MaskMenu
                 | Setup::MaskStroke
@@ -953,7 +977,9 @@ impl Case {
                 Setup::ExportFrame
                 | Setup::ExportWatermark
                 | Setup::MasksEmpty
-                | Setup::RetouchStrokes => true,
+                | Setup::RetouchStrokes
+                | Setup::Snapshots
+                | Setup::SnapshotName => true,
                 Setup::AiProgress
                 | Setup::AiConsent
                 | Setup::DamagedSidecar
@@ -969,6 +995,27 @@ impl Case {
                 }
                 Setup::None | Setup::PresetsEmpty | Setup::PresetCreate => true,
             }
+    }
+}
+
+/// Three edits, the last undone.
+fn make_edit_history(app: &mut CalibRawApp) {
+    for edit in [
+        |exposure: &mut ExposureParams| exposure.exposure += 0.5,
+        |exposure: &mut ExposureParams| exposure.saturation += 20.0,
+        |exposure: &mut ExposureParams| exposure.clarity += 15.0,
+    ] {
+        app.note_edit_changed();
+        edit(&mut app.develop.exposure);
+        app.commit_edit_history_now();
+    }
+    app.undo_edit();
+}
+
+fn name_snapshot(app: &mut CalibRawApp, name: &str) {
+    match &mut app.persistence.snapshots.dialog {
+        Some(SnapshotDialog::Name(editor)) => editor.name = name.to_owned(),
+        _ => panic!("the snapshot name dialog is open"),
     }
 }
 
@@ -1346,12 +1393,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     app.ui.settings_search.push_str("thumbnail");
                 }
 
-                // Docked Develop shows Info in a popover from the top bar.
+                // Docked Develop shows Info in a popover from the top bar, and
+                // History in its left panel.
                 let docked =
                     crate::ui::layout::DevelopArrangement::of(caps, screen, ui_scale.zoom_factor())
                         == crate::ui::layout::DevelopArrangement::Docked;
                 let info_popover = docked && case.sidebar == SidebarTab::Info;
-                app.ui.sidebar_tab = if info_popover {
+                let history_beside = docked && case.sidebar == SidebarTab::History;
+                app.ui.sidebar_tab = if info_popover || history_beside {
                     SidebarTab::Adjustments
                 } else {
                     case.sidebar
@@ -1433,6 +1482,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 // So do the LUT cases with their card.
                 let before_lut = matches!(case.setup, Setup::LutFolder | Setup::LutMissing)
                     .then(|| context.memory(Clone::clone));
+                // And the Camera match case with its card.
+                let before_camera_match =
+                    (case.setup == Setup::CameraMatchImage).then(|| context.memory(Clone::clone));
                 // The popup of a mask kind may scroll Portrait's sheet.
                 let before_mask_popup = (case.setup == Setup::MasksEmpty
                     && matches!(case.guide, Guide::Popup { .. }))
@@ -1478,6 +1530,13 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         );
                         state.note_applied(state.requested_correction());
                         app.develop_ui.reveal_lens_card = true;
+                    }
+                    Setup::CameraMatchImage => {
+                        let matched = crate::sidecar::decode(include_bytes!(
+                            "../../../../data/formats/sidecar/camera-match-image.json"
+                        ))
+                        .expect("read the matched edit");
+                        app.install_camera_match(matched.edits.camera_match);
                     }
                     Setup::LutFolder | Setup::LutMissing => {
                         app.preferences.lut_folder = Some(super::LutFolderSetting {
@@ -1538,17 +1597,22 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         rays.set_style(EffectStyle::light_shafts(LightShaftsMode::Flat));
                         app.masks.stack.masks[1].effect_components.push(rays);
                     }
-                    Setup::EditHistory => {
-                        for edit in [
-                            |exposure: &mut ExposureParams| exposure.exposure += 0.5,
-                            |exposure: &mut ExposureParams| exposure.saturation += 20.0,
-                            |exposure: &mut ExposureParams| exposure.clarity += 15.0,
-                        ] {
-                            app.note_edit_changed();
-                            edit(&mut app.develop.exposure);
-                            app.commit_edit_history_now();
+                    Setup::EditHistory => make_edit_history(&mut app),
+                    Setup::Snapshots | Setup::SnapshotName => {
+                        make_edit_history(&mut app);
+                        app.persistence.sidecar_target = Some(SidecarTarget::Desktop(
+                            PhotoFile::original(&library_photos[OPEN_LIBRARY_PHOTO]),
+                        ));
+                        for name in ["Warm", "Black and white, stronger contrast in the sky"] {
+                            app.name_new_snapshot();
+                            name_snapshot(&mut app, name);
+                            app.confirm_snapshot_dialog();
                         }
-                        app.undo_edit();
+                        if case.setup == Setup::SnapshotName {
+                            app.name_new_snapshot();
+                        }
+                        // Nothing is due, so the case writes no file.
+                        app.persistence.sidecar_saved_revision = Some(app.edit_commit_revision());
                     }
                     Setup::SidePanelInfo => {
                         app.develop_ui.side_panel_tab = crate::app::SidePanelTab::Info;
@@ -1915,7 +1979,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     // The card is revealed first; it scrolls in frame 3, the
                     // list opens in frame 6 and the brand is tapped in frame 9.
                     Setup::LensBrand => SETTLE_FRAMES + 9,
-                    Setup::LutFolder | Setup::LutMissing => SETTLE_FRAMES + 18,
+                    Setup::LutFolder | Setup::LutMissing | Setup::CameraMatchImage => {
+                        SETTLE_FRAMES + 18
+                    }
                     Setup::MaskCurve
                     | Setup::MaskDetail
                     | Setup::LightRays
@@ -2035,6 +2101,11 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 let beside_photo = docked || screen.x > screen.y;
                 // A sideways phone's sheet scrolls, so its filter stays on the
                 // menu it opens with.
+                // The card the LUT and Camera match cases open.
+                let looks_card = match case.setup {
+                    Setup::CameraMatchImage => tr("Camera match"),
+                    _ => tr("LUT"),
+                };
                 let tall = screen.y >= 600.0;
                 let opens_indicator =
                     case.setup == Setup::ExportProgress && !caps.tasks_run_in_service;
@@ -2045,6 +2116,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         Setup::LensBrand
                             | Setup::LutFolder
                             | Setup::LutMissing
+                            | Setup::CameraMatchImage
                             | Setup::CropTurn
                             | Setup::PresetGroupOpened
                     )
@@ -2372,7 +2444,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         // Beside the photo an earlier case may have left the
                         // panel scrolled, so it is scrolled back to its top
                         // first, where the Light card is.
-                        (Setup::LutFolder | Setup::LutMissing, 1) if beside_photo => {
+                        (Setup::LutFolder | Setup::LutMissing | Setup::CameraMatchImage, 1)
+                            if beside_photo =>
+                        {
                             let exposed = crate::ui::preview::exposed_canvas(&context)
                                 .expect("visible canvas");
                             let panel = egui::pos2(exposed.right() + 40.0, exposed.center().y);
@@ -2386,19 +2460,23 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 },
                             ]
                         }
-                        // The panel scrolls until the LUT card is at its top,
+                        // The panel scrolls until the LUT card, or Camera
+                        // match, is at its top,
                         // where the Light card is beside the photo or below
                         // the sheet's handle, and again while the card opens:
                         // the smallest windows show its list only then. Cards
                         // are found by their switch or title: an earlier case
                         // may have folded the Light card, and a folded card
                         // without edits has no switch.
-                        (Setup::LutFolder | Setup::LutMissing, 3 | 10 | 14) => {
+                        (
+                            Setup::LutFolder | Setup::LutMissing | Setup::CameraMatchImage,
+                            3 | 10 | 14,
+                        ) => {
                             let find = |label: &str| {
                                 named_widget(accessible.as_ref(), label)
                                     .unwrap_or_else(|| panic!("{name}: a control named {label}"))
                             };
-                            let card = find(tr("LUT"));
+                            let card = find(looks_card);
                             let top = *drag_start.get_or_insert_with(|| {
                                 if beside_photo {
                                     find(tr("Light"))
@@ -2419,17 +2497,19 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         }
                         // Beside the photo the card is folded: its title,
                         // left of the switch, unfolds it.
-                        (Setup::LutFolder | Setup::LutMissing, 8) if beside_photo => {
+                        (Setup::LutFolder | Setup::LutMissing | Setup::CameraMatchImage, 8)
+                            if beside_photo =>
+                        {
                             let switch =
-                                labelled_widget(accessible.as_ref(), tr("LUT"), screen, true)
-                                    .unwrap_or_else(|| panic!("{name}: the LUT card's switch"));
+                                labelled_widget(accessible.as_ref(), looks_card, screen, true)
+                                    .unwrap_or_else(|| panic!("{name}: the card's switch"));
                             tap(switch - egui::vec2(200.0, 0.0))
                         }
                         (Setup::LutFolder, 18) => {
                             tap(labelled_widget(accessible.as_ref(), "Film", screen, false)
                                 .unwrap_or_else(|| panic!("{name}: the folder Film in the list")))
                         }
-                        (Setup::LutFolder | Setup::LutMissing, 19) => {
+                        (Setup::LutFolder | Setup::LutMissing | Setup::CameraMatchImage, 19) => {
                             vec![egui::Event::PointerGone]
                         }
                         (Setup::MaskPicker, 3) if docked => vec![egui::Event::PointerGone],
@@ -2685,6 +2765,11 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     app.open_lut_folder();
                     context.memory_mut(|current| *current = memory);
                 }
+                if let Some(memory) = before_camera_match {
+                    app.install_camera_match(crate::pipeline::camera_look::CameraMatch::Off);
+                    app.reset_edit_history();
+                    context.memory_mut(|current| *current = memory);
+                }
                 if let Some(memory) = before_mask_popup {
                     context.memory_mut(|current| *current = memory);
                 }
@@ -2714,7 +2799,11 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     app.preferences.onboarding_completed = true;
                     app.ui.setup = None;
                 }
-                if case.setup == Setup::EditHistory {
+                if matches!(
+                    case.setup,
+                    Setup::EditHistory | Setup::Snapshots | Setup::SnapshotName
+                ) {
+                    app.persistence.snapshots = SnapshotState::default();
                     app.develop.exposure = original_exposure;
                     app.reset_edit_history();
                     app.mark_pipeline_dirty();

@@ -11,8 +11,9 @@ use super::{GamepadButton, GamepadInput, GamepadStick, PlatformCaps};
 use crate::pipeline::RawThumbnail;
 use crate::sidecar::xmp_review::{XmpReview, XmpSidecarName};
 use crate::sidecar::{
-    EditState, KnownEdits, LibraryPhoto, LoadedSidecar, PhotoCompanion, PhotoReview, SavedSidecar,
-    SidecarError, SidecarMetadata, SidecarStart, SidecarSummary, VirtualCopy,
+    EditState, LibraryPhoto, LoadedSidecar, OpenPhoto, PhotoCompanion, PhotoReview,
+    ReplacedSidecar, SavedSidecar, SidecarError, SidecarMetadata, SidecarStart, SidecarSummary,
+    VirtualCopy,
 };
 use calibraw_core::display_metadata_cache::XmpSidecarStamps;
 use calibraw_core::luts::LutFolderSource;
@@ -705,6 +706,13 @@ impl Platform for AndroidPlatform {
         calibraw_ffi::load_android_sidecar_metadata(&self.app, photo)
     }
 
+    fn load_replaced_sidecar(
+        &self,
+        photo: &LibraryPhoto,
+    ) -> Result<Option<ReplacedSidecar>, SidecarError> {
+        calibraw_ffi::load_android_replaced_sidecar(&self.app, photo)
+    }
+
     fn resolve_photo_review(
         &self,
         photo: &LibraryPhoto,
@@ -747,7 +755,7 @@ impl Platform for AndroidPlatform {
         review: PhotoReview,
         editing_time_ms: u64,
         start: SidecarStart,
-        known: Option<&KnownEdits>,
+        open: Option<&OpenPhoto>,
     ) -> Result<SavedSidecar, SidecarError> {
         calibraw_ffi::save_android_with_review_and_editing_time(
             &self.app,
@@ -756,7 +764,7 @@ impl Platform for AndroidPlatform {
             review,
             editing_time_ms,
             start,
-            known,
+            open,
         )
     }
 

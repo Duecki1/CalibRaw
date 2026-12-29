@@ -109,6 +109,7 @@ impl CalibRawApp {
         self.persistence.sidecar_saved_revision = None;
         self.persistence.sidecar_failed_revision = None;
         self.persistence.sidecar_autosave_deadline = None;
+        self.persistence.snapshots.close_document();
         self.clear_raw_edit_timer();
         self.persistence.document_generation
     }
@@ -245,6 +246,7 @@ impl CalibRawApp {
             review_changed,
             start,
             known: self.persistence.known_edits.clone(),
+            snapshots: self.persistence.snapshots.to_save(),
             replace_unreadable: false,
         };
         if let Some(index) = self
@@ -419,6 +421,7 @@ impl CalibRawApp {
             explicit: request.explicit,
             review_changed: request.review_changed,
             replace_unreadable: request.replace_unreadable,
+            snapshots: request.snapshots.id(),
         };
         let repaint = self.egui_ctx.clone();
         let (sender, receiver) = mpsc::channel();
@@ -544,6 +547,7 @@ impl CalibRawApp {
                 Some(kept) => self.report_kept_edits(&event.target, kept),
                 None => {}
             }
+            self.finish_snapshot_save(event.job.snapshots, saved);
         }
         if event.job.generation == self.persistence.document_generation {
             match event.result {
@@ -673,8 +677,8 @@ fn save_failure_detail(job: SidecarSaveJob, error: &crate::sidecar::SidecarError
 fn sidecar_unreadable(target: &crate::sidecar::SidecarTarget, platform: &dyn Platform) -> bool {
     use crate::sidecar::SidecarError;
     let error = match target {
-        SidecarTarget::Desktop(photo) => crate::sidecar::load_sidecar_metadata(photo).err(),
-        SidecarTarget::Android(photo) => platform.load_sidecar_metadata(photo).err(),
+        SidecarTarget::Desktop(photo) => crate::sidecar::load_replaced_sidecar(photo).err(),
+        SidecarTarget::Android(photo) => platform.load_replaced_sidecar(photo).err(),
     };
     matches!(
         error,
@@ -692,14 +696,15 @@ pub(super) fn save_sidecar_request(
     } else {
         request.start
     };
+    let open = request.snapshots.open_photo(request.known);
     match request.target {
         SidecarTarget::Desktop(photo) if request.replace_unreadable => {
             crate::sidecar::backup_and_replace_desktop_sidecar(
                 &photo,
                 request.edits,
                 request.editing_time_ms,
-                start.fingerprint(None)?,
-                &request.known,
+                start,
+                &open,
             )
         }
         SidecarTarget::Desktop(photo) => crate::sidecar::save_desktop_with_editing_time(
@@ -707,7 +712,7 @@ pub(super) fn save_sidecar_request(
             request.edits,
             request.editing_time_ms,
             start,
-            Some(&request.known),
+            Some(&open),
         ),
         SidecarTarget::Android(photo) => {
             // XMP first, as on desktop: CalibRaw's sidecar keeps the old
@@ -721,7 +726,7 @@ pub(super) fn save_sidecar_request(
                 request.review,
                 request.editing_time_ms,
                 start,
-                Some(&request.known),
+                Some(&open),
             )
         }
     }

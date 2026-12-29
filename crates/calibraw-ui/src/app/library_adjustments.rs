@@ -247,7 +247,8 @@ impl CalibRawApp {
                 || self.develop.lens_correction.source != merged.lens.source);
 
         if masks_changed {
-            crate::sidecar::preflight_mask_change(&merged.masks).map_err(|error| {
+            let snapshots = self.persistence.snapshots.stored();
+            crate::sidecar::preflight_mask_change(&merged.masks, snapshots).map_err(|error| {
                 tr_fmt(
                     "The adjustments were not applied because the resulting edit could not be saved: {error}",
                     &[("error", &error)],
@@ -334,7 +335,8 @@ impl CalibRawApp {
         Ok(needs_ai_refresh)
     }
 
-    fn reload_current_after_edit_transfer(
+    /// Opens the photo again with its new camera profile and `edit_override`.
+    pub(in crate::app) fn reload_current_after_edit_transfer(
         &mut self,
         frame: &eframe::Frame,
         profile_selection: CameraProfileChoice,
@@ -348,6 +350,7 @@ impl CalibRawApp {
             camera_profile: profile_selection,
             edits: edit_override,
             view: None,
+            custom_match: self.develop.custom_match.clone(),
         };
 
         match sidecar_target {

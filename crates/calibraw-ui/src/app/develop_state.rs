@@ -957,8 +957,11 @@ pub(crate) struct DevelopState {
     /// neither CalibRaw nor the linked LUT folder has it (`luts.rs`).
     pub(crate) look_lut_table: Option<Arc<crate::luts::CubeLut>>,
     /// Camera match: off, or on with the look fitted to this photo's own
-    /// embedded preview or waiting for it (`camera_match.rs`).
+    /// embedded preview or an image chosen for it, or waiting for the fit
+    /// (`camera_match.rs`).
     pub(crate) camera_match: crate::pipeline::camera_look::CameraMatch,
+    /// The Custom image tab of the open photo's Camera match card.
+    pub(crate) custom_match: crate::app::camera_match::CustomMatch,
     /// The open photo's embedded preview, kept when its file is not readable
     /// later (an Android import), so a Camera match by hand can compare
     /// with it.
@@ -1035,6 +1038,9 @@ pub(crate) struct DevelopUiState {
     /// Unfold and scroll to the Color Mixer card when the sidebar next draws
     /// it.
     pub(crate) reveal_color_mixer_card: bool,
+    /// Unfold and scroll to the Camera match card, which a fit by hand added,
+    /// when the sidebar next draws it.
+    pub(crate) reveal_camera_match_card: bool,
     pub(crate) manual_lens_dialog: Option<ManualLensDialog>,
     pub(crate) mask_section: MaskSection,
     pub(crate) effect_component: Option<crate::pipeline::MaskEffect>,
@@ -1043,7 +1049,8 @@ pub(crate) struct DevelopUiState {
     /// The light or ray source each effect card with several shows, and
     /// whose canvas handle is active.
     pub(crate) effect_instances: crate::app::SelectedInstances,
-    /// The Text or Image file being picked or read.
+    /// The Text or Image file, or the image to match the photo to, being
+    /// picked or read.
     pub(crate) effect_graphics: crate::app::EffectGraphicsState,
     /// The edit file being exported or imported.
     pub(crate) edit_packages: crate::app::EditPackageState,

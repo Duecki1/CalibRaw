@@ -5,9 +5,9 @@
       "dehaze": 25.0,
       "sharpen_amount": 80.0,
       "sharpen_detail": 50.0,
+      "sharpen_method": "legacy",
       "sharpen_radius": 1.5,
-      "texture": 40.0,
-      "sharpen_method": "legacy"
+      "texture": 40.0
     }
   }
 }

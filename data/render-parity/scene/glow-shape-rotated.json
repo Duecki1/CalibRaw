@@ -1,24 +1,24 @@
 {
   "edits": {
+    "geometry": {
+      "flip_vertical": true,
+      "quarter_turns": 1
+    },
     "masks": {
       "global_effects": [
         {
           "effect": "StyledGlow",
           "settings": {
             "styled_glow": {
-              "style": "Shape",
               "amount": 120.0,
+              "direction": 20.0,
               "range": 60.0,
               "spread": 85.0,
-              "direction": 20.0
+              "style": "Shape"
             }
           }
         }
       ]
-    },
-    "geometry": {
-      "quarter_turns": 1,
-      "flip_vertical": true
     }
   }
 }

@@ -1,17 +1,28 @@
-//! Quick preview of an earlier or undone state of the edit history while the
-//! pointer rests on it in the History panel, as for a preset or a camera
-//! profile. Only the Develop preview reads it, through the projection in
-//! `preview_visibility`; saved edits, history and export never contain it.
+//! Quick preview of a snapshot, or an earlier or undone state of the edit
+//! history, while the pointer rests on it in the History panel, as for a
+//! preset or a camera profile. Only the Develop preview reads it, through the
+//! projection in `preview_visibility`; saved edits, history and export never
+//! contain it.
 //!
 //! The preview shows the state's adjustments, masks, LUT and Camera match
-//! over the edit's crop, lens corrections and Retouch strokes, which the
-//! preview reads from the edit in too many places to stand in for.
+//! over the edit's camera profile, crop, lens corrections and Retouch strokes,
+//! which the preview reads from the edit in too many places to stand in for.
 use super::{EditHistory, EditSnapshot, EditStepId};
+use crate::app::lifecycle::install_missing_range_sources;
 use crate::app::preview_visibility::PreviewVisibility;
 use crate::app::CalibRawApp;
 use crate::luts::ResolvedLook;
 use crate::pipeline::{CardSwitch, ExposureParams, MaskStack};
+use crate::sidecar::SnapshotId;
 use std::time::Instant;
+
+/// What a row of the History panel previews.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PreviewedState {
+    Step(EditStepId),
+    /// Shown once it is read (`snapshots.rs`).
+    Snapshot(SnapshotId),
+}
 
 impl EditHistory {
     /// A kept state other than the current one.
@@ -26,7 +37,34 @@ impl EditHistory {
 impl CalibRawApp {
     /// Reports the history state under the pointer for this frame.
     pub(crate) fn request_edit_step_preview(&mut self, step: EditStepId) {
-        self.persistence.history.hover.request(step);
+        self.persistence
+            .history
+            .hover
+            .request(PreviewedState::Step(step));
+    }
+
+    /// Reports the snapshot under the pointer for this frame.
+    pub(crate) fn request_snapshot_preview(&mut self, snapshot: SnapshotId) {
+        self.persistence
+            .history
+            .hover
+            .request(PreviewedState::Snapshot(snapshot));
+    }
+
+    /// The snapshot whose preview is due.
+    pub(super) fn previewed_snapshot(&self) -> Option<SnapshotId> {
+        match self.persistence.history.hover.shown() {
+            Some(PreviewedState::Snapshot(id)) => Some(*id),
+            Some(PreviewedState::Step(_)) | None => None,
+        }
+    }
+
+    /// Ends the preview of a snapshot that was just restored.
+    pub(super) fn end_snapshot_preview(&mut self, snapshot: SnapshotId) {
+        let restored = PreviewedState::Snapshot(snapshot);
+        if self.persistence.history.hover.suppress(&restored) {
+            PreviewVisibility::refresh_projection(&self.egui_ctx);
+        }
     }
 
     /// Starts, switches or ends the hover preview. Runs once per frame after
@@ -41,13 +79,13 @@ impl CalibRawApp {
         }
     }
 
-    /// The history state rendered on the Develop preview in place of the edit.
+    /// The state rendered on the Develop preview in place of the edit.
     fn previewed_edit_state(&self) -> Option<&EditSnapshot> {
         let history = &self.persistence.history;
-        history
-            .hover
-            .shown()
-            .and_then(|&step| history.other_state(step))
+        match *history.hover.shown()? {
+            PreviewedState::Step(step) => history.other_state(step),
+            PreviewedState::Snapshot(id) => self.persistence.snapshots.read_state(id),
+        }
     }
 
     /// Puts the previewed state's adjustments in `exposure`. AI denoise
@@ -64,8 +102,14 @@ impl CalibRawApp {
 
     /// The previewed state's masks, with the selection they had.
     pub(in crate::app) fn previewed_edit_state_masks(&self) -> Option<MaskStack> {
-        self.previewed_edit_state()
-            .map(EditSnapshot::materialize_masks)
+        let mut masks = self.previewed_edit_state()?.materialize_masks();
+        // The sidecar does not hold the source of a snapshot's range masks.
+        if let Some(source) = &self.masks.source_cache {
+            if self.previewed_snapshot().is_some() {
+                install_missing_range_sources(&mut masks, source);
+            }
+        }
+        Some(masks)
     }
 
     /// The looks of the previewed state: its Camera match, and its LUT when

@@ -1,5 +1,6 @@
 //! Camera match: a look fitted so the canonical render of a RAW matches the
-//! camera's embedded JPEG preview.
+//! camera's embedded JPEG preview, or an image of the photo the user chose
+//! ([`MatchReference`]).
 //!
 //! The look applies these corrections in order.
 //!
@@ -24,6 +25,7 @@ mod colour_groups;
 mod delta_e;
 mod fit;
 mod image;
+mod reference;
 mod solve;
 
 use bake::BakeCache;
@@ -35,6 +37,7 @@ pub use fit::{
     fit_camera_look, CameraLookFit, CameraLookFitError, FitAlignment, FitApproach, FitStage,
     FitVerdict, StageScore, MIN_PREVIEW_EDGE,
 };
+pub use reference::{MatchReference, ReferenceImage};
 
 use crate::color_math::{srgb_decode_signed, srgb_encode_signed};
 use crate::matrix::{self, Matrix3};

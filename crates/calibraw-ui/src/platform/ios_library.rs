@@ -6,8 +6,8 @@ use calibraw_core::pipeline::{
     is_supported_image_path, load_raw_display_dimensions, load_raw_thumbnail, RawThumbnail,
 };
 use calibraw_core::sidecar::{
-    self, EditState, KnownEdits, LoadedSidecar, PhotoFile, PhotoReview, SavedSidecar, SidecarError,
-    SidecarMetadata, SidecarStart,
+    self, EditState, LoadedSidecar, OpenPhoto, PhotoFile, PhotoReview, ReplacedSidecar,
+    SavedSidecar, SidecarError, SidecarMetadata, SidecarStart,
 };
 use calibraw_core::thumbnail_cache;
 use std::fs::{self, File, OpenOptions};
@@ -479,6 +479,18 @@ impl IosLibrary {
         sidecar::load_sidecar_metadata(&raw).map(Some)
     }
 
+    pub(super) fn load_replaced_sidecar(
+        &self,
+        uri: &str,
+    ) -> Result<Option<ReplacedSidecar>, SidecarError> {
+        let _state = self.state().map_err(sidecar_error)?;
+        let raw = self.original(uri).map_err(sidecar_error)?;
+        if !sidecar::sidecar_path_for_raw(&raw).exists() {
+            return Ok(None);
+        }
+        sidecar::load_replaced_sidecar(&raw).map(Some)
+    }
+
     pub(super) fn save_sidecar(
         &self,
         uri: &str,
@@ -490,8 +502,7 @@ impl IosLibrary {
         self.invalidate_developed(uri).map_err(sidecar_error)?;
         Ok(SavedSidecar {
             location: format!("{uri}{}", sidecar::SIDECAR_SUFFIX),
-            edited: saved.edited,
-            kept: None,
+            ..saved
         })
     }
 
@@ -505,7 +516,7 @@ impl IosLibrary {
         review: PhotoReview,
         editing_time_ms: u64,
         start: SidecarStart,
-        known: Option<&KnownEdits>,
+        open: Option<&OpenPhoto>,
     ) -> Result<SavedSidecar, SidecarError> {
         let _state = self.state().map_err(sidecar_error)?;
         let raw = self.original(uri).map_err(sidecar_error)?;
@@ -514,51 +525,55 @@ impl IosLibrary {
                 "rating must be between 0 and 5".to_owned(),
             ));
         }
-        let found = match sidecar::load_sidecar_metadata(&raw) {
-            Err(error) if start == SidecarStart::Keep => return Err(error),
-            found => found,
+        let replaced = match sidecar::load_replaced_sidecar(&raw) {
+            Ok(replaced) => Some(replaced),
+            Err(error) if start == SidecarStart::Keep || open.is_none() => return Err(error),
+            Err(_) => None,
         };
-        let recorded = found.as_ref().ok().and_then(|found| found.start);
-        let uses_ai_denoise = edits.exposure.ai_denoise_enabled;
-        let uses_people = sidecar::uses_people_analysis(&edits);
-        let encoded = sidecar::encode_with_review_and_editing_time(
-            edits,
+        let save = sidecar::encode_save(
+            &edits,
             review,
             editing_time_ms,
-            start.fingerprint(recorded)?,
+            start,
+            replaced.as_ref(),
+            open,
         )?;
         // An unreadable sidecar may hold any edits.
-        let loses_edits = known.is_some_and(|known| {
-            found
-                .as_ref()
-                .map_or(true, |found| known.would_lose(found, encoded.edits))
+        let loses_edits = open.is_some_and(|open| {
+            replaced.as_ref().is_none_or(|replaced| {
+                open.known
+                    .would_lose(&replaced.metadata, save.sidecar.edits)
+            })
         });
         let kept = loses_edits
             .then(|| sidecar::keep_sidecar_copy(&raw))
             .transpose()?
             .flatten();
         calibraw_core::file_ops::write_atomically(&sidecar::sidecar_path_for_raw(&raw), |file| {
-            file.write_all(&encoded.bytes).map_err(SidecarError::Io)
+            file.write_all(&save.sidecar.bytes)
+                .map_err(SidecarError::Io)
         })?;
-        if let Some(known) = known {
-            known.wrote(encoded.edits);
+        if let Some(open) = open {
+            open.known.wrote(save.sidecar.edits);
         }
-        if !uses_ai_denoise {
+        if !edits.exposure.ai_denoise_enabled {
             remove_optional(&sidecar::ai_denoise_path_for_raw(&raw)).map_err(sidecar_error)?;
         }
-        if !uses_people {
+        if !sidecar::uses_people_analysis(&edits) {
             remove_optional(&sidecar::people_analysis_path_for_raw(&raw)).map_err(sidecar_error)?;
         }
         self.invalidate_developed(uri).map_err(sidecar_error)?;
         Ok(SavedSidecar {
             location: format!("{uri}{}", sidecar::SIDECAR_SUFFIX),
-            edited: encoded.edited,
+            edited: save.sidecar.edited,
             kept: kept.map(|copy| {
                 copy.file_name()
                     .unwrap_or(copy.as_os_str())
                     .to_string_lossy()
                     .into_owned()
             }),
+            snapshots: save.snapshots,
+            refused: save.refused,
         })
     }
 
@@ -570,9 +585,13 @@ impl IosLibrary {
     ) -> Result<(), String> {
         let _state = self.state()?;
         let raw = self.original(uri)?;
-        let metadata = sidecar::load_sidecar_metadata(&raw).map_err(|error| error.to_string())?;
+        let replaced = sidecar::load_replaced_sidecar(&raw).map_err(|error| error.to_string())?;
+        let metadata = replaced.metadata;
         let time = editing_time_ms.unwrap_or(metadata.editing_time_ms);
-        if metadata.review == PhotoReview::default() && time == 0 {
+        let has_snapshots = replaced
+            .snapshots
+            .is_some_and(|snapshots| !snapshots.is_empty());
+        if metadata.review == PhotoReview::default() && time == 0 && !has_snapshots {
             remove_optional(&sidecar::sidecar_path_for_raw(&raw))?;
         } else {
             // Reset, the photo is back at a start: the defaults.

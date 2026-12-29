@@ -297,7 +297,7 @@ fn scan_source(source: &RustSource) -> Vec<(usize, Key)> {
 }
 
 /// Every `fn` with a body: its name and the byte range of the body.
-fn function_bodies(source: &RustSource) -> Vec<(String, Range<usize>)> {
+pub(crate) fn function_bodies(source: &RustSource) -> Vec<(String, Range<usize>)> {
     let structural = source.structural();
     let bytes = structural.as_bytes();
     let mut functions = Vec::new();

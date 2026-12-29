@@ -28,6 +28,9 @@ const FINAL_HOLD_FRAMES: u32 = 45;
 const OUTRO_FADE_TO_BLACK_FRAMES: u32 = 18;
 const OUTRO_BRAND_FADE_FRAMES: u32 = 12;
 const OUTRO_HOLD_FRAMES: u32 = 60;
+/// Frames [`FrameSink::outro`] takes.
+pub(super) const OUTRO_FRAMES: u32 =
+    OUTRO_FADE_TO_BLACK_FRAMES + OUTRO_BRAND_FADE_FRAMES + OUTRO_HOLD_FRAMES;
 
 // Every hold has to outlive its own fades, otherwise a stage could leave a half-faded frame on
 // screen. These are relationships between constants, so they are checked at compile time.
@@ -54,14 +57,12 @@ pub(super) fn total_replay_frames(stages: &[ReplayStage]) -> u32 {
         + FULL_FRAME_HOLD_FRAMES * 2
         + stages.iter().map(stage_frames).sum::<u32>()
         + FINAL_HOLD_FRAMES
-        + OUTRO_FADE_TO_BLACK_FRAMES
-        + OUTRO_BRAND_FADE_FRAMES
-        + OUTRO_HOLD_FRAMES
+        + OUTRO_FRAMES
 }
 
 /// How far frame `frame` of a transition of `frames` frames is, from 0 on its
 /// first frame to 1 on its last.
-fn ramp(frame: u32, frames: u32) -> f32 {
+pub(super) fn ramp(frame: u32, frames: u32) -> f32 {
     if frames <= 1 {
         1.0
     } else {
@@ -77,12 +78,17 @@ enum FrameWriter {
 }
 
 impl FrameWriter {
-    fn start(platform: &dyn Platform, path: &Path, canvas: [u32; 2]) -> Result<Self, String> {
+    fn start(
+        platform: &dyn Platform,
+        path: &Path,
+        canvas: [u32; 2],
+        for_upload: bool,
+    ) -> Result<Self, String> {
         let [width, height] = canvas;
         Ok(match platform.caps().video_encoder {
-            VideoEncoder::Ffmpeg => {
-                Self::Ffmpeg(desktop::ReplayFrameWriter::start(path, width, height)?)
-            }
+            VideoEncoder::Ffmpeg => Self::Ffmpeg(desktop::ReplayFrameWriter::start(
+                path, width, height, for_upload,
+            )?),
             VideoEncoder::Platform => Self::Platform(android::ReplayFrameWriter::start(
                 platform, path, width, height,
             )?),
@@ -107,15 +113,69 @@ impl FrameWriter {
 }
 
 /// Takes the composed frames, with cancellation and progress.
-struct FrameSink<'a> {
+pub(super) struct FrameSink<'a> {
     writer: FrameWriter,
     cancellation: &'a AtomicBool,
     progress: &'a ProgressTracker<'a>,
 }
 
-impl FrameSink<'_> {
+impl<'a> FrameSink<'a> {
+    /// Starts encoding frames of `canvas` pixels into the file at `path`. A
+    /// video `for_upload` keeps finer detail, since social apps compress it
+    /// again, and has the BT.709 colours they take HD video for; the platform's
+    /// encoder makes no difference.
+    pub(super) fn start(
+        platform: &dyn Platform,
+        path: &Path,
+        canvas: [u32; 2],
+        for_upload: bool,
+        cancellation: &'a AtomicBool,
+        progress: &'a ProgressTracker<'a>,
+    ) -> Result<Self, ReplayError> {
+        Ok(Self {
+            writer: FrameWriter::start(platform, path, canvas, for_upload)?,
+            cancellation,
+            progress,
+        })
+    }
+
+    /// Completes the file.
+    pub(super) fn finish(self) -> Result<(), ReplayError> {
+        self.progress.finalizing();
+        Ok(self.writer.finish()?)
+    }
+
+    /// Ends a video whose frames have `canvas` pixels: a fade from `last`, its
+    /// last picture, to black, then the brand card. Composes in `scratch`, a
+    /// whole frame.
+    pub(super) fn outro(
+        &mut self,
+        last: &[u8],
+        [width, height]: [u32; 2],
+        scratch: &mut [u8],
+    ) -> Result<(), ReplayError> {
+        let brand = brand_outro_frame(width, height)?;
+        let black = vec![0u8; last.len()];
+        for frame in 0..OUTRO_FADE_TO_BLACK_FRAMES {
+            let t = smootherstep(ramp(frame, OUTRO_FADE_TO_BLACK_FRAMES));
+            crossfade(last, &black, t, scratch);
+            self.emit(scratch, 1, tr("Ending replay"))?;
+        }
+        for frame in 0..OUTRO_BRAND_FADE_FRAMES {
+            let t = smootherstep(ramp(frame, OUTRO_BRAND_FADE_FRAMES));
+            crossfade(&black, &brand, t, scratch);
+            self.emit(scratch, 1, BRAND_TITLE)?;
+        }
+        self.emit(&brand, OUTRO_HOLD_FRAMES, BRAND_TITLE)
+    }
+
     /// Encodes `frame` as the next `count` frames.
-    fn emit(&mut self, frame: &[u8], count: u32, phase: &str) -> Result<(), ReplayError> {
+    pub(super) fn emit(
+        &mut self,
+        frame: &[u8],
+        count: u32,
+        phase: &str,
+    ) -> Result<(), ReplayError> {
         ensure_not_cancelled(self.cancellation)?;
         self.writer.write_frames(frame, count)?;
         self.progress.frames_encoded(count, phase);
@@ -151,11 +211,7 @@ impl<'a> ReplayEncoder<'a> {
     ) -> Result<Self, ReplayError> {
         let [width, height] = canvas;
         Ok(Self {
-            sink: FrameSink {
-                writer: FrameWriter::start(platform, path, canvas)?,
-                cancellation,
-                progress,
-            },
+            sink: FrameSink::start(platform, path, canvas, false, cancellation, progress)?,
             canvas,
             scratch: vec![0u8; width as usize * height as usize * 3],
         })
@@ -181,13 +237,14 @@ impl<'a> ReplayEncoder<'a> {
             previous = next.photo;
         }
         drop(previous);
-        self.outro(final_edit)
+        self.sink
+            .emit(final_edit, FINAL_HOLD_FRAMES, tr("Holding final edit"))?;
+        self.sink.outro(final_edit, self.canvas, &mut self.scratch)
     }
 
     /// Completes the file.
     pub(super) fn finish(self) -> Result<(), ReplayError> {
-        self.sink.progress.finalizing();
-        Ok(self.sink.writer.finish()?)
+        self.sink.finish()
     }
 
     /// Before / after: a split view that sweeps to the final edit and back.
@@ -286,25 +343,5 @@ impl<'a> ReplayEncoder<'a> {
             title.frame = next;
         }
         Ok(())
-    }
-
-    /// A hold on the final edit, a fade to black and the brand card.
-    fn outro(&mut self, final_edit: &[u8]) -> Result<(), ReplayError> {
-        let [width, height] = self.canvas;
-        let brand = brand_outro_frame(width, height)?;
-        let black = vec![0u8; final_edit.len()];
-        self.sink
-            .emit(final_edit, FINAL_HOLD_FRAMES, tr("Holding final edit"))?;
-        for frame in 0..OUTRO_FADE_TO_BLACK_FRAMES {
-            let t = smootherstep(ramp(frame, OUTRO_FADE_TO_BLACK_FRAMES));
-            crossfade(final_edit, &black, t, &mut self.scratch);
-            self.sink.emit(&self.scratch, 1, tr("Ending replay"))?;
-        }
-        for frame in 0..OUTRO_BRAND_FADE_FRAMES {
-            let t = smootherstep(ramp(frame, OUTRO_BRAND_FADE_FRAMES));
-            crossfade(&black, &brand, t, &mut self.scratch);
-            self.sink.emit(&self.scratch, 1, BRAND_TITLE)?;
-        }
-        self.sink.emit(&brand, OUTRO_HOLD_FRAMES, BRAND_TITLE)
     }
 }

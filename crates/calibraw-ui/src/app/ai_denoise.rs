@@ -303,6 +303,7 @@ impl CalibRawApp {
                     completed,
                     total,
                 }) => {
+                    let phase = tr(phase);
                     operation.progress = if total > 0 {
                         ForegroundProgress::units(
                             completed as u64,

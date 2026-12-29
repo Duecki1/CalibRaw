@@ -81,6 +81,7 @@ cargo xtask jni-contract
 cargo xtask ui-lint
 cargo xtask migrations
 cargo xtask file-types
+cargo xtask translations
 cargo deny check
 ```
 
@@ -117,6 +118,27 @@ cargo deny check
   generated `packaging/windows/file-associations.iss`. An extension added to
   either list fails until its entry in `xtask/src/file_types.rs` says which
   type it registers as; `--update` then rewrites the packaging files.
+- `cargo xtask translations` finds interface text that some language would show
+  in English. It fails when
+  - the catalogs in `crates/calibraw-ui/locales/` do not all translate the same
+    texts with the same placeholders, or a sentence is copied into one instead
+    of translated;
+  - a literal passed to `tr` or `tr_fmt` is in no catalog, or a label, title or
+    description that `tr` reads from a field, function or constant (of
+    `calibraw-core` and `calibraw-ai` too);
+  - `calibraw-ui` gives a literal without `tr` to a `moduwu_design` control or
+    an egui call that draws it;
+  - a sentence of `calibraw-ui` (three words or more, starting with a capital)
+    is in no catalog, outside logs and error details.
+
+  It reads names, not types. It does not see a short label that reaches the
+  screen through a variable, array or own function, a translated text passed on
+  without `tr`, a sentence that starts with a placeholder or in lower case,
+  errors of other crates, or the Android app's Java code. A new constructor
+  that takes text by position goes in `TEXT_ARGUMENTS` in
+  `xtask/src/translations.rs`. Text that stays English on purpose is listed in
+  `xtask/untranslated.json` with its reason; entries that no longer match
+  anything fail too.
 - `layout_contract_tests` in `calibraw-gpu` compare Rust uniform/storage
   structs, buffer bindings and shared constants with the WGSL modules the
   production `ShaderManager` composes. They need no GPU.
@@ -207,6 +229,14 @@ before inference, so its goldens hold only on the adapter that blessed
 them. Both denoise cases run directly on sensor data. The file header documents the formats.
 
 ### AI quality ratings
+
+A feature's quality setting decides its models wherever the feature is used;
+no tool picks a quality of its own. An object selection runs the Object
+quality's models in a mask, the subject refinement and Remove alike
+(`CalibRawApp::object_models`). A quality applies to results made from then on.
+Changing the Subject, Sky or Scene depth quality also stops the open photo's
+older results from being reused (`MaskState::note_quality_changed`), while a
+photo opened later shares the results its edit holds, whatever their quality.
 
 Desktop Remove defaults to Big-LaMa. FLUX 512 and 1024 share the five files in
 `flux-remove-1/` under the model root. Each pass generates at its crop's
@@ -351,7 +381,9 @@ images and JSON like code.
 
 `crates/calibraw-gpu/tests/render_parity.rs` exports every case in
 `data/render-parity/<input>/` and compares it with the PNG beside it. A case
-is a sidecar that lists only the fields it changes; `<input>` is one of the
+is a sidecar that lists only the fields it changes (omitted fields of the
+document, each mask in `edits.masks.masks`, and each component in
+`components` take their defaults); `<input>` is one of the
 synthetic photos `scene`, `linear` (the scene as a clipped LinearRaw DNG
 holds it), `bayer`, `xtrans` and `mono` (the scene's luminance on a sensor
 without colour filters); a mosaic with `-hot`
@@ -381,8 +413,16 @@ JSON and bless.
 Lightroom XMP preset, XMP rating, flag and color label (`data/formats/review/`:
 sidecars of other apps and images with an embedded packet) and edit file (`data/formats/edit/`:
 `.calibraw-edit` packages, a bare `.calibraw` sidecar and that of a virtual
-copy) in `data/formats/` the way the app does, writes it again and compares the result with `<name>.expected.json`. A layout change or new import
-mapping gets a fixture here: an old-layout or real-world file.
+copy) in `data/formats/` the way the app does, writes it again and compares the
+result with `<name>.expected.json`. Sidecar and preset JSON inputs may carry
+`"$base": "<stem>"` to patch a permanent sibling fixture (`"$delete"` drops a
+key from the base object); fixtures loaded directly by other tests (such as
+`ui_review_tests.rs`) stay standalone. Canonical default layouts are pinned
+verbatim in `data/formats/_defaults.expected.json`, and each sidecar, preset,
+XMP and edit `.expected.json` stores the lossless diff against those defaults
+(`"$absent"` marks an omitted default key), verified by round-tripping on every
+run. A layout change or new import mapping gets a fixture here: an old-layout
+or real-world file.
 
 ```sh
 cargo test --locked -p calibraw-gpu --test render_parity
@@ -804,7 +844,8 @@ canvases, mask cards, and colour controls in their existing components.
   The English text is the key: each other language maps it to a translation in
   `crates/calibraw-ui/locales/<code>.json`, and a missing entry shows in
   English. Keep a sentence in one key with named placeholders, and add its
-  translations in the same change. Ids, serialized names, log messages and
+  translations in the same change; `cargo xtask translations` fails without
+  them. Ids, serialized names, log messages and
   text from Moduwu or other crates are not translated.
 - Names saved with an edit are chosen once, when the thing is made: new masks,
   components and copies are named in the interface's language (`mask_names`)

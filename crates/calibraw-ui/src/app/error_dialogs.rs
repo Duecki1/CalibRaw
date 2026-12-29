@@ -31,6 +31,7 @@ pub(crate) enum ErrorKind {
     PhotoOpenedWithProblems,
     CameraProfile,
     Presets,
+    Snapshots,
     Luts,
     Watermark,
     /// A Text font or Image picture could not be imported.
@@ -89,6 +90,7 @@ impl ErrorKind {
             Self::PhotoOpenedWithProblems => tr("Photo opened with problems"),
             Self::CameraProfile => tr("Camera profile failed"),
             Self::Presets => tr("Presets failed"),
+            Self::Snapshots => tr("Snapshots failed"),
             Self::Luts => tr("LUTs failed"),
             Self::Watermark => tr("Watermark failed"),
             Self::EffectGraphic => tr("Import failed"),

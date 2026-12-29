@@ -1,80 +1,193 @@
-//! The area of a mask as a detailed replay highlights it: the mask's
-//! coverage, rasterized on the CPU in source pixels and resampled onto the
-//! video canvas through the output-to-source map export resamples the photo
-//! with (`GeometryInverseMap`), so it lines up with the rendered still
-//! through crop, quarter turns, flips, rotation, perspective and the lens map.
+//! The area of a mask as a replay shows it: the mask's coverage, rasterized on
+//! the CPU in source pixels and resampled onto the video canvas through the
+//! output-to-source map export resamples the photo with
+//! (`GeometryInverseMap`), so it lines up with the rendered still through crop,
+//! quarter turns, flips, rotation, perspective and the lens map.
 
+use super::frames::PhotoRect;
 use crate::pipeline::geometry::GeometryInverseMap;
 use crate::pipeline::{GeometryTransform, LoadedRaw, MaskStack};
+use rayon::prelude::*;
+use std::ops::Range;
 
 /// Samples per output edge when finding the source region the output shows.
 const BOUNDARY_SAMPLES: u32 = 64;
-/// Coverage resolution relative to the photo on the canvas. Above 1, so that
-/// rotation and perspective do not leave the highlight blockier than the
-/// photo.
+/// Coverage resolution of a still highlight relative to the photo on the
+/// canvas. Above 1, so that rotation and perspective do not leave the
+/// highlight blockier than the photo.
 const COVERAGE_OVERSAMPLING: f64 = 1.5;
 
-/// Coverage of mask `index` of `masks` on a canvas of `canvas_width` ×
-/// `canvas_height`, one byte per pixel, where the photo, developed with
-/// `geometry`, fills `photo_rect` (`[x, y, width, height]`,
-/// [`super::frames::fitted_rect`]). 255 marks full coverage at the mask's
-/// full opacity, so a faint mask still shows clearly; the canvas outside the
-/// photo is 0.
+/// Coverage of mask `index` of `masks` on a canvas of `canvas` pixels, where
+/// the photo, developed with `geometry`, lies at `photo`
+/// ([`MaskProjector::coverage`]).
 pub(super) fn mask_highlight(
     masks: &MaskStack,
     index: usize,
     raw: &LoadedRaw,
     geometry: GeometryTransform,
-    photo_rect: [u32; 4],
-    canvas_width: u32,
-    canvas_height: u32,
+    photo: PhotoRect,
+    canvas: [u32; 2],
 ) -> Vec<u8> {
-    let mut canvas = vec![0u8; canvas_width as usize * canvas_height as usize];
-    let [photo_x, photo_y, photo_width, photo_height] = photo_rect;
-    let lens = raw.lens_geometry.as_deref();
-    let map = GeometryInverseMap::new_with_lens(
-        geometry,
-        lens,
-        raw.width,
-        raw.height,
-        photo_width,
-        photo_height,
-    );
-    let source_size = [raw.width, raw.height];
-    let Some(region) = shown_source_region(map, source_size) else {
-        return canvas;
-    };
-    let extent = coverage_extent(region, photo_width, photo_height);
-    let coverage = masks.rasterize_layer_region(index, extent, region, source_size, lens);
-    // The raster includes the mask's opacity; divide it out so the
-    // highlight shows where the mask applies, not how strongly.
-    let opacity = masks
-        .masks
-        .get(index)
-        .map_or(1.0, |mask| mask.opacity.clamp(1e-6, 1.0));
-    let raster = CoverageRaster {
-        values: &coverage,
-        extent,
-        region,
-    };
+    MaskProjector::new(raw, geometry, photo, canvas, COVERAGE_OVERSAMPLING).map_or_else(
+        || vec![0u8; canvas[0] as usize * canvas[1] as usize],
+        |projector| projector.coverage(masks, index),
+    )
+}
 
-    for y in 0..photo_height {
-        let row_start = (y + photo_y) as usize * canvas_width as usize + photo_x as usize;
-        let row = &mut canvas[row_start..row_start + photo_width as usize];
-        for (x, value) in row.iter_mut().enumerate() {
-            let [source_x, source_y] = map.source_position(x as f32, y as f32);
-            if source_x < -0.5
-                || source_y < -0.5
-                || source_x > raw.width as f32 - 0.5
-                || source_y > raw.height as f32 - 0.5
-            {
-                continue;
-            }
-            let covered = raster.sample(source_x, source_y) / opacity;
-            *value = (covered * 255.0).round().clamp(0.0, 255.0) as u8;
+/// Puts masks on the video canvas over one framing of the photo.
+pub(super) struct MaskProjector<'a> {
+    raw: &'a LoadedRaw,
+    map: GeometryInverseMap<'a>,
+    photo: PhotoRect,
+    canvas: [u32; 2],
+    /// The canvas columns and rows the photo covers.
+    visible: [Range<u32>; 2],
+    /// The source pixels `[x, y, width, height]` the photo shows, and the size
+    /// masks are rasterized over them.
+    region: [u32; 4],
+    extent: [u32; 2],
+    /// The source position of each visible canvas pixel, row by row.
+    positions: Vec<[f32; 2]>,
+}
+
+impl<'a> MaskProjector<'a> {
+    /// For the photo developed with `geometry` and shown at `photo`. Coverage
+    /// is rasterized at `oversampling` times that size. `None` when the canvas
+    /// shows none of the photo.
+    pub(super) fn new(
+        raw: &'a LoadedRaw,
+        geometry: GeometryTransform,
+        photo: PhotoRect,
+        canvas: [u32; 2],
+        oversampling: f64,
+    ) -> Option<Self> {
+        let map = GeometryInverseMap::new_with_lens(
+            geometry,
+            raw.lens_geometry.as_deref(),
+            raw.width,
+            raw.height,
+            photo.size[0],
+            photo.size[1],
+        );
+        let region = shown_source_region(map, [raw.width, raw.height])?;
+        let visible = photo.visible(canvas);
+        let [columns, rows] = visible.clone();
+        if columns.is_empty() || rows.is_empty() {
+            return None;
         }
+        let mut positions = vec![[0.0; 2]; columns.len() * rows.len()];
+        positions
+            .par_chunks_mut(columns.len())
+            .zip(rows.into_par_iter())
+            .for_each(|(row, y)| {
+                let y = (y as i32 - photo.origin[1]) as f32;
+                for (position, x) in row.iter_mut().zip(columns.clone()) {
+                    *position = map.source_position((x as i32 - photo.origin[0]) as f32, y);
+                }
+            });
+        Some(Self {
+            raw,
+            map,
+            photo,
+            canvas,
+            visible,
+            region,
+            extent: coverage_extent(region, photo.size, oversampling),
+            positions,
+        })
     }
-    canvas
+
+    /// Coverage of mask `index` of `masks`, one byte per canvas pixel. 255
+    /// marks full coverage at the mask's full opacity, so a faint mask still
+    /// shows clearly; the canvas outside the photo is 0.
+    pub(super) fn coverage(&self, masks: &MaskStack, index: usize) -> Vec<u8> {
+        let source_size = [self.raw.width, self.raw.height];
+        let lens = self.raw.lens_geometry.as_deref();
+        let values =
+            masks.rasterize_layer_region(index, self.extent, self.region, source_size, lens);
+        // The raster includes the mask's opacity; divide it out so the
+        // highlight shows where the mask applies, not how strongly.
+        let opacity = masks
+            .masks
+            .get(index)
+            .map_or(1.0, |mask| mask.opacity.clamp(1e-6, 1.0));
+        let raster = CoverageRaster {
+            values: &values,
+            extent: self.extent,
+            region: self.region,
+        };
+        let [width, height] = source_size.map(|edge| edge as f32);
+        let [columns, rows] = &self.visible;
+        let mut canvas = vec![0u8; self.canvas[0] as usize * self.canvas[1] as usize];
+        canvas
+            .par_chunks_mut(self.canvas[0] as usize)
+            .skip(rows.start as usize)
+            .zip(self.positions.par_chunks(columns.len()))
+            .for_each(|(row, positions)| {
+                let row = &mut row[columns.start as usize..columns.end as usize];
+                for (value, &[x, y]) in row.iter_mut().zip(positions) {
+                    if x < -0.5 || y < -0.5 || x > width - 0.5 || y > height - 0.5 {
+                        continue;
+                    }
+                    let covered = raster.sample(x, y) / opacity;
+                    *value = (covered * 255.0).round().clamp(0.0, 255.0) as u8;
+                }
+            });
+        canvas
+    }
+
+    /// The canvas columns and rows the photo covers.
+    pub(super) fn visible(&self) -> &[Range<u32>; 2] {
+        &self.visible
+    }
+
+    /// The canvas size in pixels.
+    pub(super) fn canvas(&self) -> [u32; 2] {
+        self.canvas
+    }
+
+    /// Pixels of the photo across each canvas pixel, not counting what a
+    /// perspective correction adds.
+    pub(super) fn source_scale(&self) -> f32 {
+        let longer = |[width, height]: [u32; 2]| width.max(height).max(1) as f32;
+        longer([self.region[2], self.region[3]]) / longer(self.photo.size)
+    }
+
+    /// The photo's own size in pixels, which mask coordinates are shares of.
+    pub(super) fn source_size(&self) -> [f32; 2] {
+        [self.raw.width, self.raw.height].map(|edge| edge as f32)
+    }
+
+    /// The canvas position of a point of a radial or linear shape, which lie
+    /// on the lens-corrected photo, in pixels of the photo from its top left
+    /// corner. `None` beyond the horizon of a perspective correction.
+    pub(super) fn shape_point(&self, [x, y]: [f32; 2]) -> Option<[f32; 2]> {
+        // The map counts from the centre of the first pixel, on both sides.
+        let output = self
+            .map
+            .source_from_output()
+            .inverse()
+            .apply([x - 0.5, y - 0.5]);
+        output
+            .iter()
+            .all(|value| value.is_finite())
+            .then(|| [0, 1].map(|axis| output[axis] + self.photo.origin[axis] as f32))
+    }
+
+    /// The canvas position of a point of a brush stroke, which lie on the
+    /// photo as captured; otherwise as [`Self::shape_point`].
+    pub(super) fn stroke_point(&self, point: [f32; 2]) -> Option<[f32; 2]> {
+        let Some(lens) = self.raw.lens_geometry.as_deref() else {
+            return self.shape_point(point);
+        };
+        let corrected = lens.corrected_position_for_raster(
+            point[0] - 0.5,
+            point[1] - 0.5,
+            self.raw.width,
+            self.raw.height,
+        );
+        self.shape_point(corrected.map(|value| value + 0.5))
+    }
 }
 
 /// The source pixels `[x, y, width, height]` the output shows, or `None` when
@@ -122,12 +235,12 @@ fn shown_source_region(map: GeometryInverseMap<'_>, source_size: [u32; 2]) -> Op
     (x1 > x0 && y1 > y0).then_some([x0, y0, x1 - x0, y1 - y0])
 }
 
-/// Raster size for `region`: about the photo's size on the canvas, never
-/// more than one sample per source pixel.
-fn coverage_extent(region: [u32; 4], photo_width: u32, photo_height: u32) -> [u32; 2] {
+/// Raster size for `region`: `oversampling` times the photo's size on the
+/// canvas, never more than one sample per source pixel.
+fn coverage_extent(region: [u32; 4], photo: [u32; 2], oversampling: f64) -> [u32; 2] {
     let region_edge = f64::from(region[2].max(region[3]));
-    let photo_edge = f64::from(photo_width.max(photo_height));
-    let scale = (COVERAGE_OVERSAMPLING * photo_edge / region_edge).min(1.0);
+    let photo_edge = f64::from(photo[0].max(photo[1]));
+    let scale = (oversampling * photo_edge / region_edge).min(1.0);
     [region[2], region[3]].map(|size| ((f64::from(size) * scale).ceil() as u32).max(1))
 }
 

@@ -1,4 +1,6 @@
 //! Images drawn over the photo: the Image effect's and the export watermark.
+//! Camera match keeps the image it is fitted to as one too
+//! (`camera_look::ReferenceImage`).
 //!
 //! A [`GraphicImage`] keeps the encoded file it was made from, which edits
 //! store, and decodes its pixels the first time they are drawn. An edit read

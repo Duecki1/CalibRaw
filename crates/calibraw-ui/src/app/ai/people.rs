@@ -807,8 +807,7 @@ impl CalibRawApp {
                     MaskGeometry::Person { anchors, .. } if !anchors.is_empty()
                 ) {
                     error = Some(
-                        "No one was found in this photo for a people mask; it keeps its last \
-                         result."
+                        tr("No one was found in this photo for a people mask; it keeps its last result.")
                             .to_owned(),
                     );
                 } else {
@@ -985,7 +984,8 @@ impl CalibRawApp {
             components.push((new_mask, new_component));
         }
         candidate.select_component(mask_index, component_index);
-        if let Err(error) = crate::sidecar::preflight_mask_change(&candidate) {
+        let snapshots = self.persistence.snapshots.stored();
+        if let Err(error) = crate::sidecar::preflight_mask_change(&candidate, snapshots) {
             self.report_mask_persistence_limit(tr("Separating the parts"), &error);
             return;
         }

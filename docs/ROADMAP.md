@@ -66,6 +66,7 @@ Checked items are done. Order within a section is not a priority.
 - [X]  Full screen view
 - [X]  Warning instead of hard limit for large images
 - [X]  Virtual copies
+- [X]  Snapshots of an edit, saved with the photo
 - [ ]  Culling tools
 - [ ]  Collections
 - [X]  Tiff thumbnails

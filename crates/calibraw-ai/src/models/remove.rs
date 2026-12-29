@@ -10,7 +10,7 @@ use crate::pipeline::{
     remove_scene_to_model_srgb, render_remove_scene_crop, render_remove_scene_crop_resized,
     working_rec2020_to_canonical_remove_scene, DevelopedCropJob, ExposureParams, GpuProgramPrewarm,
     GpuWait, LoadedRaw, NativeRect, RemoveArea, RemoveBrushStroke, RemoveEditState, RemoveMask,
-    RemovePass, RemovePatch, RemoveSelection, RemoveStroke, ResizedRemoveSceneCrop,
+    RemovePass, RemovePatch, RemoveSelection, RemoveStroke, RemoveTarget, ResizedRemoveSceneCrop,
     RetouchAlignment, RetouchStroke, RetouchTool, BIG_LAMA_INPUT_EDGE,
 };
 use crate::registry::install::ModelPresence;
@@ -236,16 +236,17 @@ fn run_remove(
     };
     job.ensure_not_cancelled()?;
 
-    let (area, mut mask) = request
+    let target = request
         .selection
         .into_target(request.raw.width, request.raw.height)
         .context("Remove selection produced no native image mask")?;
     let passes = plan_remove_passes(
         request.raw.width,
         request.raw.height,
-        &mask,
+        &target,
         request.quality.pass_edge(),
     );
+    let RemoveTarget { area, mut mask, .. } = target;
     anyhow::ensure!(!passes.is_empty(), "Remove mask produced no inference pass");
     // Replaces any finished download progress before the first pass runs.
     job.progress(RemoveProgress {

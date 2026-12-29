@@ -9,6 +9,10 @@ pub(crate) enum AppAction {
     SelectInpaintTool(InpaintTool),
     /// Return the edit to a state of its history (the History panel).
     JumpToEditStep(EditStepId),
+    /// Ask for the name of a new snapshot of the edit.
+    NewSnapshot,
+    /// Return the edit to a snapshot.
+    RestoreSnapshot(crate::sidecar::SnapshotId),
 }
 
 impl CalibRawApp {
@@ -16,9 +20,11 @@ impl CalibRawApp {
         match action {
             AppAction::UndoEdit => self.can_undo_edit(),
             AppAction::RedoEdit => self.can_redo_edit(),
-            AppAction::SaveEdits => self.can_save_edits(),
+            AppAction::SaveEdits | AppAction::NewSnapshot => self.can_save_edits(),
             AppAction::SelectSidebarTab(_) | AppAction::SelectInpaintTool(_) => true,
-            AppAction::JumpToEditStep(_) => self.develop.loaded_raw.is_some(),
+            AppAction::JumpToEditStep(_) | AppAction::RestoreSnapshot(_) => {
+                self.develop.loaded_raw.is_some()
+            }
         }
     }
 
@@ -33,6 +39,8 @@ impl CalibRawApp {
             AppAction::SelectSidebarTab(tab) => self.select_sidebar_tab_action(tab),
             AppAction::SelectInpaintTool(tool) => self.select_inpaint_tool_action(tool),
             AppAction::JumpToEditStep(step) => self.jump_to_edit_step(step),
+            AppAction::NewSnapshot => self.name_new_snapshot(),
+            AppAction::RestoreSnapshot(snapshot) => self.restore_snapshot(snapshot),
         }
         true
     }
@@ -137,6 +145,7 @@ impl CalibRawApp {
             || self.ui.version_check.dialog_open()
             || self.library.transient_dialog_open()
             || self.presets.dialog_open()
+            || self.persistence.snapshots.dialog.is_some()
             || self.ai.consent.is_some()
             || self.persistence.sidecar_save_error_dialog.is_some()
             || self.ui.error_dialogs.is_open()
