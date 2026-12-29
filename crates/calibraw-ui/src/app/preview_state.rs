@@ -313,6 +313,13 @@ impl PreviewUvRect {
         min: [0.0, 0.0],
         max: [1.0, 1.0],
     };
+
+    /// Whether this part of the image includes all of `other`.
+    pub(crate) fn covers(self, other: Self) -> bool {
+        (0..2).all(|axis| {
+            self.min[axis] <= other.min[axis] + 1e-6 && self.max[axis] >= other.max[axis] - 1e-6
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -695,6 +702,8 @@ pub(crate) struct PreviewState {
     /// The original Compare's Split view and Side by side paint beside the
     /// edit.
     pub(crate) compare_original: OriginalPictures,
+    /// Fades the preview between the edit and the original.
+    pub(crate) original_fade: OriginalFade,
     pub(crate) pending_stage: Option<ProcessingStage>,
     /// A sharp preview (fitted or zoomed crop) was rendered in the Draft tier
     /// while a control was dragged; its output stage is rendered again in

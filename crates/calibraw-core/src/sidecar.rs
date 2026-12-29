@@ -69,9 +69,10 @@ pub use virtual_copy::{
 // Schema 16 adds the scale of Depth Range masks (`migrations::depth_range_scale`).
 // Schema 17 adds the snapshots (`snapshots`).
 // Schema 18 adds the image a Camera match look is fitted to in place of the embedded preview.
+// Schema 19 adds the parametric curve, Text's width, Image's crop and their blend modes.
 // A sidecar uses the oldest schema that holds its edits, and at least 17 with snapshots
 // (`migrations::older_readers`).
-pub const SIDECAR_SCHEMA_VERSION: u32 = 18;
+pub const SIDECAR_SCHEMA_VERSION: u32 = 19;
 /// Mixed into a developed thumbnail's saved fingerprint. Changing it renders
 /// every edited thumbnail again, so a rendering change that is slight at
 /// thumbnail size, or limited to some photos, keeps it and decides per photo
@@ -927,6 +928,7 @@ fn decode_versioned_document(
         | migrations::older_readers::V15_SCHEMA_VERSION
         | migrations::older_readers::V16_SCHEMA_VERSION
         | migrations::older_readers::V17_SCHEMA_VERSION
+        | migrations::older_readers::V18_SCHEMA_VERSION
         | SIDECAR_SCHEMA_VERSION => Ok((document()?, None)),
         version if version > SIDECAR_SCHEMA_VERSION => Err(SidecarError::Unsupported(format!(
             "sidecar schema {version} is newer than supported schema {SIDECAR_SCHEMA_VERSION}"

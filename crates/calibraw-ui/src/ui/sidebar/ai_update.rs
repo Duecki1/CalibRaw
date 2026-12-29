@@ -3,8 +3,8 @@ use super::*;
 use crate::i18n::tr;
 use eframe::egui::Rect;
 
-/// Space between the AI update card's edge and its contents, in points.
-const CARD_MARGIN: i8 = 10;
+/// Radius of the dot that marks the AI update button, in points.
+const ATTENTION_DOT_RADIUS: f32 = 3.5;
 
 impl Sidebar {
     /// Shows user edits, then requests content results those edits newly
@@ -33,81 +33,115 @@ impl Sidebar {
         edits_content_results && app.ai_update_needed() && !app.ai_update_busy()
     }
 
-    /// Offers the AI update over the top right of `canvas`, on the mask
-    /// list's surface and as wide as the floating list: below the mask list
-    /// and Compare where they sit there, or left of a list that leaves no
-    /// room below it. Call it after the preview's controls are remembered
-    /// and before the preview, which keeps pointer input over the card off
-    /// the photo.
+    /// Offers the AI update as a small button over the top right of `canvas`,
+    /// on the mask list's surface: below the mask list and Compare where they
+    /// sit there, or left of a list that leaves no room below it. A click
+    /// asks whether to update ([`Self::show_ai_update_dialog`]). Call it
+    /// after the preview's controls are remembered and before the preview,
+    /// which keeps pointer input over the button off the photo.
     pub(crate) fn show_ai_update_on_photo(
         ctx: &egui::Context,
         app: &mut CalibRawApp,
         frame: &eframe::Frame,
         canvas: Rect,
     ) {
-        let id = egui::Id::new("ai-update-on-photo");
-        let placed = Self::shows_ai_update(app)
-            .then(|| Self::place_ai_update_card(ctx, id, canvas))
+        let due = Self::shows_ai_update(app);
+        // Before the button, so the Enter that presses it does not also
+        // confirm the question.
+        if due && app.develop_ui.ai_update_prompt {
+            Self::show_ai_update_dialog(ctx, app, frame);
+        } else {
+            app.develop_ui.ai_update_prompt = false;
+        }
+        let placed = due
+            .then(|| Self::place_ai_update_button(ctx, canvas))
             .flatten();
-        let shown = placed.map(|rect| {
-            egui::Area::new(id)
-                .order(egui::Order::Middle)
-                .fixed_pos(rect.min)
-                .movable(false)
-                .constrain(false)
-                .show(ctx, |ui| {
-                    crate::app::canvas_gesture::fade_surface(ui);
-                    let surface = PhotoSurface::of(ui, true);
-                    let margin = f32::from(CARD_MARGIN) + surface.edge.width;
-                    egui::Frame::new()
-                        .fill(surface.fill)
-                        .stroke(surface.edge)
-                        .corner_radius(moduwu_design::Metrics::of(ui.ctx()).card_radius)
-                        .shadow(PhotoSurface::SHADOW)
-                        .inner_margin(egui::Margin::same(CARD_MARGIN))
-                        .show(ui, |ui| {
-                            ui.set_width(rect.width() - 2.0 * margin);
-                            ui.vertical_centered(|ui| {
-                                ui.label(
-                                    egui::RichText::new(tr("AI results need updating")).strong(),
-                                );
-                            });
-                            ui.add_space(moduwu_design::SPACE_XS);
-                            ui.vertical_centered_justified(|ui| {
-                                if moduwu_design::secondary_button(ui, tr("Update AI results"))
-                                    .on_hover_text(tr("The image changed since AI masks or scene depth were made. Update them to match it without changing your edits."))
-                                    .clicked()
-                                {
-                                    app.request_ai_update(frame);
-                                }
-                            });
-                        });
-                })
-                .response
-                .rect
-        });
-        crate::ui::preview::remember_ai_update_card(ctx, shown);
+        if let Some(rect) = placed {
+            if Self::ai_update_button(ctx, rect).clicked() {
+                app.develop_ui.ai_update_prompt = true;
+                ctx.request_repaint();
+            }
+        }
+        crate::ui::preview::remember_ai_update_button(ctx, placed);
     }
 
-    /// Where the card `id` goes over `canvas`, at the height it took when
-    /// last drawn, or nowhere when the canvas has no room for it.
-    fn place_ai_update_card(ctx: &egui::Context, id: egui::Id, canvas: Rect) -> Option<Rect> {
-        let (list_width, min_width) = Self::floating_mask_list_widths(ctx);
-        let width = list_width.min(canvas.width() - 2.0 * LIST_INSET);
-        if width < min_width {
-            return None;
+    fn ai_update_button(ctx: &egui::Context, rect: Rect) -> egui::Response {
+        egui::Area::new(egui::Id::new("ai-update-on-photo"))
+            .order(egui::Order::Middle)
+            .fixed_pos(rect.min)
+            .movable(false)
+            .constrain(false)
+            .show(ctx, |ui| {
+                crate::app::canvas_gesture::fade_surface(ui);
+                let surface = PhotoSurface::of(ui, true);
+                let radius = moduwu_design::Metrics::of(ui.ctx()).control_radius();
+                ui.painter()
+                    .add(PhotoSurface::SHADOW.as_shape(rect, radius));
+                ui.painter().rect(
+                    rect,
+                    radius,
+                    surface.fill,
+                    surface.edge,
+                    egui::StrokeKind::Inside,
+                );
+                let response = moduwu_design::ghost_icon_button(
+                    ui,
+                    egui_phosphor::bold::SPARKLE,
+                    rect.size(),
+                    tr("AI results need updating"),
+                );
+                let glyph = rect.width() * 0.25;
+                ui.painter().circle_filled(
+                    rect.center() + egui::vec2(glyph, -glyph),
+                    ATTENTION_DOT_RADIUS,
+                    ui.visuals().warn_fg_color,
+                );
+                response
+            })
+            .inner
+    }
+
+    /// Asks whether to update the AI results now.
+    fn show_ai_update_dialog(ctx: &egui::Context, app: &mut CalibRawApp, frame: &eframe::Frame) {
+        let mut action = moduwu_design::DialogAction::None;
+        moduwu_design::Dialog::new("ai-update-dialog", tr("AI results need updating")).show_with_footer(
+            ctx,
+            |ui| {
+                ui.label(tr("The image changed since AI masks or scene depth were made. Update them to match it without changing your edits."));
+            },
+            |ui| {
+                action = moduwu_design::dialog_confirmation_actions(
+                    ui,
+                    tr("Not now"),
+                    tr("Update AI results"),
+                    true,
+                    false,
+                    moduwu_design::DialogKeyboard::CONFIRM_ON_ENTER,
+                );
+            },
+        );
+        match action {
+            moduwu_design::DialogAction::Confirm => {
+                app.develop_ui.ai_update_prompt = false;
+                app.request_ai_update(frame);
+            }
+            moduwu_design::DialogAction::Cancel => app.develop_ui.ai_update_prompt = false,
+            moduwu_design::DialogAction::None => {}
         }
-        // Before the card was first drawn it takes no height; it is placed
-        // again with its own the next frame.
-        let height = ctx
-            .memory(|memory| memory.area_rect(id))
-            .map_or(0.0, |rect| rect.height());
+    }
+
+    /// Where the button goes over `canvas`, or nowhere when the canvas has no
+    /// room for it.
+    fn place_ai_update_button(ctx: &egui::Context, canvas: Rect) -> Option<Rect> {
+        let edge = moduwu_design::Metrics::of(ctx)
+            .control_height
+            .max(moduwu_design::TOOLBAR_ICON_EDGE);
         let corner = Rect::from_min_size(
             egui::pos2(
-                canvas.right() - LIST_INSET - width,
+                canvas.right() - LIST_INSET - edge,
                 canvas.top() + LIST_INSET,
             ),
-            egui::vec2(width, height),
+            egui::Vec2::splat(edge),
         );
         let mut controls: Vec<Rect> = [
             crate::ui::preview::photo_control(ctx),
@@ -128,7 +162,7 @@ impl Sidebar {
         if rect.bottom() <= canvas.bottom() - LIST_INSET {
             return Some(rect);
         }
-        // A list down the whole canvas: the card sits left of it instead.
+        // A list down the whole canvas: the button sits left of it instead.
         let rect = corner.translate(egui::vec2(beside - corner.right(), 0.0));
         (rect.left() >= canvas.left() + LIST_INSET
             && rect.bottom() <= canvas.bottom() - LIST_INSET

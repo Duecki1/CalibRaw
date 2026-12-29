@@ -259,9 +259,12 @@ impl CalibRawApp {
     }
 
     /// What an edit changes at once, also while it waits for its highlight
-    /// model: the idle render shows what the photo was before it, and the
-    /// last notice is dismissed.
+    /// model: the idle render shows what the photo was before it, the
+    /// original no longer covers the edit, and the last notice is dismissed.
     pub(in crate::app) fn note_preview_edit(&mut self) {
+        if !self.preview.original_requested {
+            self.preview.original_fade.clear();
+        }
         self.preview.full_resolution.cancel_running();
         // The edit may need a different graph: a failed crop is tried again.
         self.preview.detail_failed = None;
@@ -324,6 +327,7 @@ impl CalibRawApp {
         }
         self.preview.original_requested = requested;
         self.preview.original_rendered_state = None;
+        self.preview.original_fade.switch();
         self.egui_ctx.request_repaint();
     }
 
@@ -375,17 +379,25 @@ impl CalibRawApp {
         }
     }
 
-    pub(crate) fn sync_original_preview(&mut self, frame: &eframe::Frame) {
+    /// Renders the original or the edit after Compare switched between them.
+    /// Returns whether that waits a frame for the fade's copy of what shows,
+    /// in which nothing else may render into the graphs or read them.
+    #[must_use]
+    pub(crate) fn sync_original_preview(&mut self, frame: &eframe::Frame) -> bool {
         let preview_masks = self.preview_mask_stack();
         let preview_source = self.develop.loaded_raw.clone();
         let requested_state = (self.preview.original_requested, self.preview.revision);
         if self.preview.original_rendered_state == Some(requested_state) {
-            return;
+            return false;
         }
 
         let Some(render_state) = frame.wgpu_render_state() else {
-            return;
+            return false;
         };
+        if self.begin_original_fade(frame) {
+            self.egui_ctx.request_repaint();
+            return true;
+        }
         let original = self.preview.original_requested;
         let exposure = if original {
             &self.preview.original_exposure
@@ -398,7 +410,7 @@ impl CalibRawApp {
                 .highlight_fit
                 .ready(&self.egui_ctx, full_raw, exposure)
             {
-                return;
+                return false;
             }
         }
         let mut fitted_job = None;
@@ -455,5 +467,6 @@ impl CalibRawApp {
         }
         self.preview.original_rendered_state = Some(requested_state);
         self.egui_ctx.request_repaint();
+        false
     }
 }

@@ -546,7 +546,7 @@ canvases, mask cards, and colour controls in their existing components.
   and Retouch strokes, mask shapes, colour sampling, effect handles; not
   Crop), whatever floats over the photo fades until it ends: in the overlay
   layout the top bar, sheet, bottom bars, Compare, brush rail, histogram, AI
-  update card and status chip, and in every layout the mask list or side
+  update button and status chip, and in every layout the mask list or side
   strip. Docked panels stay. Only opacity changes, so the photo cannot move
   under the finger, and a stroke goes on where a surface was. A new surface
   over the photo calls `canvas_gesture::fade_surface`, and a new tool claims
@@ -745,15 +745,15 @@ canvases, mask cards, and colour controls in their existing components.
   documented exceptions: interactive tab activation can cancel their AI work.
 - In Portrait Develop, keep Edit and Masks context tabs directly above the tool
   navigation as sideways chips (`moduwu_design::rail_chip`), with Add pinned
-  beside the scrolling tabs. Only Compare and the drawing-tool rail float over
-  the photo in Masks. The rail (`sidebar/masks/quick_controls.rs`) is one
-  unlabelled 48 pt column at the photo's lower left, as in Lightroom and
-  Procreate Pocket: one toggle for Brush/Eraser (or the refinement brush's
-  Add/Subtract) that shows the current mode, and value buttons that change
-  Size, Feather or Tolerance when dragged up or down and open a vertical
-  slider to the right when tapped; a double tap resets. While it shows, the
-  sheet leaves its controls out. The mask selector (New, the masks, the open
-  mask's components) is the
+  beside the scrolling tabs. Only Compare, the AI update button and the
+  drawing-tool rail float over the photo in Masks. The rail
+  (`sidebar/masks/quick_controls.rs`) is one unlabelled 48 pt column at the
+  photo's lower left, as in Lightroom and Procreate Pocket: one toggle for
+  Brush/Eraser (or the refinement brush's Add/Subtract) that shows the current
+  mode, and value buttons that change Size, Feather or Tolerance when dragged
+  up or down and open a vertical slider to the right when tapped; a double tap
+  resets. While it shows, the sheet leaves its controls out. The mask selector
+  (New, the masks, the open mask's components) is the
   sheet's context bar (`ContextBar::MaskSelector`), which stays when the sheet
   folds. It adds its height, lower for wide photos than for vertical ones, to
   Edit's automatic height. A full-height Add button,
@@ -802,8 +802,9 @@ canvases, mask cards, and colour controls in their existing components.
   the sheet. Sideways phones keep context choices, the mask selector included,
   at the top of the side sheet. Keep drawing controls inside `Sidebar::photo_overlay_region`,
   which leaves out the floating histogram and Compare. The top bar holds Back,
-  Undo, Redo, Export and ⋯; actions without a place of their own (Info, rating,
-  zoom, the tool's resets, save status, Settings) go in the ⋯ menu, not in
+  Undo, Redo, the format of a JPEG or PNG, Export and ⋯; actions without a
+  place of their own (Info, rating, zoom, the tool's resets, save status,
+  Settings) go in the ⋯ menu, not in
   the sheet or a bar. A one-finger swipe across the photo at fit, or across
   the tool bar, opens the previous or next photo in the library's order, as
   ← and → do (`ui/swipe.rs`, `SwipeRule::Pager`); also while a photo opens, so photos can

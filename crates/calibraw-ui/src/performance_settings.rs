@@ -19,8 +19,9 @@ use std::path::{Path, PathBuf};
 // Version 6 moved the Preview quality tiers of memory-constrained devices;
 // version 7 moved the Calibration card above Lens Corrections; version 8 saved
 // the watermark's offset from its anchor in place of its margin; version 9
-// added the text watermark, the default kind. See `sanitized`.
-const SETTINGS_VERSION: u32 = 9;
+// added the text watermark, the default kind; version 10 added automatic HDD
+// mode. See `sanitized`.
+const SETTINGS_VERSION: u32 = 10;
 const DEFAULT_PRESET_AMOUNT: f32 = 1.0;
 /// The desktop decoded-RAW cache default before version 2 raised it, so that
 /// Develop can prefetch both neighbours of the open photo.
@@ -297,8 +298,10 @@ pub(crate) struct PerformanceSettings {
     pub graphics_backend: crate::graphics_backend::GraphicsBackend,
     /// Where Discord can be reached.
     pub discord_rich_presence: bool,
-    /// Serialize photo file reads for libraries on rotational disks; folder
-    /// storage only.
+    /// Serialize photo file reads while the library's folder is on a hard
+    /// drive; folder storage only.
+    pub hdd_mode_automatic: bool,
+    /// Serialize them always, used while `hdd_mode_automatic` is off.
     pub hdd_mode: bool,
     /// How ratings use XMP files; folder storage only.
     #[serde(deserialize_with = "lenient")]
@@ -912,6 +915,7 @@ impl PerformanceSettings {
             onnx_runtime_mode: crate::app::OnnxRuntimeMode::default(),
             graphics_backend: crate::graphics_backend::GraphicsBackend::default(),
             discord_rich_presence: false,
+            hdd_mode_automatic: true,
             hdd_mode: false,
             xmp_review_sync: crate::sidecar::xmp_review::XmpReviewSync::default(),
             xmp_sidecar_name: crate::sidecar::xmp_review::XmpSidecarName::default(),
@@ -1031,6 +1035,12 @@ impl PerformanceSettings {
         // migration: remove in v2.0.0. Listed in `calibraw_core`'s `migrations`.
         if self.version < 9 {
             self.export_watermark.kind = crate::app::WatermarkKind::Image;
+        }
+        // Version 10: HDD mode follows the folder's drive by default. Whoever
+        // had turned it on keeps it on.
+        // migration: remove in v2.0.0. Listed in `calibraw_core`'s `migrations`.
+        if self.version < 10 && self.hdd_mode {
+            self.hdd_mode_automatic = false;
         }
         self.version = SETTINGS_VERSION;
         // Setup offers the default until the user has chosen; earlier builds

@@ -1,43 +1,108 @@
 //! Block handles: the frames of Text's blocks and Image's images. Drag a
-//! block to move it, its corner handle to size it and the knob above it to
-//! rotate it (Shift snaps to 15°; a double-click returns it upright); a
-//! focused block moves one percent per arrow key, finer with Shift, and a
-//! focused knob turns a degree with Right or Up. A dragged block snaps by its
-//! bounds to the output's nine anchor positions, as the export watermark
-//! does, and guides show the lines it met. Every block shows its frame;
-//! the one the card shows is drawn on top with its corner handle and knob, and pressing
-//! another makes the card show it.
+//! block to move it, its corner handle to size it, the handle on a text's
+//! left edge to set where its lines wrap (a double-click ends the wrapping)
+//! and the knob above it to rotate it (Shift snaps to 15°; a double-click
+//! returns it upright); a focused block moves one percent per arrow key,
+//! finer with Shift, and a focused knob turns a degree with Right or Up. A
+//! dragged block snaps by its bounds to the output's nine anchor positions,
+//! as the export watermark does, and guides show the lines it met. Every
+//! block shows its frame; the one the card shows is drawn on top with its
+//! handles, and pressing another makes the card show it.
 
 use super::*;
 use crate::app::EffectHandleEdit;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::effect_params::{self, FloatParamSpec};
 use crate::pipeline::graphics::GraphicContent;
-use crate::ui::preview::snapping::{SnapLines, SNAP_REACH};
+use crate::ui::preview::snapping::{SnapLines, Snapped, SNAP_REACH};
 
 /// Opacity of the frames of the blocks the card does not show.
 const UNSELECTED_OPACITY: f32 = 0.5;
-/// The side, relative to its size, of an image not chosen yet.
-const EMPTY_IMAGE_EXTENT: [f32; 2] = [1.0, 1.0];
+/// A side, relative to its size, of the frame of a block that has none: an
+/// image not chosen yet, or a text still empty.
+const EMPTY_SIDE: f32 = 1.0;
 /// Screen distance from the middle of a block's top edge to its rotation
 /// knob, along the block's upward direction.
 const KNOB_DISTANCE: f32 = 28.0;
+/// How far to the block's center a handle of its frame reaches at most: the
+/// middle has to stay free to move the block.
+const INWARD_REACH: f32 = 0.7;
+/// Where the handles lie on the frame ([`BlockShape::at`]).
+const SIZE_CORNER: egui::Vec2 = egui::vec2(1.0, 1.0);
+const WRAP_EDGE: egui::Vec2 = egui::vec2(-1.0, 0.0);
 
-/// What a block handle edits and where the block lies.
-struct BlockSpec {
+/// Where a block lies.
+#[derive(Clone, Copy)]
+struct BlockShape {
     position: [f32; 2],
     size: f32,
-    size_spec: FloatParamSpec,
     /// The block's width and height per unit of size.
     unit: [f32; 2],
     /// Degrees, clockwise on screen.
     rotation: f32,
+}
+
+impl BlockShape {
+    /// Screen points per unit of the block's extent.
+    fn scale(&self, frames: Frames<'_>) -> f32 {
+        self.size / 100.0 * frames.output.width().min(frames.output.height())
+    }
+
+    fn extent(&self, frames: Frames<'_>) -> egui::Vec2 {
+        egui::Vec2::from(self.unit) * self.scale(frames)
+    }
+
+    /// `vector`, given along the block's width and height, on screen.
+    fn turned(&self, vector: egui::Vec2) -> egui::Vec2 {
+        egui::emath::Rot2::from_angle(self.rotation.to_radians()) * vector
+    }
+
+    /// The screen point at `side` of the block: zero is its center, and one
+    /// its right or bottom edge.
+    fn at(&self, frames: Frames<'_>, side: egui::Vec2) -> Pos2 {
+        let center = frames.screen_of(Frame::Output, self.position);
+        center + self.turned(self.extent(frames) * 0.5 * side)
+    }
+
+    /// The block's corners on screen, clockwise from the top left.
+    fn corners(&self, frames: Frames<'_>) -> [Pos2; 4] {
+        [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+            .map(|(x, y)| self.at(frames, egui::vec2(x, y)))
+    }
+
+    /// The middle of the block's top edge, and its rotation knob above it.
+    fn knob(&self, frames: Frames<'_>) -> (Pos2, Pos2) {
+        let top = self.at(frames, egui::vec2(0.0, -1.0));
+        (top, top + self.turned(egui::vec2(0.0, -KNOB_DISTANCE)))
+    }
+}
+
+fn clamp_position([x, y]: [f32; 2]) -> [f32; 2] {
+    use effect_params::graphic::{POSITION_X, POSITION_Y};
+    [POSITION_X.clamp(x), POSITION_Y.clamp(y)]
+}
+
+/// The width and height per unit of size of a block that draws `content`.
+fn unit_of(content: Option<GraphicContent>) -> [f32; 2] {
+    content
+        .map_or([0.0; 2], |content| {
+            [content.unit_width(), content.unit_extent()[1]]
+        })
+        .map(|side| if side > 0.0 { side } else { EMPTY_SIDE })
+}
+
+/// What a block handle edits.
+struct BlockSpec {
+    shape: BlockShape,
+    size_spec: FloatParamSpec,
+    /// A text's [`crate::pipeline::TextBlock::width`]; images have none.
+    wrap: Option<f32>,
     name: String,
 }
 
 impl BlockSpec {
     fn of(handle: &EffectHandle, instance: usize, count: usize) -> Option<Self> {
-        use effect_params::{graphic, image, text};
+        use effect_params::{image, text};
         let numbered = |single: &'static str, several: &'static str| {
             if count > 1 {
                 tr_fmt(several, &[("number", &(instance + 1))])
@@ -45,58 +110,37 @@ impl BlockSpec {
                 tr(single).to_owned()
             }
         };
-        let specs = [graphic::POSITION_X, graphic::POSITION_Y];
-        let clamp = |position: [f32; 2]| [specs[0].clamp(position[0]), specs[1].clamp(position[1])];
         Some(match handle.effect {
             MaskEffect::Text => {
                 let block = handle.settings.text.blocks.get(instance)?;
                 Self {
-                    position: clamp(block.position),
-                    size: block.size,
+                    shape: BlockShape {
+                        position: clamp_position(block.position),
+                        size: block.size,
+                        unit: unit_of(Some(block.content())),
+                        rotation: block.rotation,
+                    },
                     size_spec: text::SIZE,
-                    unit: block.content().unit_extent(),
-                    rotation: block.rotation,
+                    wrap: Some(block.width),
                     name: numbered("Text block", "Text {number}"),
                 }
             }
             MaskEffect::Image => {
                 let item = handle.settings.image.items.get(instance)?;
-                let unit = item.image.as_ref().map_or(EMPTY_IMAGE_EXTENT, |image| {
-                    GraphicContent::Image(image.clone()).unit_extent()
-                });
                 Self {
-                    position: clamp(item.position),
-                    size: item.size,
+                    shape: BlockShape {
+                        position: clamp_position(item.position),
+                        size: item.size,
+                        unit: unit_of(item.view().map(GraphicContent::Image)),
+                        rotation: item.rotation,
+                    },
                     size_spec: image::SIZE,
-                    unit,
-                    rotation: item.rotation,
+                    wrap: None,
                     name: numbered("Image", "Image {number}"),
                 }
             }
             _ => return None,
         })
-    }
-
-    /// The block's corners on screen, clockwise from the top left, centered
-    /// on `position`, `size` large and turned `rotation` degrees.
-    fn corners(
-        &self,
-        frames: Frames<'_>,
-        position: [f32; 2],
-        size: f32,
-        rotation: f32,
-    ) -> [Pos2; 4] {
-        let center = frames.screen_of(Frame::Output, position);
-        let short_edge = frames.output.width().min(frames.output.height());
-        let half = egui::vec2(self.unit[0], self.unit[1]) * (size / 100.0 * short_edge * 0.5);
-        let rotation = egui::emath::Rot2::from_angle(rotation.to_radians());
-        [
-            egui::vec2(-half.x, -half.y),
-            egui::vec2(half.x, -half.y),
-            egui::vec2(half.x, half.y),
-            egui::vec2(-half.x, half.y),
-        ]
-        .map(|corner| center + rotation * corner)
     }
 }
 
@@ -120,203 +164,283 @@ pub(super) fn show(
         let Some(spec) = BlockSpec::of(handle, instance, count) else {
             continue;
         };
-        let instance_edits = show_block(
+        let tool = BlockTool {
             ui,
-            painter,
             frames,
             handle,
             instance,
-            &spec,
-            instance == selected,
-        );
-        edits.extend(instance_edits.into_iter().map(|edit| (instance, edit)));
+            spec: &spec,
+            shape: spec.shape,
+            edits: Vec::new(),
+        };
+        let block_edits = tool.show(painter, instance == selected);
+        edits.extend(block_edits.into_iter().map(|edit| (instance, edit)));
     }
     edits
 }
 
-fn show_block(
-    ui: &Ui,
-    painter: &egui::Painter,
-    frames: Frames<'_>,
-    handle: &EffectHandle,
+/// One block's frame and handles in a frame of the app.
+struct BlockTool<'a> {
+    ui: &'a Ui,
+    frames: Frames<'a>,
+    handle: &'a EffectHandle,
     instance: usize,
-    spec: &BlockSpec,
-    selected: bool,
-) -> Vec<EffectHandleEdit> {
-    let mut edits = Vec::new();
-    let corners = spec.corners(frames, spec.position, spec.size, spec.rotation);
-    let center = frames.screen_of(Frame::Output, spec.position);
-    let bounds = Rect::from_points(&corners).intersect(frames.viewport);
+    /// The block as the frame found it.
+    spec: &'a BlockSpec,
+    /// Its shape as this frame's edits leave it.
+    shape: BlockShape,
+    edits: Vec<EffectHandleEdit>,
+}
 
-    // The block itself moves it.
-    let body_id = handle_id(ui, handle.target, instance, "block");
-    let body = ui.interact(bounds, body_id, Sense::click_and_drag());
-    if body.drag_started() || body.clicked() {
-        body.request_focus();
-    }
-    body.widget_info(|| {
-        let mut info =
-            egui::WidgetInfo::labeled(egui::WidgetType::Other, ui.is_enabled(), &spec.name);
-        info.current_text_value = Some(format!(
-            "{:.0}%, {:.0}%",
-            spec.position[0], spec.position[1]
-        ));
-        info
-    });
-    if !selected && body.is_pointer_button_down_on() {
-        edits.push(EffectHandleEdit::Select);
-    }
-    let placement = Placement::of(center, frames.viewport);
-    let mut position = spec.position;
-    let mut snapped = None;
-    if let Some(moved) = drag_to(ui, &body, body_id, placement) {
-        // The block's bounds, rotation included, moved with its center.
-        let dragged = Rect::from_points(&corners).translate(moved - center);
-        let block = SnapLines::frame_anchors(frames.output).snap(dragged, SNAP_REACH);
-        position = frames.position_at(Frame::Output, moved + (block.rect.min - dragged.min));
-        snapped = Some(block);
-    } else {
-        let steps = arrow_steps(ui, &body);
-        position = [position[0] + steps.x, position[1] + steps.y];
-    }
-    let [x, y] = [
-        effect_params::graphic::POSITION_X,
-        effect_params::graphic::POSITION_Y,
-    ];
-    let position = [x.clamp(position[0]), y.clamp(position[1])];
-    if position != spec.position {
-        edits.push(EffectHandleEdit::Position(position));
-    }
-    set_grab_cursor(ui, &body);
+impl BlockTool<'_> {
+    fn show(mut self, painter: &egui::Painter, selected: bool) -> Vec<EffectHandleEdit> {
+        let (body_active, snapped) = self.move_block(selected);
+        // Registered after the block, so a handle takes the pointer where
+        // they overlap.
+        let sizing = selected && self.resize();
+        let wrap = self.spec.wrap.filter(|_| selected);
+        let wrapping = wrap.is_some_and(|wrap| self.wrap(wrap));
+        let turning = selected && self.rotate();
 
-    // The corner handle of the selected block sizes it, keeping its center.
-    let mut size = spec.size;
-    let mut corner_active = false;
-    if selected {
-        let corner = corners[2];
-        let corner_id = handle_id(ui, handle.target, instance, "block-size");
-        let response = grab(
-            ui,
-            corner_id,
-            corner,
-            &tr_fmt("{name} size", &[("name", &spec.name)]),
-            format!("{:.1}", spec.size),
+        if let Some(snapped) = snapped {
+            snapped.paint_guides(
+                &painter.with_clip_rect(self.frames.output.intersect(self.frames.viewport)),
+                self.frames.output,
+            );
+        }
+        let active = body_active || sizing || wrapping || turning;
+        self.paint_frame(painter, selected, active);
+        let label = handles::POINT_REACH + 6.0;
+        if wrap.is_some() {
+            let edge = self.shape.at(self.frames, WRAP_EDGE);
+            handles::paint_point(
+                painter,
+                edge,
+                handles::SECONDARY_POINT_RADIUS,
+                Color32::WHITE,
+            );
+            if wrapping {
+                handles::paint_value_label(
+                    painter,
+                    edge,
+                    label,
+                    format!("{:.1}", self.shape.unit[0]),
+                );
+            }
+        }
+        if sizing {
+            let corner = self.shape.at(self.frames, SIZE_CORNER);
+            handles::paint_value_label(painter, corner, label, format!("{:.1}", self.shape.size));
+        }
+        if turning {
+            let (_, knob) = self.shape.knob(self.frames);
+            let degrees = format!("{}°", format_signed(self.shape.rotation));
+            handles::paint_value_label(painter, knob, 18.0, degrees);
+        }
+        self.edits
+    }
+
+    fn id(&self, part: &'static str) -> egui::Id {
+        handle_id(self.ui, self.handle.target, self.instance, part)
+    }
+
+    /// The block itself moves it. Returns whether the pointer is on it, and
+    /// the lines it met.
+    fn move_block(&mut self, selected: bool) -> (bool, Option<Snapped>) {
+        let (ui, frames) = (self.ui, self.frames);
+        let bounds = Rect::from_points(&self.shape.corners(frames));
+        let center = self.shape.at(frames, egui::Vec2::ZERO);
+        let body = ui.interact(
+            bounds.intersect(frames.viewport),
+            self.id("block"),
+            Sense::click_and_drag(),
         );
-        let placement = Placement::of(corner, frames.viewport);
-        let diagonal = corner - center;
-        if let Some(moved) = drag_to(ui, &response, corner_id, placement) {
-            let projection = (moved - center).dot(diagonal) / diagonal.length_sq().max(1.0);
-            size *= projection;
+        if body.drag_started() || body.clicked() {
+            body.request_focus();
+        }
+        let [x, y] = self.shape.position;
+        body.widget_info(|| {
+            let mut info = egui::WidgetInfo::labeled(
+                egui::WidgetType::Other,
+                ui.is_enabled(),
+                &self.spec.name,
+            );
+            info.current_text_value = Some(format!("{x:.0}%, {y:.0}%"));
+            info
+        });
+        if !selected && body.is_pointer_button_down_on() {
+            self.edits.push(EffectHandleEdit::Select);
+        }
+        let mut snapped = None;
+        let position = if let Some(moved) = drag_to(ui, &body, Placement::at(center)) {
+            // The block's bounds, rotation included, moved with its center.
+            let dragged = bounds.translate(moved - center);
+            let block = SnapLines::frame_anchors(frames.output).snap(dragged, SNAP_REACH);
+            let moved = moved + (block.rect.min - dragged.min);
+            snapped = Some(block);
+            frames.position_at(Frame::Output, moved)
         } else {
-            size += page_steps(ui, &response) * spec.size_spec.step as f32;
+            let steps = arrow_steps(ui, &body);
+            [x + steps.x, y + steps.y]
+        };
+        self.shape.position = clamp_position(position);
+        if self.shape.position != self.spec.shape.position {
+            self.edits
+                .push(EffectHandleEdit::Position(self.shape.position));
         }
-        size = spec.size_spec.clamp(size);
-        if size != spec.size {
-            edits.push(EffectHandleEdit::Size(size));
-        }
-        if response.hovered() || response.dragged() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe);
-        }
-        corner_active = is_active(&response);
+        set_grab_cursor(ui, &body);
+        (is_active(&body), snapped)
     }
 
-    // The knob above the selected block turns it about its center.
-    let mut rotation = spec.rotation;
-    let mut knob_active = false;
-    if selected {
-        let (_, knob) = knob_of(&corners, spec.rotation);
-        let knob_id = handle_id(ui, handle.target, instance, "block-rotation");
+    /// The handle at `side` of the frame, and where it is dragged to. It
+    /// reaches less far into a small block ([`INWARD_REACH`]) and further out
+    /// instead.
+    fn frame_handle(
+        &self,
+        part: &'static str,
+        side: egui::Vec2,
+        name: &'static str,
+        value: f32,
+    ) -> (egui::Response, Option<Pos2>) {
+        let (frames, shape) = (self.frames, &self.spec.shape);
+        let point = shape.at(frames, side);
+        let outward = point - shape.at(frames, egui::Vec2::ZERO);
+        // The reach is a square, so along the longer of the two axes.
+        let distance = outward.abs().max_elem().max(f32::EPSILON);
+        let beyond = (handles::POINT_REACH - distance * INWARD_REACH).max(0.0);
+        let reach = point + outward / distance * beyond;
+        let name = tr_fmt(name, &[("name", &self.spec.name)]);
+        let response = grab(self.ui, self.id(part), reach, &name, format!("{value:.1}"));
+        let moved = drag_to(self.ui, &response, Placement::at(point));
+        (response, moved)
+    }
+
+    /// The corner handle sizes the block, keeping its center. Returns whether
+    /// the pointer is on it, as the other handles do.
+    fn resize(&mut self) -> bool {
+        let shape = self.spec.shape;
+        let (response, moved) =
+            self.frame_handle("block-size", SIZE_CORNER, "{name} size", shape.size);
+        let spec = self.spec.size_spec;
+        let size = if let Some(moved) = moved {
+            let center = shape.at(self.frames, egui::Vec2::ZERO);
+            let diagonal = shape.at(self.frames, SIZE_CORNER) - center;
+            shape.size * (moved - center).dot(diagonal) / diagonal.length_sq().max(1.0)
+        } else {
+            shape.size + page_steps(self.ui, &response) * spec.step as f32
+        };
+        self.shape.size = spec.clamp(size);
+        if self.shape.size != shape.size {
+            self.edits.push(EffectHandleEdit::Size(self.shape.size));
+        }
+        if is_active(&response) {
+            self.ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe);
+        }
+        is_active(&response)
+    }
+
+    /// The handle on a text's left edge, away from the corner's, sets the
+    /// width its lines wrap at, now `wrap`.
+    fn wrap(&mut self, wrap: f32) -> bool {
+        let shape = self.spec.shape;
+        let (response, moved) = self.frame_handle("block-width", WRAP_EDGE, "{name} width", wrap);
+        let spec = effect_params::text::WIDTH;
+        // 0 ends the wrapping, which only a double-click does here.
+        let wrapped = |width: f32| spec.clamp(width).max(spec.step as f32);
+        let width = if moduwu_design::double_tapped(&response) {
+            spec.default
+        } else if let Some(moved) = moved {
+            let center = shape.at(self.frames, egui::Vec2::ZERO);
+            let half = (moved - center).dot(shape.turned(WRAP_EDGE));
+            wrapped(2.0 * half / shape.scale(self.frames).max(1.0))
+        } else {
+            let steps = arrow_steps(self.ui, &response);
+            let steps = (steps.x - steps.y) * spec.step as f32;
+            // A text that does not wrap yet starts at the width it has.
+            let from = if wrap > 0.0 { wrap } else { shape.unit[0] };
+            if steps == 0.0 {
+                wrap
+            } else {
+                wrapped(from + steps)
+            }
+        };
+        if width != wrap {
+            if width > 0.0 {
+                self.shape.unit[0] = width;
+            }
+            self.edits.push(EffectHandleEdit::Width(width));
+        }
+        if is_active(&response) {
+            self.ui
+                .ctx()
+                .set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        is_active(&response)
+    }
+
+    /// The knob above the block turns it about its center.
+    fn rotate(&mut self) -> bool {
+        let (ui, shape) = (self.ui, self.spec.shape);
+        let (_, knob) = shape.knob(self.frames);
         let response = grab(
             ui,
-            knob_id,
+            self.id("block-rotation"),
             knob,
-            &tr_fmt("{name} rotation", &[("name", &spec.name)]),
-            format!("{}°", format_signed(spec.rotation)),
+            &tr_fmt("{name} rotation", &[("name", &self.spec.name)]),
+            format!("{}°", format_signed(shape.rotation)),
         );
-        if moduwu_design::double_tapped(&response) {
-            rotation = effect_params::graphic::ROTATION.default;
-        } else if let Some(moved) =
-            drag_to(ui, &response, knob_id, Placement::of(knob, frames.viewport))
-        {
+        let spec = effect_params::graphic::ROTATION;
+        let rotation = if moduwu_design::double_tapped(&response) {
+            spec.default
+        } else if let Some(moved) = drag_to(ui, &response, Placement::at(knob)) {
             // The knob rests straight above the center at 0°.
-            let delta = moved - center;
+            let delta = moved - shape.at(self.frames, egui::Vec2::ZERO);
             if delta.length_sq() > 1.0 {
                 let snap = ui.input(|input| input.modifiers.shift);
-                rotation = knob_angle(delta.y.atan2(delta.x).to_degrees() + 90.0, snap);
+                knob_angle(delta.y.atan2(delta.x).to_degrees() + 90.0, snap)
+            } else {
+                shape.rotation
             }
         } else {
             let steps = arrow_steps(ui, &response);
-            rotation = wrap_degrees(rotation + steps.x - steps.y);
-        }
-        rotation = effect_params::graphic::ROTATION.clamp(rotation);
-        if rotation != spec.rotation {
-            edits.push(EffectHandleEdit::Angle(rotation));
+            wrap_degrees(shape.rotation + steps.x - steps.y)
+        };
+        self.shape.rotation = spec.clamp(rotation);
+        if self.shape.rotation != shape.rotation {
+            self.edits
+                .push(EffectHandleEdit::Angle(self.shape.rotation));
         }
         set_grab_cursor(ui, &response);
-        knob_active = is_active(&response);
+        is_active(&response)
     }
 
-    let drawn = spec.corners(frames, position, size, rotation);
-    if let Some(snapped) = snapped {
-        snapped.paint_guides(
-            &painter.with_clip_rect(frames.output.intersect(frames.viewport)),
-            frames.output,
-        );
-    }
-    let knob = selected.then(|| knob_of(&drawn, rotation));
-    paint(
-        painter,
-        &drawn,
-        knob,
-        is_active(&body) || corner_active || knob_active,
-    );
-    if corner_active {
-        handles::paint_value_label(
-            painter,
-            drawn[2],
-            handles::POINT_REACH + 6.0,
-            format!("{size:.1}"),
-        );
-    }
-    if let Some((_, knob)) = knob.filter(|_| knob_active) {
-        handles::paint_value_label(painter, knob, 18.0, format!("{}°", format_signed(rotation)));
-    }
-    edits
-}
-
-/// The middle of the top edge of the block with `corners`, turned
-/// `rotation` degrees, and its rotation knob above it.
-fn knob_of(corners: &[Pos2; 4], rotation: f32) -> (Pos2, Pos2) {
-    let top = corners[0].lerp(corners[1], 0.5);
-    let up = egui::emath::Rot2::from_angle(rotation.to_radians()) * egui::vec2(0.0, -1.0);
-    (top, top + up * KNOB_DISTANCE)
-}
-
-/// The block's frame; the selected one's, with its `knob` (the top edge's
-/// middle and the knob), carries the corner handle and the knob too.
-fn paint(painter: &egui::Painter, corners: &[Pos2; 4], knob: Option<(Pos2, Pos2)>, active: bool) {
-    let selected = knob.is_some();
-    let mut painter = painter.clone();
-    if !selected {
-        painter.multiply_opacity(UNSELECTED_OPACITY);
-    }
-    let width = if active { 2.0 } else { 1.25 };
-    // A dark line under the white one keeps the frame visible on any photo.
-    let outline = |stroke: Stroke| {
-        painter.add(Shape::closed_line(corners.to_vec(), stroke));
-    };
-    outline(Stroke::new(width + 2.0, Color32::from_black_alpha(110)));
-    outline(Stroke::new(width, Color32::WHITE));
-    if selected {
+    /// The block's frame; the selected one's carries the corner handle and the
+    /// rotation knob.
+    fn paint_frame(&self, painter: &egui::Painter, selected: bool, active: bool) {
+        let mut painter = painter.clone();
+        if !selected {
+            painter.multiply_opacity(UNSELECTED_OPACITY);
+        }
+        let width = if active { 2.0 } else { 1.25 };
+        let corners = self.shape.corners(self.frames);
+        // A dark line under the white one keeps the frame visible on any photo.
+        let outline = |stroke: Stroke| {
+            painter.add(Shape::closed_line(corners.to_vec(), stroke));
+        };
+        outline(Stroke::new(width + 2.0, Color32::from_black_alpha(110)));
+        outline(Stroke::new(width, Color32::WHITE));
+        if !selected {
+            return;
+        }
+        let corner = self.shape.at(self.frames, SIZE_CORNER);
         handles::paint_ring(
             &painter,
-            corners[2],
+            corner,
             handles::POINT_RADIUS + 2.0,
             Stroke::new(width, Color32::WHITE),
         );
-        handles::paint_point(&painter, corners[2], handles::POINT_RADIUS, Color32::WHITE);
-    }
-    if let Some((top, knob)) = knob {
+        handles::paint_point(&painter, corner, handles::POINT_RADIUS, Color32::WHITE);
+        let (top, knob) = self.shape.knob(self.frames);
         handles::paint_stem(&painter, top, knob, Color32::WHITE);
         handles::paint_ring(
             &painter,

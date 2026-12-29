@@ -1,0 +1,101 @@
+{
+  "edited": true,
+  "migrated": true,
+  "saved": {
+    "edit_fingerprint": "a8f734b410c7ad72",
+    "edits": {
+      "exposure": {
+        "dehaze": -50.0,
+        "highlights": -70.0,
+        "scene_rendering": "hue_preserving",
+        "sharpen_amount": 0.0,
+        "whites": 85.0
+      },
+      "masks": {
+        "global_effects": [
+          {
+            "effect": "Text",
+            "enabled": true,
+            "settings": {
+              "text": {
+                "additional": [
+                  {
+                    "align": "center",
+                    "blend": "soft_light",
+                    "color": [1.0,1.0,1.0],
+                    "font": "noto-sans",
+                    "opacity": 100.0,
+                    "position": [50.0,50.0],
+                    "rotation": 0.0,
+                    "size": 6.0,
+                    "text": "Second"
+                  }
+                ],
+                "align": "center",
+                "blend": "color_burn",
+                "color": [1.0,1.0,1.0],
+                "font": "noto-sans",
+                "opacity": 100.0,
+                "position": [50.0,50.0],
+                "rotation": 0.0,
+                "size": 6.0,
+                "text": "Wrapped text",
+                "width": 4.5
+              }
+            }
+          },
+          {
+            "effect": "Image",
+            "enabled": true,
+            "settings": {
+              "image": {
+                "additional": [
+                  {
+                    "image": "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAYAAAAMJL+VAAACtElEQVR42hXUoUvnMQDG4fUrS9fXTSt2WRUsA6MgLFqH9UBYtA67YU24NrvFZP910xX/gN893/Cp79PeEO7ON7/0W0kXutSVrnWrez3oUU961ote9aZ3fehLJ33rR2eFcPcP8O/PbyVd6FJXutat7vWgRz3pWS961Zve9aEvnfStH51tA06AE+D0N+lCl7rStW51rwc96knPetGr3vSuD33ppG/92DzbBnwCPgGfgM/zhS51pWvd6l4PetSTnvWiV73pXR/60knftn5snm0DNmADNmADNmADNmADNmADNmADNmADNmADNmADNmADNmADNmAfwAIswAIswAIswAIswAIswAIswAIswAIswAIswAIswAIswAKsA5iACZiACZiACZiACZiACZiACZiACZiACZiACZiACZiACZiAeQADMAADMAADMAADMAADMAADMAADMAADMAADMAADMAADMAADMA6gAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgA/oBNEADNEADNEADNEADNEADNEADNEADNEADNEADNEADNEADNEA7gAqogAqogAqogAqogAqogAqogAqogAqogAqogAqogAqogAqoB1AABVAABVAABVAABVAABVAABVAABVAABVAABVAABVAABVAA5QAyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIB9AAiRAAiRXkVxFchXJVSRXkVxFchXJVSRXkVxFchXJVSRXkVxFchXJVSRXkVxFAiRAOoAIiIDo7KKzi84uOrvo7KKzi84uOrvo7KKzi84uOrvo7KKzi84uOrvo7KKzi84uOrsIiAcQAMFdB3cd3HVw18FdB3cd3HVw18FdB3cd3HVw18FdB3cd3HVw18FdB3cd3HVw18FdB3cdbv4Digglejn/TjEAAAAASUVORK5CYII=",
+                    "opacity": 100.0,
+                    "position": [50.0,50.0],
+                    "rotation": 0.0,
+                    "size": 60.0
+                  }
+                ],
+                "blend": "multiply",
+                "crop": [2,3,20,14],
+                "image": "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAYAAAAMJL+VAAACtElEQVR42hXUoUvnMQDG4fUrS9fXTSt2WRUsA6MgLFqH9UBYtA67YU24NrvFZP910xX/gN893/Cp79PeEO7ON7/0W0kXutSVrnWrez3oUU961ote9aZ3fehLJ33rR2eFcPcP8O/PbyVd6FJXutat7vWgRz3pWS961Zve9aEvnfStH51tA06AE+D0N+lCl7rStW51rwc96knPetGr3vSuD33ppG/92DzbBnwCPgGfgM/zhS51pWvd6l4PetSTnvWiV73pXR/60knftn5snm0DNmADNmADNmADNmADNmADNmADNmADNmADNmADNmADNmADNmAfwAIswAIswAIswAIswAIswAIswAIswAIswAIswAIswAIswAKsA5iACZiACZiACZiACZiACZiACZiACZiACZiACZiACZiACZiAeQADMAADMAADMAADMAADMAADMAADMAADMAADMAADMAADMAADMA6gAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgA/oBNEADNEADNEADNEADNEADNEADNEADNEADNEADNEADNEADNEA7gAqogAqogAqogAqogAqogAqogAqogAqogAqogAqogAqogAqoB1AABVAABVAABVAABVAABVAABVAABVAABVAABVAABVAABVAA5QAyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIB9AAiRAAiRXkVxFchXJVSRXkVxFchXJVSRXkVxFchXJVSRXkVxFchXJVSRXkVxFAiRAOoAIiIDo7KKzi84uOrvo7KKzi84uOrvo7KKzi84uOrvo7KKzi84uOrvo7KKzi84uOrsIiAcQAMFdB3cd3HVw18FdB3cd3HVw18FdB3cd3HVw18FdB3cd3HVw18FdB3cd3HVw18FdB3cdbv4Digglejn/TjEAAAAASUVORK5CYII=",
+                "opacity": 100.0,
+                "position": [50.0,50.0],
+                "rotation": 0.0,
+                "size": 30.0
+              }
+            }
+          }
+        ],
+        "masks": [
+          {
+            "adjustments": {
+              "dehaze": -75.0,
+              "highlights": -100.0,
+              "whites": -70.0
+            },
+            "adjustments_enabled": true,
+            "components": [
+              {
+                "combine": "Add",
+                "enabled": true,
+                "geometry": "Fullscreen",
+                "invert": false,
+                "kind": "Fullscreen",
+                "name": "Fullscreen"
+              }
+            ],
+            "effect": "Adjustment",
+            "enabled": true,
+            "invert": false,
+            "name": "Light and Dehaze",
+            "opacity": 1.0
+          }
+        ]
+      }
+    },
+    "schema_version": 19
+  }
+}

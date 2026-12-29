@@ -120,6 +120,9 @@ objc2-metal = { version = "0.3.2", default-features = false, features = ["std", 
 objc2 = { version = "0.6.4", default-features = false, features = ["std"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSMenu", "NSMenuItem", "NSResponder", "NSWindow"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSObject", "NSString"] }
+# The versions gilrs uses, for the kind of drive a folder is on.
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFDictionary", "CFString"] }
+objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "libc"] }
 # The version winit uses, for the UIKit view eframe creates on iOS.
 raw-window-handle = "=0.6.2"
 naga = { version = "30", features = ["wgsl-in"] }

@@ -62,23 +62,28 @@ struct PlacedGlyph {
 pub struct TextLayout {
     font: FontData,
     glyphs: Vec<PlacedGlyph>,
-    /// Left, top, right and bottom in em: the lines' advances and line
-    /// heights, widened to any ink that reaches past them.
+    /// What is drawn, as left, top, right and bottom in em: the lines'
+    /// advances and line heights, widened to any ink that reaches past them.
     bounds: [f32; 4],
-    /// Identifies the text, font and alignment (`GraphicContent::key`), set
-    /// by `text_layout`.
+    /// The left and right of the block: `bounds`, widened to the width the
+    /// lines wrap at.
+    sides: [f32; 2],
+    /// Identifies the text, font, alignment and width (`GraphicContent::key`),
+    /// set by `text_layout`.
     pub(super) key: u64,
 }
 
 impl TextLayout {
-    /// Lays out `text`, one line per line break, in `font`. Text past
-    /// [`MAX_TEXT_CHARS`] or [`MAX_TEXT_LINES`] is left out. Renderers get
-    /// layouts from `text_layout`, which keeps them.
-    pub(super) fn new(text: &str, font: FontData, align: TextAlign) -> Self {
+    /// Lays out `text`, one line per line break, in `font`. With a `width`
+    /// above 0, in em, longer lines wrap and the block is that wide. Text past
+    /// [`MAX_TEXT_CHARS`], or past [`MAX_TEXT_LINES`] before they wrap, is left
+    /// out. Renderers get layouts from `text_layout`, which keeps them.
+    pub(super) fn new(text: &str, font: FontData, align: TextAlign, width: f32) -> Self {
         let empty = |font| Self {
             font,
             glyphs: Vec::new(),
             bounds: [0.0; 4],
+            sides: [0.0; 2],
             key: 0,
         };
         let Some(font_ref) = font.font_ref() else {
@@ -95,17 +100,40 @@ impl TextLayout {
 
         let shaper_data = harfrust::ShaperData::new(&font_ref);
         let shaper = shaper_data.shaper(&font_ref).build();
+        let shape = |line: &str| {
+            let mut buffer = harfrust::UnicodeBuffer::new();
+            buffer.push_str(line);
+            buffer.guess_segment_properties();
+            shaper.shape(buffer, harfrust::ShapeOptions::new())
+        };
         let truncated: String = text.chars().take(MAX_TEXT_CHARS).collect();
-        // Glyphs and advance of each line, from its own start.
-        let lines: Vec<(Vec<PlacedGlyph>, f32)> = truncated
+        let mut lines: Vec<&str> = truncated
             .split('\n')
             .take(MAX_TEXT_LINES)
+            .map(|line| line.trim_end_matches('\r'))
+            .collect();
+        if width > 0.0 {
+            lines = lines
+                .into_iter()
+                .flat_map(|line| {
+                    let shaped = shape(line);
+                    let clusters = shaped.glyph_infos().iter().zip(shaped.glyph_positions());
+                    let advances = clusters
+                        .map(|(info, position)| {
+                            let advance = position.x_advance as f32 / units_per_em;
+                            (info.cluster as usize, advance)
+                        })
+                        .collect();
+                    wrapped(line, advances, width)
+                })
+                .collect();
+        }
+        // Glyphs and advance of each line, from its own start.
+        let lines: Vec<(Vec<PlacedGlyph>, f32)> = lines
+            .into_iter()
             .enumerate()
             .map(|(index, line)| {
-                let mut buffer = harfrust::UnicodeBuffer::new();
-                buffer.push_str(line.trim_end_matches('\r'));
-                buffer.guess_segment_properties();
-                let shaped = shaper.shape(buffer, harfrust::ShapeOptions::new());
+                let shaped = shape(line);
                 let baseline = ascent + index as f32 * line_height;
                 let mut pen = 0.0f32;
                 let glyphs = shaped
@@ -128,18 +156,20 @@ impl TextLayout {
             })
             .collect();
 
-        let block_width = lines.iter().map(|(_, width)| *width).fold(0.0, f32::max);
+        let block_width = lines.iter().map(|(_, line)| *line).fold(width, f32::max);
         let line_count = lines.len().max(1) as f32;
         let mut bounds = [
-            0.0,
-            0.0,
             block_width,
+            0.0,
+            0.0,
             ascent - descent + (line_count - 1.0) * line_height,
         ];
         let glyph_metrics = font_ref.glyph_metrics(Size::unscaled(), LocationRef::default());
         let mut glyphs = Vec::new();
-        for (line, width) in lines {
+        for (line, width) in lines.into_iter().filter(|(line, _)| !line.is_empty()) {
             let start = align.line_start(width, block_width);
+            bounds[0] = bounds[0].min(start);
+            bounds[2] = bounds[2].max(start + width);
             for mut glyph in line {
                 glyph.origin[0] += start;
                 if let Some(ink) = glyph_metrics.bounds(glyph.id) {
@@ -159,11 +189,24 @@ impl TextLayout {
             font,
             glyphs,
             bounds,
+            sides: [bounds[0].min(0.0), bounds[2].max(block_width)],
             key: 0,
         }
     }
 
-    /// The block's width and height in em; zero for text without glyphs.
+    /// The width in em of the block, blank parts beside its lines included.
+    pub fn width_em(&self) -> f32 {
+        self.sides[1] - self.sides[0]
+    }
+
+    /// How far right of the block's center, in em, the center of what is drawn
+    /// lies.
+    pub fn shift_em(&self) -> f32 {
+        ((self.bounds[0] - self.sides[0]) + (self.bounds[2] - self.sides[1])) * 0.5
+    }
+
+    /// The width and height in em of what is drawn; zero for text without
+    /// glyphs.
     pub fn size_em(&self) -> [f32; 2] {
         if self.glyphs.is_empty() {
             return [0.0; 2];
@@ -174,7 +217,7 @@ impl TextLayout {
         ]
     }
 
-    /// The block's coverage with the font size `em_pixels` pixels: the block
+    /// The drawn part's coverage with the font size `em_pixels` pixels: it
     /// fills the canvas from its top left, which is
     /// `ceil(size_em() * em_pixels)` pixels in size.
     pub fn rasterize(&self, em_pixels: f32) -> Coverage {
@@ -203,6 +246,52 @@ impl TextLayout {
         }
         canvas.finish()
     }
+}
+
+/// `line` in parts at most `width` wide, without the spaces at their ends. It
+/// breaks after spaces, no-break ones apart, or within a word wider than
+/// `width`, which text written without spaces is as a whole. `advances` hold
+/// the byte a glyph's cluster starts at and the glyph's advance.
+fn wrapped(line: &str, mut advances: Vec<(usize, f32)>, width: f32) -> Vec<&str> {
+    // Right-to-left text is shaped from its end.
+    advances.sort_by_key(|(at, _)| *at);
+    advances.dedup_by(|(at, advance), (cluster, whole)| {
+        let same = at == cluster;
+        *whole += if same { *advance } else { 0.0 };
+        same
+    });
+    let breaks_after =
+        |next: &char| next.is_whitespace() && !matches!(next, '\u{a0}' | '\u{2007}' | '\u{202f}');
+    let mut parts = Vec::new();
+    // The part's start and width so far, and the same of its last word.
+    let (mut start, mut used) = (0, 0.0);
+    let (mut word, mut before_word) = (0, 0.0);
+    for (at, advance) in advances {
+        if let Some(space) = line[at..].chars().next().filter(breaks_after) {
+            used += advance;
+            (word, before_word) = (at + space.len_utf8(), used);
+            continue;
+        }
+        while used + advance > width && at > start {
+            if word > start {
+                used -= before_word;
+            } else {
+                (word, used) = (at, 0.0);
+            }
+            let part = line[start..word].trim_end();
+            // The spaces before a first word that does not fit beside them.
+            if !part.is_empty() {
+                parts.push(part);
+            }
+            (start, before_word) = (word, 0.0);
+        }
+        used += advance;
+    }
+    let last = line[start..].trim_end();
+    if !last.is_empty() || parts.is_empty() {
+        parts.push(last);
+    }
+    parts
 }
 
 /// Draws an outline, in pixels with y up from the glyph's origin, into the

@@ -15,13 +15,14 @@
 //! local adjustments) are reported as warnings instead of failing the import.
 //!
 //! Where CalibRaw's controls differ, the translation approximates: the
-//! parametric curve is folded into the RGB point curve ([`curves`]), Point
-//! Color is rescaled to CalibRaw's ranges ([`point_colors`]), lens profiles
-//! are matched on the target photo, and white balance is absolute, so named
-//! white balances use their usual temperature and tint. Calibration takes
-//! the stored slider values directly. Their ranges and directions agree;
-//! the resulting colour depends on the working primaries and the transform
-//! in [`crate::pipeline::Calibration`]. Masks are covered in [`masks`].
+//! parametric curve's regions have shapes of their own
+//! ([`crate::pipeline::ParametricCurve`]), Point Color is rescaled to
+//! CalibRaw's ranges ([`point_colors`]), lens profiles are matched on the
+//! target photo, and white balance is absolute, so named white balances use
+//! their usual temperature and tint. Calibration takes the stored slider
+//! values directly. Their ranges and directions agree; the resulting colour
+//! depends on the working primaries and the transform in
+//! [`crate::pipeline::Calibration`]. Masks are covered in [`masks`].
 //!
 //! XMP writers use the conventional `rdf` and `crs` prefixes, so elements and
 //! attributes are matched by prefix rather than by resolved namespace.
@@ -41,7 +42,7 @@ use crate::pipeline::{
 use crate::sidecar::{
     default_edit_state, is_manual_mask_kind, EditSelection, LensEditState, LensSource,
 };
-use curves::{compose, point_curve, read_points, ParametricCurve};
+use curves::{parametric_curve, point_curve, read_points};
 use document::{parse_document, split_bom, Document, Properties, Warnings};
 use point_colors::read_point_colors;
 use std::path::Path;
@@ -351,20 +352,19 @@ impl Converter<'_> {
                 .property_element(current)
                 .or_else(|| document.property_element(legacy))
         });
-        let parametric = ParametricCurve::from_properties(&self.properties, &mut self.warnings);
+        let parametric = parametric_curve(&self.properties, &mut self.warnings);
         if parametric.is_none() && elements.iter().all(Option::is_none) {
             return;
         }
         groups.set(AdjustmentGroup::ToneCurve, true);
+        exposure.parametric_curve = parametric.unwrap_or_default();
         let targets = [
             &mut exposure.tone_curve,
             &mut exposure.tone_curve_red,
             &mut exposure.tone_curve_green,
             &mut exposure.tone_curve_blue,
         ];
-        for (channel, ((element, (_, _, label)), target)) in
-            elements.iter().zip(TONE_CURVES).zip(targets).enumerate()
-        {
+        for ((element, (_, _, label)), target) in elements.iter().zip(TONE_CURVES).zip(targets) {
             let points = element.and_then(|element| {
                 read_points(
                     element,
@@ -372,11 +372,8 @@ impl Converter<'_> {
                     &mut self.warnings,
                 )
             });
-            // The parametric curve shapes the RGB curve only.
-            match (parametric.filter(|_| channel == 0), points) {
-                (Some(parametric), points) => *target = compose(&parametric, points.as_deref()),
-                (None, Some(points)) => *target = point_curve(&points, &mut self.warnings),
-                (None, None) => {}
+            if let Some(points) = points {
+                *target = point_curve(&points, &mut self.warnings);
             }
         }
     }

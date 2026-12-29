@@ -30,10 +30,6 @@ impl CalibRawApp {
         platform: Arc<dyn Platform>,
     ) -> Self {
         let caps = platform.caps();
-        // HDD mode serializes reads from folders on rotational disks.
-        if caps.has_folders() {
-            calibraw_core::serialized_reads::set_enabled(performance.hdd_mode);
-        }
         let xmp_review = if caps.xmp_reviews {
             crate::sidecar::xmp_review::XmpReviewSettings {
                 sync: performance.xmp_review_sync,
@@ -97,6 +93,10 @@ impl CalibRawApp {
         let library_preferences = crate::ui::library::LibraryPreferences {
             thumbnail_workers: performance.thumbnail_workers,
             automatic_thumbnail_workers: performance.thumbnail_workers_automatic,
+            hdd_mode: crate::ui::library::HddMode::new(
+                performance.hdd_mode_automatic,
+                performance.hdd_mode,
+            ),
             view: crate::ui::library::LibraryView {
                 thumbnail_size: performance.library_thumbnail_size,
                 square_thumbnails: performance.library_square_thumbnails,
@@ -182,6 +182,7 @@ impl CalibRawApp {
                 original_rendered_state: None,
                 original_hold: None,
                 compare_original: OriginalPictures::default(),
+                original_fade: OriginalFade::default(),
                 pending_stage: None,
                 draft_rendered: false,
                 dispatch_gate: PreviewDispatchGate::default(),
@@ -224,6 +225,7 @@ impl CalibRawApp {
                 mask_effect_mask: None,
                 effect_instances: Default::default(),
                 effect_graphics: Default::default(),
+                ai_update_prompt: false,
                 edit_packages: Default::default(),
                 tone_curve_tab: ToneCurveTab::default(),
                 copied_tone_curve: None,
@@ -379,6 +381,7 @@ impl CalibRawApp {
                 sidecar_save_error_dialog: None,
                 sidecar_recovery: None,
                 review_xmp_unsaved: None,
+                typed: false,
                 sidecar_autosave_deadline: None,
                 developed_thumbnail_check: None,
                 developed_thumbnail_pending: None,
@@ -444,7 +447,6 @@ impl CalibRawApp {
                     editors: performance.edit_in_editors.clone(),
                 },
                 discord_rich_presence: performance.discord_rich_presence,
-                hdd_mode: performance.hdd_mode,
                 xmp_review,
                 graphics_backend: performance.graphics_backend,
                 ui_design: performance.ui_design,

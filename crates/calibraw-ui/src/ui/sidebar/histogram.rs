@@ -236,14 +236,8 @@ impl Sidebar {
                 region.max.x = list.left().min(region.max.x).max(region.min.x);
             }
         }
-        // The AI update card takes the top of a narrow canvas, and the
-        // right of a wide one.
-        if let Some(card) = crate::ui::preview::ai_update_card(ctx) {
-            if card.width() > region.width() * 0.5 {
-                region.min.y = region.min.y.max(card.bottom()).min(region.max.y);
-            } else {
-                region.max.x = card.left().min(region.max.x).max(region.min.x);
-            }
+        if let Some(button) = crate::ui::preview::ai_update_button(ctx) {
+            region.max.x = button.left().min(region.max.x).max(region.min.x);
         }
         if let Some(control) = crate::ui::preview::photo_control(ctx) {
             if control.center().y < region.center().y {
@@ -253,25 +247,6 @@ impl Sidebar {
             }
         }
         Some(region)
-    }
-
-    /// Where a canvas label at the top left of `rect` starts: below the
-    /// histogram overlay while it covers that corner, and right of the mask
-    /// list while it covers the label's start.
-    pub(crate) fn canvas_label_origin(ctx: &egui::Context, rect: egui::Rect) -> egui::Pos2 {
-        let origin = rect.left_top() + egui::vec2(12.0, 12.0);
-        let origin = match Self::histogram_overlay_rect(ctx) {
-            Some(overlay)
-                if overlay.x_range().contains(origin.x) && overlay.bottom() > origin.y =>
-            {
-                egui::pos2(origin.x, overlay.bottom() + 8.0)
-            }
-            _ => origin,
-        };
-        match crate::ui::preview::mask_list_rect(ctx) {
-            Some(list) if list.contains(origin) => egui::pos2(list.right() + 12.0, origin.y),
-            _ => origin,
-        }
     }
 
     /// Where the histogram overlay shows over the top left of the preview

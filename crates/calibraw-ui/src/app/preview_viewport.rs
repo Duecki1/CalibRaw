@@ -121,7 +121,8 @@ impl CalibRawApp {
         }
         let [clipping_base, clipping_detail] = self.preview_clipping_textures(frame);
         let full_resolution = self
-            .full_resolution_texture()
+            .full_resolution_picture()
+            .map(egui::TextureHandle::id)
             .filter(|_| clipping_base.is_none());
         // While a control is dragged the reduced preview is shown in the
         // fitted one's place; the layout keeps the fitted size.
@@ -216,6 +217,9 @@ impl CalibRawApp {
 
         let detail = PreviewDetailImage::of(self, clipping_detail);
         Preview::paint_preview_image(ui, &viewport, texture_id, detail.as_ref());
+        for layer in self.advance_original_fade(ui.ctx()) {
+            Preview::paint_fade_layer(ui, &viewport, layer);
+        }
         let Some(compare) = compare else {
             Preview::show_preview_tools(ui, self, frame, &viewport);
             viewport.reveal(ui, self.preview_backdrop_color());

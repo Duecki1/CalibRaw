@@ -37,16 +37,6 @@ pub(super) fn autosave_deadline(
         })
 }
 
-/// The edit is still changing, so autosave waits: a gesture, an arrow key held
-/// on a focused control, or a text or number field being typed in. A control
-/// that only has the focus does not hold it, as sliders, and buttons used from
-/// the keyboard or a screen reader, keep the focus after the edit.
-pub(super) fn sidecar_interaction_active(ctx: &egui::Context) -> bool {
-    super::interaction::pointer_engaged(ctx)
-        || super::interaction::focused_control_stepped(ctx)
-        || ctx.text_edit_focused()
-}
-
 fn edited_preview_is_current_for_thumbnail(
     original_requested: bool,
     original_rendered_state: Option<(bool, u64)>,
@@ -331,10 +321,14 @@ impl CalibRawApp {
     }
 
     /// The save state of the open photo's current edit revision. A write of
-    /// an older revision or of another photo never makes it saved or saving.
+    /// an older revision or of another photo never makes it saved or saving. A
+    /// change that is no undo step yet is pending, whatever is written.
     pub(crate) fn save_status(&self) -> SaveStatus {
         if !self.can_save_edits() {
             return SaveStatus::Unavailable;
+        }
+        if self.persistence.history.has_pending() {
+            return SaveStatus::Pending;
         }
         let generation = self.persistence.document_generation;
         let revision = self.edit_commit_revision();
@@ -409,7 +403,7 @@ impl CalibRawApp {
             .is_some_and(|request| {
                 !request.explicit
                     && request.generation == self.persistence.document_generation
-                    && sidecar_interaction_active(&self.egui_ctx)
+                    && self.edit_in_progress(&self.egui_ctx)
             })
         {
             self.egui_ctx

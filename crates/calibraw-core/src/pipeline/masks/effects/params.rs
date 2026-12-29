@@ -1304,6 +1304,16 @@ pub mod text {
         1,
         Some("The font size, as a percentage of the frame's shorter side."),
     );
+    float_param!(
+        WIDTH,
+        "Width",
+        0.0,
+        100.0,
+        0.0,
+        0.5,
+        1,
+        Some("The width at which longer lines wrap, in font sizes. At 0 lines break only where the text does."),
+    );
     color_param!(
         COLOR,
         "Color",

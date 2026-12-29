@@ -713,6 +713,35 @@ impl Settings {
         }
     }
 
+    fn show_hdd_mode(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
+        let mut automatic = app.library.hdd_mode().automatic;
+        if moduwu_design::toggle_with_help(
+            ui,
+            &mut automatic,
+            tr(setting.label),
+            tr(setting.description),
+        )
+        .changed()
+        {
+            app.set_automatic_hdd_mode(automatic);
+        }
+
+        if !automatic {
+            ui.add_space(moduwu_design::SPACE_SM);
+            let mut enabled = app.library.hdd_mode().manual;
+            if moduwu_design::toggle_with_help(
+                ui,
+                &mut enabled,
+                tr("Optimize for hard drives"),
+                tr("Reads one photo file at a time, which is faster for libraries on spinning hard drives. Thumbnails are still decoded in parallel. Leave it off for SSDs and memory cards."),
+            )
+            .changed()
+            {
+                app.set_manual_hdd_mode(enabled);
+            }
+        }
+    }
+
     fn show_thumbnail_cache(ui: &mut Ui, app: &mut CalibRawApp, setting: &Setting) {
         block_label(ui, setting, tr(setting.description));
         let cache_size = app.thumbnail_cache_size_label();

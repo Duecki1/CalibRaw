@@ -5,7 +5,8 @@
 
 use super::*;
 use crate::app::{
-    KeptView, KeyFocus, PreviewUvRect, PreviewViewportAction, ShortcutAction, Shortcuts,
+    CropPicture, FadeLayer, KeptView, KeyFocus, PreviewUvRect, PreviewViewportAction,
+    ShortcutAction, Shortcuts,
 };
 use crate::i18n::tr;
 use crate::ui::develop_viewport::SETTLE_STIFFNESS;
@@ -532,19 +533,27 @@ pub(crate) struct PreviewDetailImage {
     source_uv: PreviewUvRect,
 }
 
-impl PreviewDetailImage {
-    /// The original of the last zoomed crop, for Compare
-    /// (`PreviewState::compare_original`).
-    pub(crate) fn original_of(app: &CalibRawApp) -> Option<Self> {
-        let crop = app.preview.compare_original.crop(app.preview.revision)?;
-        Some(Self {
+impl From<CropPicture> for PreviewDetailImage {
+    fn from(crop: CropPicture) -> Self {
+        Self {
             texture_id: crop.texture,
             texture_uv: Rect::from_min_max(
                 Pos2::new(crop.texture_uv.min[0], crop.texture_uv.min[1]),
                 Pos2::new(crop.texture_uv.max[0], crop.texture_uv.max[1]),
             ),
             source_uv: crop.source_uv,
-        })
+        }
+    }
+}
+
+impl PreviewDetailImage {
+    /// The original of the last zoomed crop, for Compare
+    /// (`PreviewState::compare_original`).
+    pub(crate) fn original_of(app: &CalibRawApp) -> Option<Self> {
+        app.preview
+            .compare_original
+            .crop(app.preview.revision)
+            .map(Self::from)
     }
 
     /// The current detail render, or `None` while it belongs to an older revision.
@@ -1330,41 +1339,57 @@ impl Preview {
             );
         }
 
-        let Some(detail) = detail else {
-            return;
-        };
-        let source_uv = detail.source_uv;
-        let detail_source_uv = [
-            source_uv.min[0],
-            source_uv.min[1],
-            source_uv.max[0],
-            source_uv.max[1],
-        ];
-        if viewport.crop_preview {
-            paint_crop_workspace_texture(
+        if let Some(detail) = detail {
+            Self::paint_picture(ui, viewport, detail);
+        }
+    }
+
+    /// Paints `layer`, a picture the canvas showed before, over the developed
+    /// image and at the same place.
+    pub(crate) fn paint_fade_layer(ui: &mut Ui, viewport: &PreviewViewport, layer: FadeLayer) {
+        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect()));
+        ui.multiply_opacity(layer.opacity);
+        let shown = Self::visible_source_uv(
+            viewport,
+            viewport.image_rect.intersect(viewport.canvas_rect),
+        );
+        // One picture over the other would hide more than the layer's opacity.
+        if !layer.crop.is_some_and(|crop| crop.source_uv.covers(shown)) {
+            let whole = PreviewDetailImage {
+                texture_id: layer.whole,
+                texture_uv: Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                source_uv: PreviewUvRect::FULL,
+            };
+            Self::paint_picture(&ui, viewport, &whole);
+        }
+        if let Some(crop) = layer.crop {
+            Self::paint_picture(&ui, viewport, &crop.into());
+        }
+    }
+
+    /// Paints `picture` where its part of the photo is.
+    fn paint_picture(ui: &Ui, viewport: &PreviewViewport, picture: &PreviewDetailImage) {
+        let PreviewUvRect { min, max } = picture.source_uv;
+        if viewport.crop_preview || viewport.final_geometry_preview {
+            paint_projected_texture(
                 ui,
-                detail.texture_id,
-                projection,
-                detail.texture_uv,
-                detail_source_uv,
-            );
-        } else if viewport.final_geometry_preview {
-            paint_final_geometry_texture(
-                ui,
-                detail.texture_id,
-                projection,
-                detail.texture_uv,
-                detail_source_uv,
+                picture.texture_id,
+                viewport
+                    .layout()
+                    .projection(viewport.geometry, viewport.lens_geometry.as_deref()),
+                picture.texture_uv,
+                [min[0], min[1], max[0], max[1]],
+                viewport.crop_preview,
             );
         } else {
-            let detail_rect = Rect::from_min_max(
-                normalized_to_screen(viewport.image_rect, source_uv.min),
-                normalized_to_screen(viewport.image_rect, source_uv.max),
+            let rect = Rect::from_min_max(
+                normalized_to_screen(viewport.image_rect, min),
+                normalized_to_screen(viewport.image_rect, max),
             );
-            painter.image(
-                detail.texture_id,
-                detail_rect,
-                detail.texture_uv,
+            ui.painter_at(viewport.canvas_rect).image(
+                picture.texture_id,
+                rect,
+                picture.texture_uv,
                 Color32::WHITE,
             );
         }
@@ -1407,12 +1432,9 @@ impl Preview {
             }
         }
 
-        paint_preview_labels(
-            &ui.painter_at(viewport.canvas_rect),
-            viewport.label_rect,
-            app.preview.original_visible(),
-            app.current_rendered_format(),
-        );
+        if app.preview.original_visible() {
+            paint_original_label(&ui.painter_at(viewport.canvas_rect), viewport.label_rect);
+        }
         // Full screen shows no tool.
         if app.preview.original_visible() || app.full_screen() {
             return;
@@ -1576,14 +1598,9 @@ pub(super) fn keyboard_zoom(
 }
 
 /// "Original" while the unedited image shows, unless the Compare chip over
-/// the photo already says so, and the rendered-format pill.
-fn paint_preview_labels(
-    painter: &egui::Painter,
-    outer_rect: Rect,
-    original_visible: bool,
-    rendered_format: Option<crate::pipeline::RenderedImageFormat>,
-) {
-    if original_visible && super::photo_control(painter.ctx()).is_none() {
+/// the photo already says so.
+fn paint_original_label(painter: &egui::Painter, outer_rect: Rect) {
+    if super::photo_control(painter.ctx()).is_none() {
         painter.text(
             outer_rect.right_top() + egui::vec2(-12.0, 12.0),
             egui::Align2::RIGHT_TOP,
@@ -1591,8 +1608,5 @@ fn paint_preview_labels(
             egui::FontId::proportional(12.0),
             Color32::WHITE,
         );
-    }
-    if let Some(format) = rendered_format {
-        paint_rendered_source_pill(painter, outer_rect, format);
     }
 }

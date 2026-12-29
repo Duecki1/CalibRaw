@@ -2,6 +2,28 @@
 
 use super::*;
 
+/// Dims what a crop cuts off.
+pub(in crate::ui::preview) const CROP_SHADE: Color32 = Color32::from_black_alpha(150);
+/// Radius of the points [`crop_handle_points`] places.
+pub(in crate::ui::preview) const CROP_POINT_RADIUS: f32 = 5.5;
+
+/// What `crop` cuts off `whole`: above, below, left and right of it. Parts
+/// may be empty.
+pub(in crate::ui::preview) fn rects_around(crop: Rect, whole: Rect) -> [Rect; 4] {
+    [
+        Rect::from_min_max(whole.min, Pos2::new(whole.right(), crop.top())),
+        Rect::from_min_max(Pos2::new(whole.left(), crop.bottom()), whole.max),
+        Rect::from_min_max(
+            Pos2::new(whole.left(), crop.top()),
+            Pos2::new(crop.left(), crop.bottom()),
+        ),
+        Rect::from_min_max(
+            Pos2::new(crop.right(), crop.top()),
+            Pos2::new(whole.right(), crop.bottom()),
+        ),
+    ]
+}
+
 pub(in crate::ui::preview) fn crop_handle_points(rect: Rect) -> [Pos2; 8] {
     [
         rect.left_top(),
@@ -75,26 +97,48 @@ pub(in crate::ui::preview) fn crop_handle_cursor(handle: CropHandle) -> egui::Cu
     }
 }
 
+/// `crop` with the edges that `handle` holds moved by `delta`.
+pub(in crate::ui::preview) fn move_crop_edges(
+    crop: [f32; 4],
+    handle: CropHandle,
+    delta: [f32; 2],
+) -> [f32; 4] {
+    let held = match handle {
+        CropHandle::Move => [true; 4],
+        CropHandle::Left => [true, false, false, false],
+        CropHandle::Top => [false, true, false, false],
+        CropHandle::Right => [false, false, true, false],
+        CropHandle::Bottom => [false, false, false, true],
+        CropHandle::TopLeft => [true, true, false, false],
+        CropHandle::TopRight => [false, true, true, false],
+        CropHandle::BottomLeft => [true, false, false, true],
+        CropHandle::BottomRight => [false, false, true, true],
+    };
+    std::array::from_fn(|edge| crop[edge] + if held[edge] { delta[edge % 2] } else { 0.0 })
+}
+
+/// `crop` with the edges that `handle` holds kept inside the image and at
+/// least `least` wide and high.
 pub(in crate::ui::preview) fn sanitize_dragged_crop(
     mut crop: [f32; 4],
     handle: CropHandle,
+    least: [f32; 2],
 ) -> [f32; 4] {
-    let min = GeometryTransform::MIN_CROP_EXTENT;
     match handle {
         CropHandle::Left | CropHandle::TopLeft | CropHandle::BottomLeft => {
-            crop[0] = crop[0].clamp(0.0, crop[2] - min);
+            crop[0] = crop[0].clamp(0.0, (crop[2] - least[0]).max(0.0));
         }
         CropHandle::Right | CropHandle::TopRight | CropHandle::BottomRight => {
-            crop[2] = crop[2].clamp(crop[0] + min, 1.0);
+            crop[2] = crop[2].clamp((crop[0] + least[0]).min(1.0), 1.0);
         }
         _ => {}
     }
     match handle {
         CropHandle::Top | CropHandle::TopLeft | CropHandle::TopRight => {
-            crop[1] = crop[1].clamp(0.0, crop[3] - min);
+            crop[1] = crop[1].clamp(0.0, (crop[3] - least[1]).max(0.0));
         }
         CropHandle::Bottom | CropHandle::BottomLeft | CropHandle::BottomRight => {
-            crop[3] = crop[3].clamp(crop[1] + min, 1.0);
+            crop[3] = crop[3].clamp((crop[1] + least[1]).min(1.0), 1.0);
         }
         _ => {}
     }

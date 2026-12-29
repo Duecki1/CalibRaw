@@ -1,0 +1,52 @@
+{
+  "edits": {
+    "masks": {
+      "global_effects": [
+        {
+          "effect": "Image",
+          "settings": {
+            "image": {
+              "additional": [
+                {
+                  "crop": [10,0,24,5],
+                  "image": "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAYAAAAMJL+VAAACtElEQVR42hXUoUvnMQDG4fUrS9fXTSt2WRUsA6MgLFqH9UBYtA67YU24NrvFZP910xX/gN893/Cp79PeEO7ON7/0W0kXutSVrnWrez3oUU961ote9aZ3fehLJ33rR2eFcPcP8O/PbyVd6FJXutat7vWgRz3pWS961Zve9aEvnfStH51tA06AE+D0N+lCl7rStW51rwc96knPetGr3vSuD33ppG/92DzbBnwCPgGfgM/zhS51pWvd6l4PetSTnvWiV73pXR/60knftn5snm0DNmADNmADNmADNmADNmADNmADNmADNmADNmADNmADNmADNmAfwAIswAIswAIswAIswAIswAIswAIswAIswAIswAIswAIswAKsA5iACZiACZiACZiACZiACZiACZiACZiACZiACZiACZiACZiAeQADMAADMAADMAADMAADMAADMAADMAADMAADMAADMAADMAADMA6gAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgA/oBNEADNEADNEADNEADNEADNEADNEADNEADNEADNEADNEADNEA7gAqogAqogAqogAqogAqogAqogAqogAqogAqogAqogAqogAqoB1AABVAABVAABVAABVAABVAABVAABVAABVAABVAABVAABVAA5QAyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIB9AAiRAAiRXkVxFchXJVSRXkVxFchXJVSRXkVxFchXJVSRXkVxFchXJVSRXkVxFAiRAOoAIiIDo7KKzi84uOrvo7KKzi84uOrvo7KKzi84uOrvo7KKzi84uOrvo7KKzi84uOrsIiAcQAMFdB3cd3HVw18FdB3cd3HVw18FdB3cd3HVw18FdB3cd3HVw18FdB3cd3HVw18FdB3cdbv4Digglejn/TjEAAAAASUVORK5CYII=",
+                  "position": [76.0,82.0],
+                  "size": 60.0
+                }
+              ],
+              "crop": [2,3,9,14],
+              "image": "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAYAAAAMJL+VAAACtElEQVR42hXUoUvnMQDG4fUrS9fXTSt2WRUsA6MgLFqH9UBYtA67YU24NrvFZP910xX/gN893/Cp79PeEO7ON7/0W0kXutSVrnWrez3oUU961ote9aZ3fehLJ33rR2eFcPcP8O/PbyVd6FJXutat7vWgRz3pWS961Zve9aEvnfStH51tA06AE+D0N+lCl7rStW51rwc96knPetGr3vSuD33ppG/92DzbBnwCPgGfgM/zhS51pWvd6l4PetSTnvWiV73pXR/60knftn5snm0DNmADNmADNmADNmADNmADNmADNmADNmADNmADNmADNmADNmAfwAIswAIswAIswAIswAIswAIswAIswAIswAIswAIswAIswAKsA5iACZiACZiACZiACZiACZiACZiACZiACZiACZiACZiACZiAeQADMAADMAADMAADMAADMAADMAADMAADMAADMAADMAADMAADMA6gAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgAzqgA/oBNEADNEADNEADNEADNEADNEADNEADNEADNEADNEADNEADNEA7gAqogAqogAqogAqogAqogAqogAqogAqogAqogAqogAqogAqoB1AABVAABVAABVAABVAABVAABVAABVAABVAABVAABVAABVAA5QAyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIAMyIB9AAiRAAiRXkVxFchXJVSRXkVxFchXJVSRXkVxFchXJVSRXkVxFchXJVSRXkVxFAiRAOoAIiIDo7KKzi84uOrvo7KKzi84uOrvo7KKzi84uOrvo7KKzi84uOrvo7KKzi84uOrsIiAcQAMFdB3cd3HVw18FdB3cd3HVw18FdB3cd3HVw18FdB3cd3HVw18FdB3cd3HVw18FdB3cdbv4Digglejn/TjEAAAAASUVORK5CYII=",
+              "position": [78.0,30.0],
+              "rotation": 12.0,
+              "size": 45.0
+            }
+          }
+        },
+        {
+          "effect": "Text",
+          "settings": {
+            "text": {
+              "additional": [
+                {
+                  "align": "right",
+                  "color": [1.0,0.85,0.2],
+                  "position": [52.0,60.0],
+                  "rotation": -10.0,
+                  "size": 10.0,
+                  "text": "Unbreakablewords  break",
+                  "width": 4.0
+                }
+              ],
+              "align": "center",
+              "font": "noto-sans-bold",
+              "position": [27.0,40.0],
+              "size": 8.0,
+              "text": "Longer lines wrap at the width of their block.\n\nThis one is kept.",
+              "width": 7.0
+            }
+          }
+        }
+      ]
+    }
+  }
+}

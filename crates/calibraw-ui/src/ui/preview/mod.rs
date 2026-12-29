@@ -2,7 +2,6 @@ use crate::app::{
     CalibRawApp, CropDragState, CropHandle, MaskDragState, MaskOverlayBlink, OverlayRasterKey,
     SidebarTab, StraightenDragState,
 };
-use crate::i18n::tr_fmt;
 use crate::pipeline::{
     BrushMode, ExportFrame, GeometryMapping, GeometryTransform, Homography, LensGeometryMap,
     MaskCombineMode, MaskGeometry, MaskKind, RetouchStroke,
@@ -101,6 +100,7 @@ fn show_centered_preview_message(
 mod canvas;
 mod compare;
 mod handles;
+pub(crate) mod image_crop_dialog;
 mod interaction;
 mod overlays;
 mod scroll_source;
@@ -202,25 +202,25 @@ pub(crate) fn mask_list_rect(ctx: &egui::Context) -> Option<Rect> {
     ctx.data(|data| data.get_temp(mask_list_rect_id()))
 }
 
-fn ai_update_card_id() -> egui::Id {
-    egui::Id::new("develop-ai-update-card-rect")
+fn ai_update_button_id() -> egui::Id {
+    egui::Id::new("develop-ai-update-button-rect")
 }
 
-/// Remembers where the AI update card shows over the photo, or that it
+/// Remembers where the AI update button shows over the photo, or that it
 /// does not; call it each frame the preview is laid out.
-pub(crate) fn remember_ai_update_card(ctx: &egui::Context, rect: Option<Rect>) {
+pub(crate) fn remember_ai_update_button(ctx: &egui::Context, rect: Option<Rect>) {
     ctx.data_mut(|data| {
         if let Some(rect) = rect {
-            data.insert_temp(ai_update_card_id(), rect);
+            data.insert_temp(ai_update_button_id(), rect);
         } else {
-            data.remove::<Rect>(ai_update_card_id());
+            data.remove::<Rect>(ai_update_button_id());
         }
     });
 }
 
-/// The AI update card over the photo, as last placed.
-pub(crate) fn ai_update_card(ctx: &egui::Context) -> Option<Rect> {
-    ctx.data(|data| data.get_temp(ai_update_card_id()))
+/// The AI update button over the photo, as last placed.
+pub(crate) fn ai_update_button(ctx: &egui::Context) -> Option<Rect> {
+    ctx.data(|data| data.get_temp(ai_update_button_id()))
 }
 
 fn tool_pill_id() -> egui::Id {
@@ -249,7 +249,7 @@ pub(super) fn photo_control_contains(ctx: &egui::Context, point: Pos2) -> bool {
     [
         photo_control(ctx),
         mask_list_rect(ctx),
-        ai_update_card(ctx),
+        ai_update_button(ctx),
         tool_pill(ctx),
     ]
     .into_iter()
@@ -320,24 +320,4 @@ impl PreviewLayout {
             self.source_height,
         )
     }
-}
-
-/// Marks the canvas while a rendered JPEG or PNG is open, so it is never
-/// mistaken for a RAW with its wider editing latitude.
-fn paint_rendered_source_pill(
-    painter: &egui::Painter,
-    canvas: Rect,
-    format: crate::pipeline::RenderedImageFormat,
-) {
-    let text = painter.layout_no_wrap(
-        tr_fmt("Editing {label}", &[("label", &format.label())]),
-        egui::FontId::proportional(11.5),
-        Color32::WHITE,
-    );
-    let pill = Rect::from_min_size(
-        crate::ui::sidebar::Sidebar::canvas_label_origin(painter.ctx(), canvas),
-        text.size() + egui::vec2(16.0, 8.0),
-    );
-    painter.rect_filled(pill, 6.0, Color32::from_black_alpha(150));
-    painter.galley(pill.center() - text.size() * 0.5, text, Color32::WHITE);
 }

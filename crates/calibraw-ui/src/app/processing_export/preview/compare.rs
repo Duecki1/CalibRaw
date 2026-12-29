@@ -95,8 +95,9 @@ struct OriginalCrop {
     texture_uv_rect: PreviewUvRect,
 }
 
-/// The original of part of the photo, painted over the whole one.
-pub(crate) struct OriginalCropPicture {
+/// A picture of part of the photo, painted over that of the whole one.
+#[derive(Clone, Copy)]
+pub(crate) struct CropPicture {
     pub(crate) texture: egui::TextureId,
     pub(crate) texture_uv: PreviewUvRect,
     pub(crate) source_uv: PreviewUvRect,
@@ -114,11 +115,11 @@ impl OriginalPictures {
 
     /// The original of the last zoomed crop of the source of `revision`. It
     /// stays correct for its part of the photo while the view moves on.
-    pub(crate) fn crop(&self, revision: u64) -> Option<OriginalCropPicture> {
+    pub(crate) fn crop(&self, revision: u64) -> Option<CropPicture> {
         self.crop
             .as_ref()
             .filter(|(crop, _)| crop.key.revision == revision)
-            .map(|(crop, texture)| OriginalCropPicture {
+            .map(|(crop, texture)| CropPicture {
                 texture: texture.texture(),
                 texture_uv: crop.texture_uv_rect,
                 source_uv: crop.uv_rect,
@@ -249,7 +250,7 @@ impl CalibRawApp {
         .with_vignette_geometry(self.develop.geometry);
         let mut edit = self.whole_fitted_job(&masks, raw, Arc::clone(full_raw));
         let delegated = self.delegate_preview_render(device, &edit.params, Batch::Fitted);
-        let picture = self.original_picture([gpu.width, gpu.height], render_state);
+        let picture = self.new_picture([gpu.width, gpu.height], render_state);
         let (capture, rendered) = OriginalCapture::new(params, picture);
         if delegated {
             edit.masks = DirtyMasks::take(&mut self.masks.dirty_layers, &masks, raw);
@@ -274,14 +275,15 @@ impl CalibRawApp {
         else {
             return;
         };
-        let picture = self.original_picture(crop.key.size, render_state);
+        let picture = self.new_picture(crop.key.size, render_state);
         let (capture, rendered) = OriginalCapture::new(params, picture);
         self.preview.detail_pending_stage = Some(ProcessingStage::Raw);
         self.render_crop_pending_now(frame, capture);
         self.preview.compare_original.crop_due = Some((crop, rendered));
     }
 
-    fn original_picture(
+    /// A texture to keep what a graph shows in.
+    pub(super) fn new_picture(
         &self,
         size: [u32; 2],
         render_state: &eframe::egui_wgpu::RenderState,

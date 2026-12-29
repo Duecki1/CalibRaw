@@ -153,10 +153,14 @@ impl CalibRawApp {
                 self.close_tour();
             } else if moduwu_design::dismiss_menu_sheet(ui.ctx()) {
                 // Back left a menu's submenu page, or closed the menu.
-            } else if self.library.dismiss_adjustment_dialog()
+            } else if self.library.dismiss_selection_dialog()
                 || self.android_foreground_task_active()
             {
                 ui.ctx().request_repaint();
+            } else if std::mem::take(&mut self.develop_ui.ai_update_prompt)
+                || self.develop_ui.effect_graphics.crop.take().is_some()
+            {
+                // Back closed the dialog.
             } else if self.ui.guide.tour_open() {
                 // After the dialogs, which the tutorial waits behind.
                 self.close_tour();
@@ -327,7 +331,9 @@ impl CalibRawApp {
         self.render_fitted_exposure();
         if !self.preview.fitted_rendering() {
             self.advance_preview_detail(frame);
-            self.sync_original_preview(frame);
+            if self.sync_original_preview(frame) {
+                return;
+            }
             self.sync_compare_original(frame);
         }
         self.poll_compare_reference();
@@ -380,6 +386,7 @@ impl CalibRawApp {
         self.show_missing_lens_profile_dialog(ctx);
         self.show_runtime_restart_dialog(ctx);
         crate::ui::manual_lens_dialog::show(ctx, self);
+        crate::ui::preview::image_crop_dialog::show(ctx, self);
         crate::ui::presets::show_dialogs(ctx, self);
         crate::ui::snapshots::show_dialog(ctx, self);
         self.show_error_dialog(ctx);
@@ -411,7 +418,7 @@ impl CalibRawApp {
 
     /// Records edit history and saves sidecars and developed thumbnails.
     fn sync_persistence(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        let edit_interaction_active = sidecar_interaction_active(ctx);
+        let edit_interaction_active = self.edit_in_progress(ctx);
         self.observe_edit_history(ctx);
         self.schedule_sidecar_autosave(ctx, edit_interaction_active);
         self.poll_sidecar_save();
@@ -469,6 +476,7 @@ impl eframe::App for CalibRawApp {
         self.poll_workers(frame);
         watch.end_part("results of workers");
         crate::ui::keyboard_focus::begin_frame(ui.ctx());
+        self.follow_typing(ui.ctx());
         self.handle_keyboard_shortcuts(ui.ctx(), frame);
         self.settle_brush_adjust(ui.ctx());
         // Before any view draws, which reads what it turns on.

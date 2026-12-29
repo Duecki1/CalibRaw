@@ -4,9 +4,8 @@
 
 use anyhow::{Context, Result};
 use calibraw_core::color_math::srgb_decode;
-use calibraw_core::pipeline::graphics::GraphicImage;
+use calibraw_core::pipeline::graphics::{ImagePixels, ImageView};
 use std::ops::Range;
-use std::sync::Arc;
 
 /// A source sample and its weight in one output sample.
 #[derive(Clone, Copy, Debug)]
@@ -85,12 +84,10 @@ fn lanczos3(value: f64) -> f64 {
     (pi_value.sin() / pi_value) * ((pi_value / 3.0).sin() / (pi_value / 3.0))
 }
 
-/// A [`GraphicImage`] resampled to another size, a row at a time, so no
+/// An [`ImageView`] resampled to another size, a row at a time, so no
 /// resampled copy need be held: Lanczos-3 in premultiplied linear sRGB.
 pub(crate) struct ImageResampler {
-    /// The source pixels: sRGB-encoded RGBA8 with straight alpha.
-    rgba: Arc<[u8]>,
-    source_width: usize,
+    source: ImagePixels,
     /// Source columns and rows for each output column and row.
     columns: Vec<Vec<SampleWeight>>,
     rows: Vec<Vec<SampleWeight>>,
@@ -101,11 +98,9 @@ pub(crate) struct ImageResampler {
 impl ImageResampler {
     /// `image` resampled to `width` × `height` pixels. Decodes the image if it
     /// was not yet drawn.
-    pub(crate) fn new(image: &GraphicImage, width: u32, height: u32) -> Result<Self> {
-        let rgba = image.rgba().context("decode the image")?;
+    pub(crate) fn new(image: &ImageView, width: u32, height: u32) -> Result<Self> {
         Ok(Self {
-            rgba,
-            source_width: image.width() as usize,
+            source: image.pixels().context("decode the image")?,
             columns: build_lanczos_contributions(image.width(), width)?,
             rows: build_lanczos_contributions(image.height(), height)?,
             linear: std::array::from_fn(|code| srgb_decode(code as f32 / 255.0)),
@@ -150,11 +145,9 @@ impl ImageResampler {
 
         // Vertical pass over the source columns the visible part reads, in
         // premultiplied linear sRGB.
-        let source_stride = self.source_width * 4;
         let mut vertical = vec![[0.0f32; 4]; source_last - source_first + 1];
         for sample in weights {
-            let start = sample.index as usize * source_stride;
-            let source_row = &self.rgba[start..start + source_stride];
+            let source_row = self.source.row(sample.index as usize);
             let pixels = source_row[source_first * 4..(source_last + 1) * 4].chunks_exact(4);
             for (sum, pixel) in vertical.iter_mut().zip(pixels) {
                 let alpha = f32::from(pixel[3]) / 255.0 * sample.weight;

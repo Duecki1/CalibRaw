@@ -157,7 +157,7 @@ fn show_instance(
     let mut position = spec.position;
     if moduwu_design::double_tapped(&response) {
         position = [spec.specs[0].default, spec.specs[1].default];
-    } else if let Some(moved) = drag_to(ui, &response, id, placement) {
+    } else if let Some(moved) = drag_to(ui, &response, placement) {
         position = spec.clamp(frames.position_at(spec.frame, moved));
     } else {
         let steps = arrow_steps(ui, &response);

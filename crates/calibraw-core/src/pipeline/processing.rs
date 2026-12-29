@@ -154,6 +154,7 @@ impl RawStageControls {
             vibrance: _,
             treatment: _,
             brightness: _,
+            parametric_curve: _,
             tone_curve: _,
             tone_curve_response: _,
             tone_curve_red: _,

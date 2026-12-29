@@ -31,10 +31,6 @@ const EDIT_HISTORY_LIMIT: usize = if crate::platform::PlatformCaps::CURRENT.cons
     256
 };
 
-fn edit_history_interaction_active(ctx: &egui::Context) -> bool {
-    super::interaction::pointer_engaged(ctx) || super::interaction::focused_control_stepped(ctx)
-}
-
 #[derive(Clone, Debug, PartialEq)]
 struct LensEditState {
     enabled: bool,
@@ -543,20 +539,20 @@ impl EditHistory {
         self.advance(next, raw);
     }
 
-    pub(super) fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
-            || self.interaction_pending
+    /// Whether the edit changed since the current state, which saves write.
+    pub(super) fn has_pending(&self) -> bool {
+        self.interaction_pending
             || self.mask_interaction_pending
             || self.change_observed
             || self.mask_change_observed
     }
 
+    pub(super) fn can_undo(&self) -> bool {
+        !self.undo.is_empty() || self.has_pending()
+    }
+
     pub(super) fn can_redo(&self) -> bool {
-        !self.interaction_pending
-            && !self.mask_interaction_pending
-            && !self.change_observed
-            && !self.mask_change_observed
-            && !self.redo.is_empty()
+        !self.redo.is_empty() && !self.has_pending()
     }
 
     fn undo(
@@ -735,7 +731,7 @@ impl CalibRawApp {
         let now = ctx.input(|input| input.time);
         // A range mask made just now is one step with the source it waits for, and an
         // object prompt with its mask. An AI update makes the masks of earlier prompts.
-        let interaction_active = edit_history_interaction_active(ctx)
+        let interaction_active = self.edit_in_progress(ctx)
             || self.preview.brush_adjust.holds_history(now)
             || self.ranges_wait_for_mask_source()
             || (self.ai.update.is_none() && self.object_waits_for_mask());
@@ -837,13 +833,14 @@ impl CalibRawApp {
         }
         use crate::app::ShortcutAction;
         // Only an enabled action takes its press, as before shortcuts could
-        // be changed.
+        // be changed. A focused field, whose own undo would bring back what
+        // was undone here, gets none.
         let actions: Vec<ShortcutAction> = [
             (ShortcutAction::Redo, AppAction::RedoEdit),
             (ShortcutAction::Undo, AppAction::UndoEdit),
         ]
         .into_iter()
-        .filter(|(_, action)| self.action_enabled(*action))
+        .filter(|(_, action)| self.action_enabled(*action) || ctx.text_edit_focused())
         .map(|(shortcut, _)| shortcut)
         .collect();
         let shortcuts = &self.preferences.shortcuts;

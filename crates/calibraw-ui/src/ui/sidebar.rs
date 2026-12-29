@@ -108,6 +108,7 @@ mod inpainting;
 mod look_lut;
 mod masks;
 mod navigation;
+mod parametric_curve;
 mod photo_rows;
 mod portrait_fill;
 pub(in crate::ui) mod single_open_cards;

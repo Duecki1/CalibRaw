@@ -1,23 +1,23 @@
 //! Text's card: the blocks, then the selected block's text, font, alignment,
-//! size, colour, opacity and rotation. Blocks are placed and sized with their
-//! frames on the canvas too.
+//! size, width, rotation, colour, opacity and blend mode. Blocks are placed
+//! and sized with their frames on the canvas too.
 
 use super::instances::{instance_row, InstanceSelection, TEXT_BLOCKS};
-use super::{effect_card, effect_color, float_param_angle, float_param_slider};
-use crate::app::{GraphicPick, GraphicPickKind};
+use super::{blend_choice, effect_card, effect_color, float_param_angle, float_param_slider};
+use crate::app::{GraphicPickKind, GraphicRequest};
 use crate::i18n::tr;
 use crate::pipeline::graphics::{fonts, FontId, TextAlign, MAX_TEXT_CHARS, MAX_TEXT_LINES};
 use crate::pipeline::{effect_params::text, MaskEffect, TextBlock, TextEffectSettings};
 use eframe::egui::{self, Ui};
 
-/// The card. Import font asks through `pick`.
+/// The card. Import font asks through `request`.
 pub(crate) fn show(
     ui: &mut Ui,
     settings: &mut TextEffectSettings,
     enabled: &mut bool,
     remove: &mut bool,
     mut selection: InstanceSelection<'_>,
-    pick: &mut Option<GraphicPick>,
+    request: &mut Option<(usize, GraphicRequest)>,
 ) -> bool {
     effect_card(
         ui,
@@ -40,10 +40,8 @@ pub(crate) fn show(
                     .push_id(instance, |ui| {
                         let (changed, import) = block_controls(ui, block);
                         if import {
-                            *pick = Some(GraphicPick {
-                                instance,
-                                kind: GraphicPickKind::Font,
-                            });
+                            *request =
+                                Some((instance, GraphicRequest::Pick(GraphicPickKind::Font)));
                         }
                         changed
                     })
@@ -56,6 +54,7 @@ pub(crate) fn show(
 
 /// The block's controls, and whether Import font was chosen.
 fn block_controls(ui: &mut Ui, block: &mut TextBlock) -> (bool, bool) {
+    ui.add_space(moduwu_design::SPACE_SM);
     let mut changed = text_field(ui, &mut block.text);
     let (font_changed, import) = font_choice(ui, "text-font", &mut block.font, true);
     changed |= font_changed;
@@ -72,9 +71,11 @@ fn block_controls(ui: &mut Ui, block: &mut TextBlock) -> (bool, bool) {
     }
     ui.add_space(moduwu_design::SPACE_SM);
     changed |= float_param_slider(ui, &mut block.size, text::SIZE);
+    changed |= float_param_slider(ui, &mut block.width, text::WIDTH);
+    changed |= float_param_angle(ui, &mut block.rotation, text::ROTATION);
     changed |= effect_color(ui, "text-color-picker", &mut block.color, text::COLOR);
     changed |= float_param_slider(ui, &mut block.opacity, text::OPACITY);
-    changed |= float_param_angle(ui, &mut block.rotation, text::ROTATION);
+    changed |= blend_choice(ui, "text-blend", &mut block.blend);
     (changed, import)
 }
 
@@ -86,6 +87,10 @@ pub(in crate::ui::sidebar) fn text_field(ui: &mut Ui, value: &mut String) -> boo
         egui::TextEdit::multiline(value)
             .char_limit(MAX_TEXT_CHARS)
             .desired_rows(2)
+            .margin(egui::Margin::symmetric(
+                moduwu_design::SPACE_SM as i8,
+                moduwu_design::SPACE_XS as i8,
+            ))
             .desired_width(f32::INFINITY)
             .hint_text(tr("Text")),
     );

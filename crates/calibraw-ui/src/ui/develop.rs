@@ -202,7 +202,7 @@ impl Develop {
         match pressed {
             Some(ShortcutAction::ToggleClipping) => {
                 let state = &mut app.preview.clipping;
-                let show = !(state.shadows || state.highlights);
+                let show = !state.enabled();
                 state.shadows = show;
                 state.highlights = show;
             }

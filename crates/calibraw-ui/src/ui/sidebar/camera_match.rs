@@ -7,6 +7,7 @@ use super::*;
 use crate::app::{CameraMatchCard, MatchSource, CAMERA_MATCH_CARD_TITLE};
 use crate::i18n::tr;
 use crate::pipeline::camera_look::CameraLook;
+use crate::pipeline::graphics::ImageView;
 use crate::ui::components::graphic_thumbnail::image_choice;
 
 /// What the Camera match card asks for.
@@ -53,9 +54,12 @@ impl Sidebar {
                 }
                 ui.add_space(moduwu_design::SPACE_SM);
                 if card.source == MatchSource::CustomImage {
-                    let picture = card.image.as_ref().map(|image| image.picture());
+                    let picture = card
+                        .image
+                        .as_ref()
+                        .map(|image| ImageView::new(image.picture().clone(), None));
                     // The size of the kept copy is not the chosen file's.
-                    if image_choice(ui, picture, false) {
+                    if image_choice(ui, picture.as_ref(), |_, _| {}) {
                         action = Some(CameraMatchAction::ChooseImage);
                     }
                     if card.image_offered && card.image.is_some() {
