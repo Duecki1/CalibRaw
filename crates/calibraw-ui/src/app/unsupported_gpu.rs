@@ -95,14 +95,14 @@ fn unsupported_driver_message(adapter: &wgpu::AdapterInfo) -> String {
     let mut message = tr_fmt(
         "CalibRaw needs a {api} graphics driver. The only driver found is {offered} on {adapter}, which CalibRaw cannot process photos with.",
         &[
-            ("api", &crate::platform::PROCESSING_GRAPHICS_API),
+            ("api", &tr(crate::platform::PROCESSING_GRAPHICS_API)),
             ("offered", &offered),
             ("adapter", &adapter.name),
         ],
     );
     if let Some(hint) = crate::platform::PROCESSING_DRIVER_INSTALL_HINT {
         message.push(' ');
-        message.push_str(hint);
+        message.push_str(tr(hint));
     }
     message
 }

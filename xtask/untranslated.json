@@ -1,0 +1,121 @@
+[
+  {
+    "reason": "Names of products, models, formats, color spaces, licenses and hardware",
+    "texts": [
+      "Adobe RGB (1998)",
+      "Big-LaMa",
+      "CPU",
+      "CalibRaw",
+      "CalibRaw {}",
+      "Discord Rich Presence",
+      "Display P3",
+      "FLUX 1024",
+      "FLUX 512",
+      "GNU GPL v3 or later",
+      "GPU",
+      "Greycard Best",
+      "Greycard Fast",
+      "JPEG",
+      "PNG",
+      "ProPhoto RGB",
+      "Rec. 2020",
+      "WebGPU"
+    ]
+  },
+  {
+    "reason": "The copyright notice, and the clipboard label Android gives the legal notices",
+    "texts": [
+      "CalibRaw legal notices",
+      "Copyright (C) 2026 Duecki and CalibRaw contributors"
+    ]
+  },
+  {
+    "reason": "The address of a link, not its text",
+    "texts": [
+      "{PROJECT_REPOSITORY}/releases"
+    ]
+  },
+  {
+    "reason": "Stored ids and placeholder names that are the same in every language",
+    "texts": [
+      "FocalLength",
+      "MouseBack",
+      "MouseForward",
+      "ShutterSpeed"
+    ]
+  },
+  {
+    "reason": "Labels of processing modes the interface does not offer",
+    "texts": [
+      "Dual demosaic (robust)",
+      "Frequency-domain chroma",
+      "Per channel",
+      "RGB ratio",
+      "Reference (RCD / Markesteijn 3-pass)"
+    ]
+  },
+  {
+    "reason": "Written to the diagnostics log, or names a part of the program for debugging",
+    "texts": [
+      "AI denoise is running",
+      "AI sessions (current):\n",
+      "CalibRaw presented-frame report",
+      "CalibRaw wgpu device",
+      "Edit replay renders its stills through the export: {reason:#}"
+    ]
+  },
+  {
+    "reason": "Error details for logs, other processes or a translated message that quotes them",
+    "texts": [
+      "AI denoise cancelled",
+      "CalibRaw has no action {action_name:?}",
+      "CalibRaw is closing",
+      "Chinese font cache lock failed: {error}",
+      "The trash is not available on Android",
+      "The trash is not available on iOS"
+    ]
+  },
+  {
+    "reason": "Shown when a catalog cannot be read, so there is no translation to show",
+    "texts": [
+      "The {} translation could not be read, so English is shown: {}"
+    ]
+  },
+  {
+    "reason": "Replay videos are English: their bitmap font has only the letters it uses",
+    "texts": [
+      "A fast, GPU-accelerated open source RAW editor."
+    ]
+  },
+  {
+    "reason": "Discord shows the activity to other people, whatever language the user chose",
+    "texts": [
+      "Browsing Photos",
+      "Editing a Picture",
+      "Get CalibRaw"
+    ]
+  },
+  {
+    "reason": "Known gap: no item of the macOS menu bar is translated; the check sees only these two",
+    "texts": [
+      "Bring All to Front",
+      "Enter Full Screen"
+    ]
+  },
+  {
+    "reason": "Known gap: the errors of the iOS backend, which is low priority",
+    "texts": [
+      "A photo import is already in progress",
+      "Could not present the iOS share sheet",
+      "Could not start export publishing: {error}",
+      "Could not start photo import: {error}",
+      "Export path is not UTF-8",
+      "Import staging must be an owned temporary directory",
+      "Invalid Photos save response: {error}",
+      "Invalid document picker response: {error}",
+      "Invalid import staging directory",
+      "Photos did not save the export",
+      "The selected file has an invalid name"
+    ]
+  }
+]

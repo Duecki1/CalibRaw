@@ -384,8 +384,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             sidecar_needs_rewrite = true;
             append_notice(
                 &mut sidecar_warning,
-                "The saved camera profile was not found or did not match this camera; \
-                 automatic profile selection was used instead.",
+                tr("The saved camera profile was not found or did not match this camera; automatic profile selection was used instead."),
             );
         }
 

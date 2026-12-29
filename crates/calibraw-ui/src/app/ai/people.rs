@@ -807,8 +807,7 @@ impl CalibRawApp {
                     MaskGeometry::Person { anchors, .. } if !anchors.is_empty()
                 ) {
                     error = Some(
-                        "No one was found in this photo for a people mask; it keeps its last \
-                         result."
+                        tr("No one was found in this photo for a people mask; it keeps its last result.")
                             .to_owned(),
                     );
                 } else {

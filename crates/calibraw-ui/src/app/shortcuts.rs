@@ -725,10 +725,10 @@ impl SideButton {
         }
     }
 
-    const fn label(self) -> &'static str {
+    fn label(self) -> &'static str {
         match self {
-            Self::Back => "Mouse Back",
-            Self::Forward => "Mouse Forward",
+            Self::Back => tr("Mouse Back"),
+            Self::Forward => tr("Mouse Forward"),
         }
     }
 }

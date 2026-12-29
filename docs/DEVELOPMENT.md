@@ -81,6 +81,7 @@ cargo xtask jni-contract
 cargo xtask ui-lint
 cargo xtask migrations
 cargo xtask file-types
+cargo xtask translations
 cargo deny check
 ```
 
@@ -117,6 +118,27 @@ cargo deny check
   generated `packaging/windows/file-associations.iss`. An extension added to
   either list fails until its entry in `xtask/src/file_types.rs` says which
   type it registers as; `--update` then rewrites the packaging files.
+- `cargo xtask translations` finds interface text that some language would show
+  in English. It fails when
+  - the catalogs in `crates/calibraw-ui/locales/` do not all translate the same
+    texts with the same placeholders, or a sentence is copied into one instead
+    of translated;
+  - a literal passed to `tr` or `tr_fmt` is in no catalog, or a label, title or
+    description that `tr` reads from a field, function or constant (of
+    `calibraw-core` and `calibraw-ai` too);
+  - `calibraw-ui` gives a literal without `tr` to a `moduwu_design` control or
+    an egui call that draws it;
+  - a sentence of `calibraw-ui` (three words or more, starting with a capital)
+    is in no catalog, outside logs and error details.
+
+  It reads names, not types. It does not see a short label that reaches the
+  screen through a variable, array or own function, a translated text passed on
+  without `tr`, a sentence that starts with a placeholder or in lower case,
+  errors of other crates, or the Android app's Java code. A new constructor
+  that takes text by position goes in `TEXT_ARGUMENTS` in
+  `xtask/src/translations.rs`. Text that stays English on purpose is listed in
+  `xtask/untranslated.json` with its reason; entries that no longer match
+  anything fail too.
 - `layout_contract_tests` in `calibraw-gpu` compare Rust uniform/storage
   structs, buffer bindings and shared constants with the WGSL modules the
   production `ShaderManager` composes. They need no GPU.
@@ -822,7 +844,8 @@ canvases, mask cards, and colour controls in their existing components.
   The English text is the key: each other language maps it to a translation in
   `crates/calibraw-ui/locales/<code>.json`, and a missing entry shows in
   English. Keep a sentence in one key with named placeholders, and add its
-  translations in the same change. Ids, serialized names, log messages and
+  translations in the same change; `cargo xtask translations` fails without
+  them. Ids, serialized names, log messages and
   text from Moduwu or other crates are not translated.
 - Names saved with an edit are chosen once, when the thing is made: new masks,
   components and copies are named in the interface's language (`mask_names`)

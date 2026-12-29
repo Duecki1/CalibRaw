@@ -394,8 +394,8 @@ impl CalibRawApp {
         if self.ui.desktop_picker_receiver.is_some() {
             return;
         }
-        let mut dialog =
-            crate::platform::FileDialog::new().set_title("Select the ONNX Runtime shared library");
+        let mut dialog = crate::platform::FileDialog::new()
+            .set_title(tr("Select the ONNX Runtime shared library"));
         if let Some(parent) = self
             .ai
             .manual_runtime

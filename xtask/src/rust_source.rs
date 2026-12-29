@@ -74,6 +74,26 @@ impl RustSource {
         &self.structural
     }
 
+    /// Every string literal outside comments: the offset of its opening quote
+    /// and its value.
+    pub(crate) fn string_literals(&self) -> Vec<(usize, String)> {
+        let mut literals = Vec::new();
+        // Quotes inside literals and comments are blank in the structural
+        // view, so the ones left open and close a string in turn.
+        let mut quotes = self.structural.match_indices('"').map(|(offset, _)| offset);
+        while let (Some(open), Some(close)) = (quotes.next(), quotes.next()) {
+            let content = &self.text[open + 1..close];
+            let raw = self.structural[..open].trim_end_matches('#').ends_with('r');
+            let value = if raw {
+                content.to_owned()
+            } else {
+                unescape(content)
+            };
+            literals.push((open, value));
+        }
+        literals
+    }
+
     pub(crate) fn line_count(&self) -> usize {
         if self.text.is_empty() {
             0
@@ -444,6 +464,49 @@ fn skip_whitespace(bytes: &[u8], mut index: usize) -> usize {
         index += 1;
     }
     index
+}
+
+/// The value of a string literal's `content`, by the escapes of the Rust
+/// reference: <https://doc.rust-lang.org/reference/expressions/literal-expr.html#escapes>.
+fn unescape(content: &str) -> String {
+    let mut value = String::with_capacity(content.len());
+    let mut rest = content.chars().peekable();
+    while let Some(character) = rest.next() {
+        if character != '\\' {
+            value.push(character);
+            continue;
+        }
+        let escaped = match rest.next() {
+            Some('n') => Some('\n'),
+            Some('r') => Some('\r'),
+            Some('t') => Some('\t'),
+            Some('0') => Some('\0'),
+            Some('x') => code_point(&rest.by_ref().take(2).collect::<String>()),
+            Some('u') => code_point(
+                &rest
+                    .by_ref()
+                    .take_while(|character| *character != '}')
+                    .filter(|character| !matches!(character, '{' | '_'))
+                    .collect::<String>(),
+            ),
+            Some('\n' | '\r') => {
+                while rest
+                    .next_if(|c| matches!(c, ' ' | '\n' | '\r' | '\t'))
+                    .is_some()
+                {}
+                None
+            }
+            other => other,
+        };
+        value.extend(escaped);
+    }
+    value
+}
+
+fn code_point(hexadecimal: &str) -> Option<char> {
+    u32::from_str_radix(hexadecimal, 16)
+        .ok()
+        .and_then(char::from_u32)
 }
 
 fn is_identifier_byte(byte: u8) -> bool {
