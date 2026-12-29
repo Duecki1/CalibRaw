@@ -37,6 +37,7 @@ use crate::pipeline::{
 };
 use crate::platform::PlatformCaps;
 use crate::sidecar::{ColorLabel, PhotoFile, PhotoFlag, PhotoReview, SidecarTarget};
+use crate::ui::develop_viewport::SheetSize;
 use crate::ui::photo_flight::Thumbnail;
 use crate::ui::tile_map::{TileMap, TileStage};
 use eframe::egui_wgpu::{RenderState, Renderer, RendererOptions, ScreenDescriptor, SurfaceConfig};
@@ -313,6 +314,9 @@ enum Setup {
     /// widget and the slider in one frame, where egui's debug checks catch
     /// ids two of them share.
     MaskBrushRail,
+    /// Phones: a brush was just added to a mask of a photo zoomed in, so the
+    /// tall sheet folded. A stroke where the sheet was paints.
+    MaskNewBrush,
     /// Three edits, the last undone, listed in the History panel.
     EditHistory,
     /// The same below two snapshots.
@@ -388,7 +392,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 105] = [
+const CASES: [Case; 106] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -707,6 +711,11 @@ const CASES: [Case; 105] = [
         ..case("mask-brush-rail", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::MaskNewBrush,
+        ..case("mask-new-brush", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
         document: Document::VerticalEdited,
         setup: Setup::MaskCurve,
         ..case("mask-curve", AppTab::Develop, SidebarTab::Masks)
@@ -945,9 +954,10 @@ impl Case {
                 Setup::CompareOn | Setup::MaskCurve | Setup::MaskDetail | Setup::MaskBrush => {
                     caps.is_mobile()
                 }
-                // Only an upright touch layout has the rail; a sideways phone or
-                // tablet keeps the brush settings in its side sheet.
-                Setup::MaskBrushRail => caps.is_mobile() && size[0] < size[1],
+                // Only an upright touch layout has the rail and a sheet that
+                // folds; a sideways phone or tablet keeps the brush settings in
+                // its side sheet.
+                Setup::MaskBrushRail | Setup::MaskNewBrush => caps.is_mobile() && size[0] < size[1],
                 Setup::MaskPicker
                 | Setup::LensBrand
                 | Setup::LutFolder
@@ -1485,9 +1495,11 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 // And the Camera match case with its card.
                 let before_camera_match =
                     (case.setup == Setup::CameraMatchImage).then(|| context.memory(Clone::clone));
-                // The popup of a mask kind may scroll Portrait's sheet.
-                let before_mask_popup = (case.setup == Setup::MasksEmpty
-                    && matches!(case.guide, Guide::Popup { .. }))
+                // The popup of a mask kind may scroll Portrait's sheet, and a new
+                // component scrolls the mask strip.
+                let before_mask_scroll = (case.setup == Setup::MaskNewBrush
+                    || case.setup == Setup::MasksEmpty
+                        && matches!(case.guide, Guide::Popup { .. }))
                 .then(|| context.memory(Clone::clone));
                 match case.setup {
                     Setup::Adjustment(AdjustmentSection::ColorMixer) => {
@@ -1816,6 +1828,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             .expect("populated review document has a brush");
                         app.masks.stack.select_component(mask, component);
                     }
+                    Setup::MaskNewBrush => {
+                        app.set_develop_sheet_size(SheetSize::Custom(0.6));
+                        app.preview.zoom = 5.0;
+                    }
                     Setup::ExportFrame => {
                         app.apply_frame_action(crate::app::FrameAction::Configure(
                             crate::app::FrameConfig {
@@ -1987,7 +2003,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     | Setup::LightRays
                     | Setup::Graphic(_)
                     | Setup::GlowShape => SETTLE_FRAMES + 5,
-                    Setup::MaskBrush | Setup::MaskStroke => SETTLE_FRAMES + 3,
+                    Setup::MaskBrush | Setup::MaskStroke | Setup::MaskNewBrush => SETTLE_FRAMES + 3,
                     Setup::CropTurn => SETTLE_FRAMES + 8,
                     Setup::MaskBrushRail => SETTLE_FRAMES + 7,
                     // The drag, its release and the 0.15 s settle.
@@ -2305,11 +2321,36 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 pointer_button(start, true),
                             ]
                         }
-                        (Setup::MaskBrush | Setup::MaskStroke, 3) => {
+                        // Not before the interface size applies: the sheet folds
+                        // only in the Portrait layout.
+                        (Setup::MaskNewBrush, 1) => {
+                            let actions = MaskStripActions {
+                                command: Some(MaskStripCommand::AddComponent(
+                                    MaskKind::Brush,
+                                    MaskCombineMode::Subtract,
+                                )),
+                                ..Default::default()
+                            };
+                            app.apply_mask_strip_actions(&context, &frame, actions);
+                            // Its blink follows the wall clock.
+                            app.masks.overlay_blink = None;
+                            Vec::new()
+                        }
+                        (Setup::MaskNewBrush, 2) => {
+                            let exposed = crate::ui::preview::exposed_canvas(&context)
+                                .expect("visible canvas");
+                            let start = exposed.center_bottom() - egui::vec2(0.0, 60.0);
+                            drag_start = Some(start);
+                            vec![
+                                egui::Event::PointerMoved(start),
+                                pointer_button(start, true),
+                            ]
+                        }
+                        (Setup::MaskBrush | Setup::MaskStroke | Setup::MaskNewBrush, 3) => {
                             let end = drag_start.expect("brush press") + egui::vec2(24.0, 12.0);
                             vec![egui::Event::PointerMoved(end)]
                         }
-                        (Setup::MaskBrush, 4) => {
+                        (Setup::MaskBrush | Setup::MaskNewBrush, 4) => {
                             let end = drag_start.expect("brush press") + egui::vec2(24.0, 12.0);
                             vec![pointer_button(end, false), egui::Event::PointerGone]
                         }
@@ -2654,6 +2695,13 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             "{name}: refresh thumbnails after release"
                         );
                     }
+                    if case.setup == Setup::MaskNewBrush && settle_frame == settle_frames - 1 {
+                        let brush = app.masks.stack.selected_component();
+                        assert!(
+                            brush.is_some_and(|brush| brush.geometry.is_initialized()),
+                            "{name}: a stroke low on the photo paints"
+                        );
+                    }
                     // The drag reached the handle and moved the list.
                     if case.setup == Setup::MaskListMoved && settle_frame == settle_frames - 1 {
                         assert_eq!(
@@ -2747,6 +2795,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 if case.setup == Setup::LightRays {
                     app.masks.stack.masks[1].effect_components.pop();
                 }
+                if case.setup == Setup::MaskNewBrush {
+                    app.masks.stack = documents[case.document as usize].masks.clone();
+                    app.masks.stop_awaiting_draw();
+                    app.reset_edit_history();
+                    app.set_develop_sheet_size(SheetSize::Auto);
+                    app.preview.zoom = 1.0;
+                    app.preview.center = [0.5, 0.5];
+                }
                 if case.setup == Setup::RetouchStrokes {
                     app.install_remove_edits(Arc::default());
                     app.inpaint.picking_strokes = false;
@@ -2770,7 +2826,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     app.reset_edit_history();
                     context.memory_mut(|current| *current = memory);
                 }
-                if let Some(memory) = before_mask_popup {
+                if let Some(memory) = before_mask_scroll {
                     context.memory_mut(|current| *current = memory);
                 }
                 app.develop_ui.side_panel_tab = crate::app::SidePanelTab::History;

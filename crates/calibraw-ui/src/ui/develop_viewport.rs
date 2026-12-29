@@ -504,6 +504,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     } else {
         PhotoArea {
             fit: photo,
+            open: photo.union(exposed),
             reach: if photo_is_touched(&context, app) {
                 exposed
             } else {
