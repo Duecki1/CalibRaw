@@ -55,7 +55,7 @@
 @group(0) @binding(88) var scene_normals_tex: texture_2d<f32>;
 // Linear filtering, clamped at the edges.
 @group(0) @binding(89) var scene_bake_sampler: sampler;
-// The working image: one mip level read, another written (mips: B6).
+// The working image, read or written.
 @group(0) @binding(90) var scene_working_tex: texture_2d<f32>;
 @group(0) @binding(91) var scene_working_out: texture_storage_2d<rgba16float, write>;
 // The bake array's layers, each read or written through its own view, so a
@@ -108,18 +108,6 @@ fn scene_focus_blur(z: f32) -> f32 {
     return (fit.x * abs(1.0 / z - fit.y) + fit.z) * short;
 }
 
-// The lens blur's deviation at frame depth `z`, in working texels, as
-// `scene_focus_blur` gives it, for passes that read the uniform's copy of the
-// fit.
-fn scene_lens_blur(z: f32) -> f32 {
-    let fit = scene_bake.focus_fit;
-    if fit.w == 0.0 {
-        return 0.0;
-    }
-    let short = f32(min(scene_bake.size.x, scene_bake.size.y));
-    return (fit.x * abs(1.0 / z - fit.y) + fit.z) * short;
-}
-
 // 1 / z of the farthest surface: depth bins span [this, 1].
 fn scene_focus_farthest_inverse() -> f32 {
     return 1.0 / scene_bake_frame_depth(1.0);
@@ -131,16 +119,8 @@ struct SceneBakeUniforms {
     // The sky probability's size (xy) and the normals' size (zw).
     input_size: vec4<u32>,
     camera: Camera::SceneCamera,
-    // The ground plane (B8, scene/ground.rs) in the camera frame at relief
-    // scale 1: its unit normal facing up (xyz) and offset w, with n · X = w
-    // for its points X.
-    ground_plane: vec4<f32>,
-    // The horizon of that plane: image points p, in shorter edges from the
-    // image centre, with x · p.x + y · p.y + z = 0; w is 1 when the photo
-    // shows a ground, else 0 and the rest unset.
-    ground_horizon: vec4<f32>,
     // The lens blur's fit (`SceneFocus.fit`), copied here after B7 so that
-    // effects, which bind no lens blur buffer, read it (`scene_lens_blur`).
+    // Lens Blur, which binds no lens blur buffer, reads it (defocus.wgsl).
     focus_fit: vec4<f32>,
     // Bit 0 of flags.x: `scene_normals_tex` stores octahedral coordinates
     // rather than legacy camera-space xy.

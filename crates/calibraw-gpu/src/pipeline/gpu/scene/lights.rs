@@ -961,14 +961,6 @@ impl SceneBake {
             .map(|lights| lights.visibility.clone())
     }
 
-    /// The shadow cubes, once the light bake exists (geometry.wgsl
-    /// `scene_point_visibility`).
-    pub(in crate::pipeline::gpu) fn cubes_texture(&self) -> Option<wgpu::Texture> {
-        self.lock_lights()
-            .as_ref()
-            .map(|lights| lights.cubes.clone())
-    }
-
     /// The lights' uniform, once the light bake exists.
     pub(in crate::pipeline::gpu) fn lights_uniforms(&self) -> Option<wgpu::Buffer> {
         self.lock_lights()
@@ -996,7 +988,7 @@ struct BakeViews {
 impl SceneBake {
     fn light_bake_views(&self) -> BakeViews {
         BakeViews {
-            working: self.working_view(0),
+            working: self.working_view.clone(),
             geometry: self.layer_view(super::bake::GEOMETRY),
             coverage: self.layer_view(super::bake::COVERAGE),
             normals: self.layer_view(super::bake::NORMALS),

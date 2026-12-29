@@ -323,6 +323,7 @@ impl RawGpuPipeline {
             unrendered: Mutex::default(),
             tone_build: BuildRevision::new(),
             inherited_tone: std::sync::atomic::AtomicU64::new(0),
+            inherited_inputs: Mutex::default(),
             highlight_finish_pass,
             passes,
             raw_texture: surfaces.raw_texture,

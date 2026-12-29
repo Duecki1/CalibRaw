@@ -102,11 +102,10 @@
 //!   `depth_range_scale` for masks saved through schema 15, and the selection
 //!   map they use (`SceneDepth::selection_map`, `pipeline/scene_depth.rs`).
 //! - Legacy XY-encoded `SceneNormals` (`SceneNormalEncoding::LegacyXy`,
-//!   `pipeline/masks/primitives.rs`) and its shader/ground/bake compatibility
+//!   `pipeline/masks/primitives.rs`) and its shader and bake compatibility
 //!   branches (`calibraw-gpu`: `shaders/scene/bake_common.wgsl`,
-//!   `pipeline/gpu/scene/ground.rs`, `pipeline/gpu/scene/mod.rs`), kept so old
-//!   edits render as before until the user refreshes their scene depth
-//!   (`scene_depth_model`).
+//!   `pipeline/gpu/scene/mod.rs`), kept so old edits render as before until
+//!   the user refreshes their scene depth (`scene_depth_model`).
 //! - The rendering of bright and out-of-gamut colours in edits saved by v1.6.1
 //!   and earlier (`SceneRendering::HuePreserving`, `pipeline/sigmoid.rs`), set
 //!   by `scene_rendering`, and the shader functions that render it, chosen by

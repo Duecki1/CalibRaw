@@ -217,9 +217,27 @@ impl CalibRawApp {
         if !delegated && !self.edit_programs_ready(&params, &detail.raw) {
             return;
         }
-        if delegated && self.preview.pending_stage.is_some() {
-            // The crop would have the full frame build what it lacks here;
-            // the fitted preview's own render builds it on its worker.
+        let fitted_follows =
+            self.preview.pending_stage.is_some() && !self.defer_background_preview_processing();
+        if fitted_follows
+            && params.needs_defocus_map()
+            && self.preview.fitted_tone_is_current()
+            && !self.crop_is_outdated()
+        {
+            // The crop shares the Lens Blur map the fitted preview builds anew
+            // in its output stage. Two crops need not wait for it: one that
+            // does not show the fitted preview's last render yet, or edits in
+            // quick succession would hold it back until the last of them; and
+            // one whose edit moves the tone statistics, which takes the map of
+            // the navigation proxy, rendered with the edit, and renders again
+            // with the fitted preview's statistics.
+            return;
+        }
+        if self.preview.pending_stage.is_some() && (delegated || fitted_follows) {
+            // The fitted preview's own render builds what the full frame lacks,
+            // on its worker where it has one. The crop would have the maps
+            // built on this thread, and would render without a scene bake,
+            // which only that render allocates.
             let lacking = self
                 .preview
                 .full_frame()
@@ -344,6 +362,7 @@ impl CalibRawApp {
         {
             return;
         }
+        self.refresh_outdated_crop();
         self.report_unrendered_effects();
         // Every preview reads the highlight model of the edited exposure from
         // the source's cache, and would measure or fit it here on a miss. Asked
@@ -491,8 +510,30 @@ impl CalibRawApp {
         // Full-frame tone statistics supersede the temporary statistics
         // used by a zoomed crop, so finish that small downstream refresh too.
         if zoomed && !self.preview.fitted_rendering() {
+            self.refresh_outdated_crop();
             self.drain_zoomed_processing(frame);
         }
+    }
+
+    /// Has the crop render again if the fitted preview, with every edit
+    /// rendered, has since built what the crop shares with it: after a drag
+    /// the fitted preview waited for, or when the crop took it from the
+    /// navigation proxy while a worker had the fitted graph.
+    fn refresh_outdated_crop(&mut self) {
+        if self.preview.pending_stage.is_none() && self.crop_is_outdated() {
+            self.queue_crop_refresh(ProcessingStage::Output);
+        }
+    }
+
+    /// Whether the fitted preview has built what the crop shares with it since
+    /// the crop last took it. False while a worker has either graph.
+    fn crop_is_outdated(&self) -> bool {
+        self.preview
+            .detail
+            .as_ref()
+            .and_then(|detail| detail.pipeline.gpu())
+            .zip(self.preview.pipeline())
+            .is_some_and(|(crop, fitted)| crop.shows_outdated_inputs_of(fitted))
     }
 
     fn drain_zoomed_processing(&mut self, frame: &eframe::Frame) {
@@ -652,14 +693,6 @@ impl CalibRawApp {
             // Once full-frame statistics are ready, replace the temporary
             // navigation statistics in the crop without repeating RAW processing.
             self.queue_crop_refresh(ProcessingStage::Tone);
-        }
-        if (stage == ProcessingStage::Output || delegated)
-            && preview_masks.has_active(MaskEffect::StyledGlow)
-        {
-            // The crop shares the Glow map this render rebuilt; a crop
-            // rendered before it, during a drag the fitted preview waited
-            // for, renders again with it.
-            self.queue_crop_refresh(ProcessingStage::Output);
         }
         self.preview.pending_stage = if delegated {
             None

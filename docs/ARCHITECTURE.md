@@ -739,7 +739,7 @@ reduced crop takes them from it. There is one reduced graph at a time,
 built from the sharp preview's source (the fitted proxy, or the crop's raw);
 it counts against the same GPU budget and is dropped when that source changes,
 when an export starts, or when the GPU is no longer slow.
-Where renders go to a worker (`delegate_preview_render`), a render job owns its graph until its GPU work completes. The UI displays a copy of the last result, accepts further edits and polls the result channel. Replacing the document drops the receiver, so a late job cannot publish into another photo. A crop takes maps and the scene bake from the full frame: when the fitted graph still has to build them (`RawGpuPipeline::holds_shared_inputs`), the crop's edit waits for the fitted render, which builds them on its worker.
+Where renders go to a worker (`delegate_preview_render`), a render job owns its graph until its GPU work completes. The UI displays a copy of the last result, accepts further edits and polls the result channel. Replacing the document drops the receiver, so a late job cannot publish into another photo. A crop takes maps and the scene bake from the full frame: when the fitted graph still has to build them (`RawGpuPipeline::holds_shared_inputs`), the crop's edit waits for the fitted render, which builds them on its worker. On the UI thread it waits as well, unless the fitted preview waits for the end of a drag. The fitted render also builds the Glow and Lens Blur maps anew, so a crop with a Glow, or with a Lens Blur wide enough to read its map, waits for it too. A crop with Lens Blur alone does not wait while an edit moves the tone statistics, which it follows with the navigation proxy's map, nor while it has yet to show the fitted preview's last render, so that under a stream of edits the two take turns. A new crop whose RAW stage finishes while a worker has the fitted graph takes the proxy's statistics, and renders from its Tone stage again once the graph is back (`continue_detail_render`). A crop that rendered before the fitted preview, during a drag or with the proxy's maps, renders its Output stage again once the fitted preview has rendered every edit, and only if that built something the crop shares (`RawGpuPipeline::shows_outdated_inputs_of`, `refresh_outdated_crop`).
 
 The fitted preview graph is built with mask layers for its masks plus spare layers in steps of four (`fitted_pipeline_options`, `preview_mask_layer_capacity`), not every layer the editor allows; one with fewer layers than masks is rebuilt (`fitted_mask_capacity_stale`) and keeps showing its last frame until then. On Android the fitted and zoomed graphs are sized against shares of the RAM-scaled working-set limit that remain after an export tile and the navigation graph (`MobilePreviewRole`, `bounded_mobile_preview_edge`); a Preview graph accounts only for its RGBA8 readback, since RGBA32F readbacks need `ProcessingQuality::High`. Where the platform allows (`PlatformCaps::full_resolution_preview`), an idle editor renders the whole photo from the native RAW on a worker thread with its own graph and shows the scaled result (`app/full_resolution.rs`) in place of the fitted texture while the fitted output is unchanged.
 Each mask effect is described once, in the effect registry of `calibraw-core`
@@ -755,22 +755,21 @@ Relight shades the scene's surfaces through the scene bake
 Every mask effect and the scene it reads compile into one module
 (`creative_effects.wgsl` with `mask_effects/`), and every effect pass binds the same
 scene, so an effect may read any of it whichever pass it runs in. An effect names what
-it reads in its registry row (`scene: [Geometry, LightBake, AirLight, Image]`), and
+it reads in its registry row (`scene: [Geometry, LightBake, AirLight]`), and
 `GpuParams::needs_*` build only that:
 
 - **The scene bake** (`calibraw-gpu/src/pipeline/gpu/scene/`, `shaders/scene/bake_*.wgsl`)
   holds, once per depth result and unedited scene, up to two surfaces per pixel (depth,
   normal, colour and how much the near one covers; the photo says which surface a pixel
-  shows, and only depth that agrees with a surface is spread over it) and the working image with a mip
-  chain, in the full-image frame at the working size, so every crop and export tile reads
+  shows, and only depth that agrees with a surface is spread over it) and the working image,
+  in the full-image frame at the working size, so every crop and export tile reads
   the same values. The preview or export pipeline that renders the whole image owns it,
-  filling its working image itself; views of part of it share it. Without a depth result
-  it holds the working image alone. `geometry.wgsl` is how effects read it:
-  `scene_pixel` gives the two surfaces, `scene_split` and `scene_blend` shade each on
-  its own, `scene_image` reads the photo with a footprint, `scene_trace` follows a ray
-  through the visible surfaces and `scene_ground_*` give the ground plane fitted to the
-  photo. The camera (`camera.wgsl`) maps the depth model's disparity to distance and
-  defines the control depth sliders use. Depth Range masks select on the same scale,
+  filling its working image itself; views of part of it share it. A pipeline whose
+  parameters hold no depth result keeps its bake but binds effects to an empty one, so
+  they see no geometry. `geometry.wgsl` is how effects read it: `scene_pixel` gives the
+  two surfaces, `scene_split` and `scene_blend` shade each on its own. The camera
+  (`camera.wgsl`) maps the depth model's disparity to distance and defines the control
+  depth sliders use. Depth Range masks select on the same scale,
   derived on the CPU (`SceneDepth::selection_map`), except those saved before schema
   16, which keep selecting in disparity (`DepthRangeScale`).
 - **The light bake** (`scene/lights.rs`, `lights_common.wgsl`) holds a shadow cube per

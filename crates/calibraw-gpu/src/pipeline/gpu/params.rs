@@ -1345,8 +1345,9 @@ impl GpuParams {
     }
 
     /// Whether a Lens Blur reaches the bins of its full-image map, which an
-    /// export then builds in a prepass.
-    pub(super) fn needs_defocus_map(&self) -> bool {
+    /// export then builds in a prepass and a view of part of the image shares
+    /// with the full frame.
+    pub fn needs_defocus_map(&self) -> bool {
         let (width, height) = (
             self.camera.full_width.max(1),
             self.camera.full_height.max(1),
@@ -1485,9 +1486,9 @@ impl GpuParams {
                 .any(|mask| mask.applies(MaskEffect::Adjustment) && mask.adjust_2[3].abs() > 1e-7)
     }
 
-    /// Whether an active effect reads the scene bake's geometry
+    /// Whether an active effect reads the scene bake
     /// ([`MaskData::scene_needs`]), which needs a depth result.
-    pub(super) fn needs_scene_geometry(&self) -> bool {
+    pub(super) fn needs_scene_bake(&self) -> bool {
         self.depth_result.is_some()
             && (self.needs_scene_emission()
                 || self
@@ -1497,16 +1498,10 @@ impl GpuParams {
                     .any(|needs| needs.geometry))
     }
 
-    /// Whether an active effect reads the scene bake, which it does only for
-    /// its geometry.
-    pub(super) fn needs_scene_bake(&self) -> bool {
-        self.needs_scene_geometry()
-    }
-
     /// Whether an active effect reads the light bake and a light casts
     /// shadows into it.
     pub(super) fn needs_light_bake(&self) -> bool {
-        self.needs_scene_geometry()
+        self.needs_scene_bake()
             && self
                 .mask_slots()
                 .iter()

@@ -327,7 +327,7 @@ its controls as `<NAME>_<LANE>_LANE`, generated from its lanes (`effect_wgsl.rs`
 reads the photo and the scene through `effect_api.wgsl` and `medium.wgsl`. What an
 effect needs already exists in the scene (`scene_*.wgsl`), so do not sample or upsample
 it again: when the API lacks it, add a function to `effect_api.wgsl` that reads it. An
-effect that shades the scene's surfaces or needs its camera or ground, as Relight does, reads the scene bake through `scene/geometry.wgsl` (`scene_pixel`,
+effect that shades the scene's surfaces or needs its camera, as Relight does, reads the scene bake through `scene/geometry.wgsl` (`scene_pixel`,
 `scene_split`, `scene_blend`) and `scene_lights.wgsl` directly. An effect that lights the
 scene from an area of the image (particles, glowing props) writes into the scene
 emission grid instead: it gives its radiance at a full-image point from full-image

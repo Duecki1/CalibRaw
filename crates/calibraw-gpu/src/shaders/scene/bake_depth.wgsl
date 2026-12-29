@@ -8,8 +8,7 @@
 // SCENE_SKY_BAND_RADIUS: rows into the scratch buffer, then columns. Edges
 // clamp.
 
-// The working image's level 0: each texel's mean colour. Alpha holds nothing
-// at level 0 (the mips' alpha is B6's, bake_mips.wgsl).
+// The working image: each texel's mean colour. Alpha holds nothing.
 @compute @workgroup_size(8, 8, 1)
 fn resolve_scene_working_image(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     let gid = Common::dispatch_id(dispatch_gid);

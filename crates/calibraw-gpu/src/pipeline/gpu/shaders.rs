@@ -195,7 +195,6 @@ pub(super) const SCENE_BAKE_DEPTH: ShaderSource = wgsl!("scene/bake_depth.wgsl")
 pub(super) const SCENE_BAKE_FOCUS: ShaderSource = wgsl!("scene/bake_focus.wgsl");
 pub(super) const SCENE_BAKE_COVERAGE: ShaderSource = wgsl!("scene/bake_coverage.wgsl");
 pub(super) const SCENE_BAKE_LAYERS: ShaderSource = wgsl!("scene/bake_layers.wgsl");
-pub(super) const SCENE_BAKE_MIPS: ShaderSource = wgsl!("scene/bake_mips.wgsl");
 /// The light bake's passes (pipeline/gpu/scene/lights.rs).
 pub(super) const SCENE_SHADOW_RASTER: ShaderSource = wgsl!("scene/shadow_raster.wgsl");
 pub(super) const SCENE_VISIBILITY: ShaderSource = wgsl!("scene/visibility.wgsl");
@@ -411,7 +410,7 @@ pub(super) const SCENE_BAKE_ACCUMULATE_ENTRY: EntryShader = entry(
 /// pipeline (scene/bake.rs, geometry_resample.rs, output_finish.rs) but are
 /// validated with the rest.
 #[cfg(test)]
-pub(super) const ALL_ENTRY_SHADERS: [EntryShader; 32] = [
+pub(super) const ALL_ENTRY_SHADERS: [EntryShader; 31] = [
     HIGHLIGHTS_ENTRY,
     BAYER_RCD_P1_ENTRY,
     BAYER_RCD_P2_ENTRY,
@@ -440,7 +439,6 @@ pub(super) const ALL_ENTRY_SHADERS: [EntryShader; 32] = [
     entry("scene bake lens blur", SCENE_BAKE_FOCUS, false, None),
     entry("scene bake coverage", SCENE_BAKE_COVERAGE, false, None),
     entry("scene bake layers", SCENE_BAKE_LAYERS, false, None),
-    entry("scene bake mips", SCENE_BAKE_MIPS, false, None),
     entry("scene shadow raster", SCENE_SHADOW_RASTER, false, None),
     entry("scene visibility", SCENE_VISIBILITY, false, None),
     entry("scene air light", SCENE_AIR_LIGHT, false, None),
@@ -448,7 +446,7 @@ pub(super) const ALL_ENTRY_SHADERS: [EntryShader; 32] = [
 
 /// The shaders whose entry points the processing pipeline and the scene bake
 /// (scene/program.rs) dispatch through `WorkEncoder` (work.rs).
-const WORK_SHADERS: [ShaderSource; 27] = [
+const WORK_SHADERS: [ShaderSource; 26] = [
     HIGHLIGHTS,
     BAYER_RCD_P1,
     BAYER_RCD_P2,
@@ -472,7 +470,6 @@ const WORK_SHADERS: [ShaderSource; 27] = [
     SCENE_BAKE_FOCUS,
     SCENE_BAKE_COVERAGE,
     SCENE_BAKE_LAYERS,
-    SCENE_BAKE_MIPS,
     SCENE_SHADOW_RASTER,
     SCENE_VISIBILITY,
     SCENE_AIR_LIGHT,

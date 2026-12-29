@@ -93,9 +93,8 @@ pub struct SceneNeeds {
     /// Depth, coverage, and each surface's normal and colour; read only while
     /// scene depth is present.
     pub geometry: bool,
-    /// The light bake's shadow cubes and each surface's visibility of the
-    /// lights that cast shadows (calibraw-gpu `scene::lights`); with the
-    /// geometry.
+    /// The light bake: each surface's visibility of the lights that cast
+    /// shadows (calibraw-gpu `scene::lights`); with the geometry.
     pub light_bake: bool,
     /// The shadowed share of each light along every view ray (the air
     /// light); with the light bake.

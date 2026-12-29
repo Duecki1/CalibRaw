@@ -429,7 +429,12 @@ struct BoundInputs<'a> {
     scene_emission: &'a SceneEmissionInputs,
     look_lut: &'a LookLutInputs,
     graphics: &'a GraphicsAtlasTexture,
+    /// What effects read: the placeholder without a depth result.
     scene_bake: SceneBakeBindings<'a>,
+    /// What the working-image accumulation fills: the bake whenever there is
+    /// one, as a view with a depth result may have a whole image without one
+    /// fill it.
+    scene_accumulation: SceneAccumulationBindings<'a>,
     air_light: &'a AirLightInputs,
     styled_glow: &'a StyledGlowInputs,
     defocus: &'a DefocusInputs,
@@ -502,33 +507,36 @@ impl AirLightInputs {
     }
 }
 
-/// What passes bind of the scene bake: the scratch buffer and uniforms the
-/// working-image accumulation writes, and the bake's layers, its working image
-/// and the light bake that effects read (scene/geometry.wgsl).
+/// What the working-image accumulation binds of the scene bake: the scratch
+/// buffer it adds to and the uniforms.
 #[derive(Clone, Copy)]
-pub(super) struct SceneBakeBindings<'a> {
+pub(super) struct SceneAccumulationBindings<'a> {
     pub(super) scratch: &'a wgpu::Buffer,
     pub(super) uniforms: &'a wgpu::Buffer,
+}
+
+/// What effects bind of the scene bake: its uniforms and layers, its working
+/// image and the light bake (scene/geometry.wgsl).
+#[derive(Clone, Copy)]
+pub(super) struct SceneBakeBindings<'a> {
+    pub(super) uniforms: &'a wgpu::Buffer,
     pub(super) layers: &'a wgpu::TextureView,
-    /// The working image with its mip chain.
+    /// The working image.
     pub(super) working: &'a wgpu::TextureView,
     pub(super) lights: &'a SceneLightBindings,
 }
 
-/// What effects read of the light bake: each surface's visibility, the shadow
-/// cubes with the lights' uniform (for points in the air) and the sampler
-/// that compares with them.
+/// What effects read of the light bake: each surface's visibility and the
+/// lights' uniform.
 pub(super) struct SceneLightBindings {
     visibility: wgpu::TextureView,
-    cubes: wgpu::TextureView,
     uniforms: wgpu::Buffer,
-    compare: wgpu::Sampler,
 }
 
 impl SceneLightBindings {
     /// The light bake's, or placeholders while it does not exist, which no
     /// light reads (the lights' uniform is zero).
-    fn new(device: &wgpu::Device, bake: Option<&SceneBake>, compare: &wgpu::Sampler) -> Self {
+    fn new(device: &wgpu::Device, bake: Option<&SceneBake>) -> Self {
         let view = |texture: wgpu::Texture, label: &str| {
             texture.create_view(&wgpu::TextureViewDescriptor {
                 label: Some(label),
@@ -536,42 +544,24 @@ impl SceneLightBindings {
                 ..Default::default()
             })
         };
-        let placeholder = |format, usage, label: &str| {
-            view(
-                create_processing_texture(
-                    device,
-                    wgpu::Extent3d {
-                        width: 1,
-                        height: 1,
-                        depth_or_array_layers: 2,
-                    },
-                    format,
-                    usage,
-                    label,
-                ),
-                label,
-            )
-        };
         Self {
             visibility: bake
                 .and_then(SceneBake::visibility_texture)
                 .map(|texture| view(texture, "calibraw scene visibility"))
                 .unwrap_or_else(|| {
-                    placeholder(
+                    const LABEL: &str = "calibraw scene visibility placeholder";
+                    let texture = create_processing_texture(
+                        device,
+                        wgpu::Extent3d {
+                            width: 1,
+                            height: 1,
+                            depth_or_array_layers: 2,
+                        },
                         wgpu::TextureFormat::Rgba8Unorm,
                         wgpu::TextureUsages::TEXTURE_BINDING,
-                        "calibraw scene visibility placeholder",
-                    )
-                }),
-            cubes: bake
-                .and_then(SceneBake::cubes_texture)
-                .map(|texture| view(texture, "calibraw scene shadow cubes"))
-                .unwrap_or_else(|| {
-                    placeholder(
-                        wgpu::TextureFormat::Depth32Float,
-                        wgpu::TextureUsages::TEXTURE_BINDING,
-                        "calibraw scene shadow cubes placeholder",
-                    )
+                        LABEL,
+                    );
+                    view(texture, LABEL)
                 }),
             uniforms: bake
                 .and_then(SceneBake::lights_uniforms)
@@ -583,14 +573,14 @@ impl SceneLightBindings {
                         wgpu::BufferUsages::UNIFORM,
                     )
                 }),
-            compare: compare.clone(),
         }
     }
 }
 
-/// Bound for the scene bake until it exists. Never read: the accumulation runs
-/// only for an allocated bake, and effects read the bake only when its
-/// uniforms hold a working size, which these leave at zero.
+/// Bound for the scene bake until it exists, and for what effects read of it
+/// while there is no depth result. Never read: the accumulation runs only for
+/// an allocated bake, and effects read the bake only when its uniforms hold a
+/// depth result's size, which these leave at zero.
 struct PlaceholderSceneBake {
     scratch: wgpu::Buffer,
     uniforms: wgpu::Buffer,
@@ -600,7 +590,7 @@ struct PlaceholderSceneBake {
 }
 
 impl PlaceholderSceneBake {
-    fn new(device: &wgpu::Device, compare: &wgpu::Sampler) -> Self {
+    fn new(device: &wgpu::Device) -> Self {
         let layers = create_processing_texture(
             device,
             wgpu::Extent3d {
@@ -643,34 +633,25 @@ impl PlaceholderSceneBake {
                 "calibraw scene working image placeholder",
             )
             .create_view(&wgpu::TextureViewDescriptor::default()),
-            lights: SceneLightBindings::new(device, None, compare),
+            lights: SceneLightBindings::new(device, None),
+        }
+    }
+
+    fn accumulation_bindings(&self) -> SceneAccumulationBindings<'_> {
+        SceneAccumulationBindings {
+            scratch: &self.scratch,
+            uniforms: &self.uniforms,
         }
     }
 
     fn bindings(&self) -> SceneBakeBindings<'_> {
         SceneBakeBindings {
-            scratch: &self.scratch,
             uniforms: &self.uniforms,
             layers: &self.layers,
             working: &self.working,
             lights: &self.lights,
         }
     }
-}
-
-/// The sampler that compares a depth with a shadow cube's: 1 where the
-/// reference is at least the stored depth, filtered linearly.
-fn scene_compare_sampler(device: &wgpu::Device) -> wgpu::Sampler {
-    device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some("calibraw scene shadow compare (effects)"),
-        address_mode_u: wgpu::AddressMode::ClampToEdge,
-        address_mode_v: wgpu::AddressMode::ClampToEdge,
-        address_mode_w: wgpu::AddressMode::ClampToEdge,
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
-        compare: Some(wgpu::CompareFunction::GreaterEqual),
-        ..Default::default()
-    })
 }
 
 impl InputBindingSources {
@@ -739,8 +720,6 @@ impl InputBindingSources {
                     texture_binding(83, &inputs.scene_emission.light_view),
                     buffer_binding(85, inputs.scene_bake.uniforms),
                     buffer_binding(104, &inputs.scene_bake.lights.uniforms),
-                    texture_binding(105, &inputs.scene_bake.lights.cubes),
-                    sampler_binding(106, &inputs.scene_bake.lights.compare),
                     texture_binding(112, &inputs.scene_bake.lights.visibility),
                     texture_binding(113, inputs.scene_bake.layers),
                     texture_binding(117, inputs.scene_bake.working),
@@ -955,8 +934,8 @@ impl InputBindingSources {
                     buffer_binding(0, &self.camera_uniforms),
                     texture_binding(11, &self.scene),
                     buffer_binding(20, &self.profile),
-                    buffer_binding(84, inputs.scene_bake.scratch),
-                    buffer_binding(85, inputs.scene_bake.uniforms),
+                    buffer_binding(84, inputs.scene_accumulation.scratch),
+                    buffer_binding(85, inputs.scene_accumulation.uniforms),
                 ],
             ),
             styled_glow: inputs.styled_glow.bind_groups(
@@ -990,6 +969,10 @@ struct Allocated {
     /// This pipeline's scene bake, or the whole image's that a view of part
     /// of it shares.
     scene_bake: Option<Arc<SceneBake>>,
+    /// Whether the parameters uploaded last hold a depth result. Without one
+    /// effects must not see the geometry of an earlier one, which the bake
+    /// keeps for the views that share it and for an undo that brings it back.
+    has_scene_depth: bool,
     /// The bake's light revision the bind groups hold (`SceneBake::lights_revision`).
     bound_lights_revision: u64,
     /// This pipeline's air light, when an effect reads it.
@@ -1010,8 +993,6 @@ pub(super) struct EffectInputs {
     placeholder_graphics: GraphicsAtlasTexture,
     placeholder_scene_bake: PlaceholderSceneBake,
     placeholder_air_light: AirLightInputs,
-    /// Compares with the shadow cubes (`SceneLightBindings`).
-    scene_compare: wgpu::Sampler,
     /// The scene bake's and light bake's programs, compiled on this
     /// pipeline's first bake. Held here because `SceneBakePrograms::shared`
     /// keeps only weak references: without an owner every render compiled
@@ -1037,8 +1018,7 @@ impl EffectInputs {
         let placeholder_look_lut = LookLutInputs::new(device, 1, None);
         // Never read: the view pass draws no block without an atlas place.
         let placeholder_graphics = GraphicsAtlasTexture::new(device, [1, 1], None);
-        let scene_compare = scene_compare_sampler(device);
-        let placeholder_scene_bake = PlaceholderSceneBake::new(device, &scene_compare);
+        let placeholder_scene_bake = PlaceholderSceneBake::new(device);
         let placeholder_air_light = AirLightInputs::new(device, [1, 1], 1, None);
         let styled_glow = StyledGlowInputs::new(device);
         let defocus = DefocusInputs::new(device);
@@ -1052,6 +1032,7 @@ impl EffectInputs {
                 look_lut: &placeholder_look_lut,
                 graphics: &placeholder_graphics,
                 scene_bake: placeholder_scene_bake.bindings(),
+                scene_accumulation: placeholder_scene_bake.accumulation_bindings(),
                 air_light: &placeholder_air_light,
                 styled_glow: &styled_glow,
                 defocus: &defocus,
@@ -1068,7 +1049,6 @@ impl EffectInputs {
             placeholder_graphics,
             placeholder_scene_bake,
             placeholder_air_light,
-            scene_compare,
             scene_programs: Mutex::new(None),
             pipeline_cache,
             allocated: Mutex::new(Allocated {
@@ -1080,6 +1060,7 @@ impl EffectInputs {
                 look_lut_failure: None,
                 graphics: GraphicsAtlas::default(),
                 scene_bake: None,
+                has_scene_depth: false,
                 bound_lights_revision: 0,
                 air_light: None,
                 styled_glow,
@@ -1227,10 +1208,13 @@ impl EffectInputs {
             .scene_bake
             .as_ref()
             .map_or(0, |bake| bake.lights_revision());
-        let scene_bake = allocated.scene_bake.clone().map(|bake| {
-            let lights = SceneLightBindings::new(&self.device, Some(&bake), &self.scene_compare);
-            (bake, lights)
-        });
+        let scene_bake = allocated.scene_bake.clone();
+        // Taking the lights can wait for a worker that encodes them, so not
+        // for effects that do not read the bake.
+        let read_bake = scene_bake
+            .as_deref()
+            .filter(|_| allocated.has_scene_depth)
+            .map(|bake| (bake, SceneLightBindings::new(&self.device, Some(bake))));
         allocated.bind_groups = self.sources.bind_groups(
             &self.device,
             &BoundInputs {
@@ -1255,9 +1239,13 @@ impl EffectInputs {
                     .graphics
                     .texture()
                     .unwrap_or(&self.placeholder_graphics),
-                scene_bake: match &scene_bake {
+                scene_bake: match &read_bake {
                     Some((bake, lights)) => bake.bindings(lights),
                     None => self.placeholder_scene_bake.bindings(),
+                },
+                scene_accumulation: match &scene_bake {
+                    Some(bake) => bake.accumulation_bindings(),
+                    None => self.placeholder_scene_bake.accumulation_bindings(),
                 },
                 air_light: allocated
                     .air_light
@@ -1268,6 +1256,19 @@ impl EffectInputs {
             },
         );
         allocated.bound_lights_revision = revision;
+    }
+
+    /// Notes whether the parameters hold a depth result, without which effects
+    /// see no geometry, whatever the bake holds.
+    pub(super) fn set_scene_depth_present(&self, present: bool) {
+        let mut allocated = self.lock();
+        if allocated.has_scene_depth == present {
+            return;
+        }
+        allocated.has_scene_depth = present;
+        if allocated.scene_bake.is_some() {
+            self.rebind(&mut allocated);
+        }
     }
 
     /// The scene bake of `size`, allocated unless one of that size exists.
@@ -1496,17 +1497,19 @@ impl EffectInputs {
     }
 
     /// Shares `bake`, the whole image's, with this view of part of it.
-    pub(super) fn share_scene_bake(&self, bake: &Arc<SceneBake>) {
+    /// Returns whether it replaced another one or none.
+    pub(super) fn share_scene_bake(&self, bake: &Arc<SceneBake>) -> bool {
         let mut allocated = self.lock();
         if allocated
             .scene_bake
             .as_ref()
             .is_some_and(|current| Arc::ptr_eq(current, bake))
         {
-            return;
+            return false;
         }
         allocated.scene_bake = Some(Arc::clone(bake));
         self.rebind(&mut allocated);
+        true
     }
 
     pub(super) fn device(&self) -> &wgpu::Device {

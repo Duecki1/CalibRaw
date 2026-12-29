@@ -12,8 +12,7 @@
 // Smoke scatter it (medium.wgsl).
 // The scene's surfaces shadow it through the light bake (scene/lights.rs): a
 // light has a channel there (`SceneLight::channel`), from which a surface reads
-// its visibility (`Geometry::scene_visibility`), a point in the air the cube
-// (`Geometry::scene_point_visibility`) and a view ray the air light
+// its visibility (`Geometry::scene_visibility`) and a view ray the air light
 // (`Geometry::scene_air_light`).
 //
 // Scene frame. Lights and receivers share the shading frame of
@@ -245,36 +244,6 @@ fn scene_light_phase_at(light: SceneLight, position: vec3<f32>, anisotropy: f32)
     let travel = position - light.position;
     let lengths = max(length(travel) * length(position), 1e-6);
     return scene_light_phase(dot(travel, -position) / lengths, anisotropy);
-}
-
-// Light from every scene light that a point of the view ray of pixel `pos`
-// at linear depth `d` in the air scatters toward the camera, relative to the
-// ambient level: the light bake's cubes say how much of each light reaches
-// it, and the emission of Glow and Neon adds its own (it casts no shadows).
-// `uv` is the pixel's full-image position.
-fn scene_light_in_air(pos: vec2<i32>, uv: vec2<f32>, d: f32, anisotropy: f32) -> vec3<f32> {
-    let camera = scene_light_camera();
-    let baked = Geometry::scene_geometry_present();
-    let point = Camera::scene_image_point(uv, Common::scene_image_size());
-    let ray = scene_light_ray(point);
-    var received = vec3<f32>(0.0);
-    for (var index = 0u; index < Common::mask_slot_count(); index = index + 1u) {
-        let light = scene_light_at(index);
-        if !light.emits { continue; }
-        let coverage = scene_light_coverage(light, pos);
-        if coverage <= 1e-6 { continue; }
-        let position = scene_light_ray_position(light, ray, d);
-        var visibility = 1.0;
-        if baked && light.channel != 0u {
-            visibility = Geometry::scene_point_visibility(position, light.channel - 1u);
-        }
-        received += light.intensity * (scene_light_falloff(light, position)
-            * scene_light_phase_at(light, position, anisotropy) * coverage * visibility);
-    }
-    if scene_emission_present() {
-        received += scene_emission_received(pos, d, anisotropy);
-    }
-    return received;
 }
 
 // Light from every scene light that a medium over a surface of the pixel

@@ -87,8 +87,8 @@ pub(crate) use output_finish::{
     OutputFinishSpec,
 };
 use output_parts::{
-    scene_part_lights, BuildRevision, OutputInputs, OutputPart, OutputResume, OutputStart,
-    OutputTextures, SharedMapBuilds,
+    scene_part_lights, BuildRevision, InheritedInputs, OutputInputs, OutputPart, OutputResume,
+    OutputStart, OutputTextures, SharedMapBuilds,
 };
 pub(crate) use preview_budget::{
     gpu_working_set_is_limited, scale_with_mobile_export_tile, ExportTileShape,
@@ -909,6 +909,9 @@ pub struct RawGpuPipeline {
     /// The full frame's `tone_build` this pipeline last inherited; 0 before
     /// any.
     inherited_tone: std::sync::atomic::AtomicU64,
+    /// What this pipeline last inherited of what the full frame builds in its
+    /// output stage.
+    inherited_inputs: Mutex<InheritedInputs>,
     /// The raster finish program reading camera RGB from highlight work A: a
     /// binned source's or camera-linear raster's reconstruction, or an X-Trans
     /// photo's AI-denoised scene.
@@ -1415,11 +1418,22 @@ impl RawGpuPipeline {
         self.lock_output_resume().note_mask_layer(layer);
     }
 
-    /// The builds of the Lens Blur and Glow maps this pipeline reads.
+    /// The builds of the Lens Blur and Glow maps this pipeline reads. Of a map
+    /// it shares, the build it was given: the owner may build the map again
+    /// while this pipeline renders on a worker, which may have read either.
     fn shared_map_builds(&self) -> SharedMapBuilds {
+        let inherited = self.lock_inherited_inputs().maps;
         SharedMapBuilds {
-            defocus: self.effect_inputs.defocus_map_build(),
-            styled_glow: self.effect_inputs.styled_glow_map_build(),
+            defocus: if self.effect_inputs.owns_defocus_map() {
+                self.effect_inputs.defocus_map_build()
+            } else {
+                inherited.defocus
+            },
+            styled_glow: if self.effect_inputs.owns_styled_glow_map() {
+                self.effect_inputs.styled_glow_map_build()
+            } else {
+                inherited.styled_glow
+            },
         }
     }
 
@@ -1764,6 +1778,48 @@ impl RawGpuPipeline {
                 self.effect_inputs.share_defocus_map(&map);
             }
         }
+        let reads_defocus_map = params.needs_defocus_map();
+        let reads_styled_glow_map = params.needs_styled_glow_map();
+        let built = full_frame.shared_map_builds();
+        let bake = full_frame.effect_inputs.scene_bake();
+        *self.lock_inherited_inputs() = InheritedInputs {
+            maps: SharedMapBuilds {
+                defocus: built.defocus.filter(|_| reads_defocus_map),
+                styled_glow: built.styled_glow.filter(|_| reads_styled_glow_map),
+            },
+            reads_defocus_map,
+            reads_styled_glow_map,
+            scene_bake: bake.as_ref().map(Arc::downgrade),
+            reads_scene_bake: params.needs_scene_bake(),
+        };
+    }
+
+    fn lock_inherited_inputs(&self) -> std::sync::MutexGuard<'_, InheritedInputs> {
+        // Replaced whole, so a panic elsewhere cannot leave it half written.
+        self.inherited_inputs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Whether `full_frame` has built what this view of part of it reads from
+    /// it in its output stage (the Lens Blur and Glow maps, the scene bake)
+    /// since the view last took it ([`Self::inherit_full_frame_tone`],
+    /// [`Self::inherit_tone_statistics`]). Taking it again and rendering the
+    /// output stage brings the view up to date. Call on the thread that
+    /// renders `full_frame`, as the inheritance.
+    pub fn shows_outdated_inputs_of(&self, full_frame: &Self) -> bool {
+        let maps = full_frame.shared_map_builds();
+        let inherited = self.lock_inherited_inputs();
+        // Compared with the bake that was given, not the one the view has: a
+        // view that covers the whole image replaces it with its own.
+        let given = inherited.scene_bake.as_ref().map(std::sync::Weak::as_ptr);
+        let bake_replaced = || {
+            let bake = full_frame.effect_inputs.scene_bake();
+            bake.is_some_and(|bake| given != Some(Arc::as_ptr(&bake)))
+        };
+        (inherited.reads_defocus_map && inherited.maps.defocus != maps.defocus)
+            || (inherited.reads_styled_glow_map && inherited.maps.styled_glow != maps.styled_glow)
+            || (inherited.reads_scene_bake && bake_replaced())
     }
 
     pub fn dispatch_stage_with_remove(
