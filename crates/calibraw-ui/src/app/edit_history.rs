@@ -187,6 +187,10 @@ struct EditSnapshot {
     look_lut: Option<LookLut>,
     camera_match: CameraMatch,
     remove: Arc<RemoveEditState>,
+    /// As in the sidecar: what `masks` hold of the photo's content, such as AI
+    /// masks, was made from another image than the photo with this edit, its
+    /// lens correction included.
+    ai_masks_need_update: bool,
 }
 
 impl EditSnapshot {
@@ -212,9 +216,12 @@ impl EditSnapshot {
             look_lut: looks.lut.cloned(),
             camera_match: looks.camera.clone(),
             remove: Arc::new(RemoveEditState::default()),
+            ai_masks_need_update: false,
         }
     }
 
+    /// The state that follows this one. The history sets what it alone knows:
+    /// the id and step ([`EditHistory::advance`]) and `ai_masks_need_update`.
     fn capture_successor(
         &self,
         exposure: &ExposureParams,
@@ -233,7 +240,6 @@ impl EditSnapshot {
             Arc::new(contents)
         };
         Self {
-            // Both are set as the history takes the state (`EditHistory::advance`).
             id: self.id,
             step: EditStep::Opened,
             exposure: *exposure,
@@ -244,6 +250,7 @@ impl EditSnapshot {
             look_lut: looks.lut.cloned(),
             camera_match: looks.camera.clone(),
             remove: Arc::clone(&self.remove),
+            ai_masks_need_update: self.ai_masks_need_update,
         }
     }
 
@@ -293,6 +300,9 @@ pub(crate) struct EditHistory {
     /// The first of the newest states whose lens edit the photo did not show
     /// when they were committed: its correction was still to be prepared.
     lens_unapplied_from: Option<EditStepId>,
+    /// [`EditSnapshot::ai_masks_need_update`] of the edit as it is now, for the
+    /// state it is or becomes (`CalibRawApp::note_ai_masks_for_history`).
+    ai_masks_need_update: bool,
     /// What the pointer rests on in the History panel, which the preview
     /// shows in place of the edit.
     hover: HoverPreview<PreviewedState>,
@@ -320,6 +330,7 @@ impl EditHistory {
             next_id: 1,
             left: None,
             lens_unapplied_from: None,
+            ai_masks_need_update: false,
             hover: HoverPreview::default(),
         }
     }
@@ -378,6 +389,7 @@ impl EditHistory {
             exposure, geometry, masks, lens, looks,
         ));
         self.current.remove = Arc::clone(remove);
+        self.current.ai_masks_need_update = self.ai_masks_need_update;
         self.interaction_pending = false;
         self.mask_interaction_pending = false;
         self.change_observed = false;
@@ -410,37 +422,54 @@ impl EditHistory {
     /// Hands scene depth made for the open photo, through `give`, to every
     /// state whose effects lack it, and to the current state if its step
     /// brought the first effect to read any. The depth belongs to the step
-    /// that needed it, so one undo takes both back.
-    pub(super) fn resolve_scene_depth(&mut self, give: impl Fn(&mut MaskStack)) {
+    /// that needed it, so one undo takes both back. `lens` tells which lens edit
+    /// the photo shows.
+    pub(super) fn resolve_scene_depth(
+        &mut self,
+        lens: &LensCorrectionState,
+        give: impl Fn(&mut MaskStack),
+    ) {
         let reads_depth = |state: &EditSnapshot| state.masks.content_dependencies().scene_depth;
         let brought_by_current =
             reads_depth(&self.current) && self.undo.back().is_some_and(|last| !reads_depth(last));
         let current = self.current.id;
         self.complete_masks(
             |state| state.masks.scene_depth_missing() || brought_by_current && state.id == current,
+            lens,
             give,
         );
     }
 
     /// Hands the photo's mask source to every state with range components
     /// that lack it, as those of a restored snapshot do. It belongs to the
-    /// photo, so it is no step of its own.
-    pub(super) fn resolve_range_sources(&mut self, source: &MaskRgbImage) {
+    /// photo, so it is no step of its own. `lens` tells which lens edit the
+    /// photo shows.
+    pub(super) fn resolve_range_sources(
+        &mut self,
+        lens: &LensCorrectionState,
+        source: &MaskRgbImage,
+    ) {
         self.complete_masks(
             |state| masks_have_missing_range_sources(&state.masks),
+            lens,
             |masks| install_missing_range_sources(masks, source),
         );
     }
 
     /// Completes, through `give`, the masks of every state that `lacks`
     /// something of them. States between which no mask changed share one
-    /// stack, and still do.
+    /// stack, and still do. What is given was made from the photo as it shows,
+    /// with the lens edit `lens` tells, so it is stale in a state that shows
+    /// another image.
     fn complete_masks(
         &mut self,
         lacks: impl Fn(&EditSnapshot) -> bool,
+        lens: &LensCorrectionState,
         give: impl Fn(&mut MaskStack),
     ) {
         let current = self.current.id;
+        let remove = Arc::clone(&self.current.remove);
+        let source_reference = self.current.exposure.source_reference();
         let mut given: Option<(Arc<MaskStack>, Arc<MaskStack>)> = None;
         let states = self
             .undo
@@ -461,6 +490,9 @@ impl EditHistory {
                 }
             };
             given = Some((before, Arc::clone(&state.masks)));
+            state.ai_masks_need_update |= !state.lens.is_shown(lens)
+                || !Arc::ptr_eq(&state.remove, &remove)
+                || state.exposure.source_reference() != source_reference;
             if state.id == current {
                 self.committed_revision = self.committed_revision.wrapping_add(1);
             }
@@ -507,7 +539,13 @@ impl EditHistory {
             self.interaction_pending = true;
             self.change_observed = false;
         }
-        if !self.interaction_pending || interaction_active {
+        if !self.interaction_pending {
+            // Also what changes without a step: a lens correction or a Retouch
+            // stroke just applied, or an AI update that changed no pixel.
+            self.current.ai_masks_need_update = self.ai_masks_need_update;
+            return;
+        }
+        if interaction_active {
             return;
         }
         self.commit_current_state(exposure, geometry, masks, lens, looks, raw);
@@ -546,12 +584,13 @@ impl EditHistory {
             && self.current.looks() == looks
         {
             self.current.remember_selection(masks);
+            self.current.ai_masks_need_update = self.ai_masks_need_update;
             self.interaction_pending = false;
             self.mask_interaction_pending = false;
             return;
         }
 
-        let next = self.current.capture_successor(
+        let mut next = self.current.capture_successor(
             exposure,
             geometry,
             masks,
@@ -559,6 +598,7 @@ impl EditHistory {
             looks,
             mask_contents_match,
         );
+        next.ai_masks_need_update = self.ai_masks_need_update;
         self.advance(next, lens, raw);
         self.interaction_pending = false;
         self.mask_interaction_pending = false;
@@ -582,6 +622,7 @@ impl EditHistory {
         let mut next = self
             .current
             .capture_successor(exposure, geometry, masks, lens, looks, true);
+        next.ai_masks_need_update = self.ai_masks_need_update;
         next.remove = Arc::clone(remove);
         self.advance(next, lens, raw);
     }
@@ -662,10 +703,11 @@ impl EditHistory {
     /// before it whose lens edit was not shown either: a stroke or a mask that
     /// was finished while the correction was prepared is a step of its own. A
     /// state that then holds the same edit as the one before it is dropped,
-    /// so that undo goes past it. A `replaced` edit not committed yet needs
-    /// neither: the next commit records `lens`. So it does for a state that
-    /// undo, redo or a jump returned to, which is kept as it was; like any new
-    /// step, that commit forgets the undone states.
+    /// so that undo goes past it. The AI masks of the others are as current as
+    /// the edit's on the photo as it shows. A `replaced` edit not committed yet
+    /// needs neither: the next commit records `lens`. So it does for a state
+    /// that undo, redo or a jump returned to, which is kept as it was; like any
+    /// new step, that commit forgets the undone states.
     fn replace_unapplied_lens(
         &mut self,
         replaced: &LensEditState,
@@ -687,12 +729,14 @@ impl EditHistory {
         let base = self.undo.pop_back().or_else(|| {
             let mut oldest = unapplied.pop_front()?;
             oldest.lens.clone_from(&shown);
+            oldest.ai_masks_need_update = self.ai_masks_need_update;
             Some(oldest)
         });
         if let Some(base) = base {
             unapplied.push_back(std::mem::replace(&mut self.current, base));
             for mut state in unapplied {
                 state.lens.clone_from(&shown);
+                state.ai_masks_need_update = self.ai_masks_need_update;
                 if state.same_edit(&self.current) {
                     continue;
                 }
@@ -702,6 +746,7 @@ impl EditHistory {
             }
         } else {
             self.current.lens = shown;
+            self.current.ai_masks_need_update = self.ai_masks_need_update;
         }
         self.committed_revision = self.committed_revision.wrapping_add(1);
     }
@@ -785,7 +830,28 @@ impl CalibRawApp {
         self.persistence.history.note_change();
     }
 
+    /// Whether the edit's AI masks and other content results need an update once
+    /// the photo shows the edit, whose lens correction may still be on its way
+    /// (`AiState::update_needed` is for the photo as it shows). The history and
+    /// the sidecar keep this one with the edit.
+    pub(in crate::app) fn edit_ai_masks_need_update(&self) -> bool {
+        if let Some(need_update) = self.persistence.snapshots.unapplied_ai_masks_need_update() {
+            need_update
+        } else if self.develop.lens_correction_dirty || self.lens_edit_being_applied() {
+            self.holds_content_results()
+        } else {
+            self.ai.update_needed
+        }
+    }
+
+    /// Tells the history [`Self::edit_ai_masks_need_update`], before it takes
+    /// the edit as a state.
+    fn note_ai_masks_for_history(&mut self) {
+        self.persistence.history.ai_masks_need_update = self.edit_ai_masks_need_update();
+    }
+
     pub(crate) fn note_remove_edit_changed(&mut self) {
+        self.note_ai_masks_for_history();
         self.persistence.history.commit_remove_state(
             &self.develop.exposure,
             self.develop.geometry,
@@ -829,6 +895,7 @@ impl CalibRawApp {
     }
 
     pub(crate) fn reset_edit_history(&mut self) {
+        self.note_ai_masks_for_history();
         self.persistence.history.reset(
             &self.develop.exposure,
             self.develop.geometry,
@@ -848,6 +915,7 @@ impl CalibRawApp {
             || self.preview.brush_adjust.holds_history(now)
             || self.ranges_wait_for_mask_source()
             || (self.ai.update.is_none() && self.object_waits_for_mask());
+        self.note_ai_masks_for_history();
         self.persistence.history.observe(
             &self.develop.exposure,
             self.develop.geometry,
@@ -861,6 +929,7 @@ impl CalibRawApp {
 
     pub(crate) fn commit_edit_history_now(&mut self) {
         self.finish_mask_geometry_interaction();
+        self.note_ai_masks_for_history();
         self.persistence.history.observe(
             &self.develop.exposure,
             self.develop.geometry,
@@ -882,6 +951,7 @@ impl CalibRawApp {
 
     pub(crate) fn undo_edit(&mut self) {
         self.finish_mask_geometry_interaction();
+        self.note_ai_masks_for_history();
         let snapshot = self.persistence.history.undo(
             &self.develop.exposure,
             self.develop.geometry,
@@ -899,6 +969,7 @@ impl CalibRawApp {
 
     pub(crate) fn redo_edit(&mut self) {
         self.finish_mask_geometry_interaction();
+        self.note_ai_masks_for_history();
         let snapshot = self.persistence.history.redo(
             &self.develop.exposure,
             self.develop.geometry,
@@ -932,6 +1003,7 @@ impl CalibRawApp {
 
     fn jump_in_history(&mut self, target: EditStepId) -> Option<(EditSnapshot, bool, bool)> {
         self.finish_mask_geometry_interaction();
+        self.note_ai_masks_for_history();
         self.persistence.history.jump(
             target,
             &self.develop.exposure,
@@ -978,6 +1050,7 @@ impl CalibRawApp {
         // does not show the current lens edit yet either.
         let lens_changed =
             !snapshot.lens.matches(&self.develop.lens_correction) || self.lens_edit_being_applied();
+        let lens_shown = snapshot.lens.is_shown(&self.develop.lens_correction);
         let look_lut_changed = snapshot.look_lut != self.develop.look_lut;
         let camera_match_changed = snapshot.camera_match != self.develop.camera_match;
         let geometry_changed = snapshot.geometry != self.develop.geometry;
@@ -1041,9 +1114,24 @@ impl CalibRawApp {
             self.develop_ui.cancel_crop_drags();
             self.note_geometry_changed();
         }
-        self.rehydrate_restored_mask_state();
-        if remove_changed || source_reference_changed {
-            self.note_mask_source_changed();
+        let source_changed = remove_changed || source_reference_changed;
+        if lens_shown {
+            // The masks are as current as the state recorded, also where its
+            // Retouch strokes differ: they were made with those. This decides
+            // whether they are reused.
+            self.ai.update_needed = snapshot.ai_masks_need_update;
+            self.rehydrate_restored_mask_state();
+            if source_changed {
+                self.invalidate_generated_mask_sources();
+            }
+        } else {
+            // Other masks were made for a lens correction the photo does not
+            // show, and never will if it fails or is cancelled. Masks the edit
+            // had already are as current as they were.
+            self.rehydrate_restored_mask_state();
+            if source_changed || masks_changed {
+                self.note_mask_source_changed();
+            }
         }
         if ai_denoise_changed && self.develop.exposure.ai_denoise_enabled {
             self.ai.denoise_resume_pending = true;
@@ -1064,6 +1152,11 @@ impl CalibRawApp {
                 remove_changed,
                 ai_denoise_changed && self.develop.exposure.ai_denoise_enabled,
             );
+        }
+        if lens_changed || !lens_shown {
+            self.persistence
+                .snapshots
+                .note_unapplied_lens(snapshot.ai_masks_need_update);
         }
         self.persistence.history.set_restoring_snapshot(false);
     }
@@ -1109,10 +1202,12 @@ impl CalibRawApp {
             self.apply_edit_snapshot(snapshot, masks_changed, remove_changed);
             return None;
         }
+        let restored = self.persistence.snapshots.restored_without_lens();
         let replaced = LensEditState::capture(&self.develop.lens_correction);
         let lens = &mut self.develop.lens_correction;
         lens.restore_applied();
         lens.catalog.status = applied_lens_status(lens.applied());
+        self.note_ai_masks_for_history();
         self.persistence.history.replace_unapplied_lens(
             &replaced,
             &self.develop.lens_correction,
@@ -1126,7 +1221,7 @@ impl CalibRawApp {
         self.persistence.history.set_restoring_snapshot(true);
         self.render_restored_edit(true, true, ai_denoise_added);
         self.persistence.history.set_restoring_snapshot(false);
-        self.persistence.snapshots.restored_without_lens()
+        restored
     }
 
     pub(super) fn rehydrate_restored_mask_state(&mut self) {

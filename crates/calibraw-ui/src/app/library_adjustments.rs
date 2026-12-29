@@ -199,6 +199,9 @@ impl CalibRawApp {
         self.finish_mask_geometry_interaction();
         self.commit_edit_history_now();
         let mut merged = self.capture_sidecar_edit_state();
+        // Marks the masks of the photo as it shows, also while a lens
+        // correction that may fail is on its way.
+        merged.ai_masks_need_update = self.ai.update_needed;
         let TransferApplied {
             settlement: film,
             preset: preset_endpoints,

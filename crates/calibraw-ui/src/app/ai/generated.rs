@@ -314,7 +314,9 @@ impl CalibRawApp {
                     }
                 };
                 give(&mut self.masks.stack);
-                self.persistence.history.resolve_scene_depth(give);
+                self.persistence
+                    .history
+                    .resolve_scene_depth(&self.develop.lens_correction, give);
             }
             (AiMaskModel::Subject, AiMaskResult::Probability(mask)) => {
                 self.masks.subject_cache = Some(mask.clone());

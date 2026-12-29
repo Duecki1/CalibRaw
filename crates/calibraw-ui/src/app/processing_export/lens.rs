@@ -460,9 +460,16 @@ impl CalibRawApp {
 
         match purpose {
             SourceTask::Lens => {
+                let returned = self.persistence.snapshots.unapplied_ai_masks_need_update();
                 self.persistence.snapshots.forget_unapplied_lens();
                 self.rehydrate_restored_mask_state();
                 self.note_lens_correction_changed_for_masks();
+                if returned == Some(false) {
+                    // The edit returned to a state whose masks were made with
+                    // this correction.
+                    self.ai.update_needed = false;
+                    self.masks.restore_generated_caches();
+                }
                 self.preview.reset_view();
                 self.develop.lens_correction.catalog.status =
                     applied_lens_status(prepared.corrections.lens.as_ref());

@@ -451,6 +451,7 @@ impl CalibRawApp {
     pub(crate) fn note_mask_source_changed(&mut self) {
         self.invalidate_generated_mask_sources();
         self.ai.update_needed = self.holds_content_results();
+        self.persistence.snapshots.note_mask_source_changed();
     }
 
     pub(crate) fn note_lens_correction_changed_for_masks(&mut self) {

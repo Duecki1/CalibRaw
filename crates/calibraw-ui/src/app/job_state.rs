@@ -231,7 +231,8 @@ pub(crate) struct AiState {
     /// (`GpuAi::Experimental`). True until `CalibRawApp::new` knows the GPU.
     pub(crate) gpu_offered: bool,
     /// Content results (AI masks, scene depth, range sources) were made from an
-    /// image that has since changed. Persisted as `ai_masks_need_update`.
+    /// image that is not the photo as it shows. The history and the sidecar
+    /// keep `CalibRawApp::edit_ai_masks_need_update` with the edit instead.
     pub(crate) update_needed: bool,
     pub(crate) update: Option<AiUpdate>,
     /// Results that edits of the open photo came to depend on, requested once

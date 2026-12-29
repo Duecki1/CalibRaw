@@ -73,7 +73,7 @@ impl CalibRawApp {
             masks,
             lens: self.develop.lens_correction.edit(),
             remove: self.committed_remove_state_for_persistence(),
-            ai_masks_need_update: self.ai.update_needed,
+            ai_masks_need_update: self.edit_ai_masks_need_update(),
         }
     }
 

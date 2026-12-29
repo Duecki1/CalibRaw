@@ -100,7 +100,6 @@ struct ReadSnapshot {
     state: EditSnapshot,
     /// The saved form of a [`CameraProfileChoice`].
     camera_profile: Option<PathBuf>,
-    ai_masks_need_update: bool,
 }
 
 /// Where a snapshot is read from.
@@ -127,7 +126,6 @@ impl ReadSnapshot {
             SnapshotSource::Stored(snapshots, id) => snapshots.decode(id)?,
         };
         let camera_profile = edits.camera_profile.clone();
-        let ai_masks_need_update = edits.ai_masks_need_update;
         let mut state = EditSnapshot::from_saved(edits);
         if state.remove == current.remove {
             state.remove = Arc::clone(&current.remove);
@@ -145,7 +143,6 @@ impl ReadSnapshot {
         Ok(Self {
             state,
             camera_profile,
-            ai_masks_need_update,
         })
     }
 }
@@ -209,6 +206,15 @@ impl SnapshotNameEditor {
     }
 }
 
+/// A state the edit returned to, a restored snapshot or one of the history,
+/// while the photo does not show its lens correction yet.
+struct UnappliedLens {
+    /// Whether its AI masks need an update once the photo does.
+    ai_masks_need_update: bool,
+    /// The name of a snapshot.
+    snapshot: Option<String>,
+}
+
 #[derive(Default)]
 pub(crate) struct SnapshotState {
     save: SnapshotSave,
@@ -222,9 +228,7 @@ pub(crate) struct SnapshotState {
     /// The masks of a state just returned to may lack the photo's mask source,
     /// as those of a restored snapshot do until it is captured.
     range_sources_due: bool,
-    /// The name of the snapshot restored last, while the photo does not show
-    /// its lens correction yet.
-    lens_unapplied: Option<String>,
+    lens_unapplied: Option<UnappliedLens>,
     pub(crate) dialog: Option<SnapshotDialog>,
 }
 
@@ -272,6 +276,30 @@ impl SnapshotState {
         self.range_sources_due = true;
     }
 
+    /// Notes that the photo does not show the lens correction yet of a state
+    /// just returned to.
+    pub(super) fn note_unapplied_lens(&mut self, ai_masks_need_update: bool) {
+        self.lens_unapplied = Some(UnappliedLens {
+            ai_masks_need_update,
+            snapshot: None,
+        });
+    }
+
+    /// Whether the AI masks of a state returned to need an update once the
+    /// photo shows its lens correction; `None` when none waits for one.
+    pub(in crate::app) fn unapplied_ai_masks_need_update(&self) -> Option<bool> {
+        let unapplied = self.lens_unapplied.as_ref()?;
+        Some(unapplied.ai_masks_need_update)
+    }
+
+    /// Notes that the photo's content changed otherwise, by a Retouch stroke
+    /// for example, before it shows the lens correction of a state returned to.
+    pub(in crate::app) fn note_mask_source_changed(&mut self) {
+        if let Some(unapplied) = &mut self.lens_unapplied {
+            unapplied.ai_masks_need_update = true;
+        }
+    }
+
     /// Notes that the photo shows the edit's lens correction, that another one
     /// was asked for, or that the edit became another state of the history.
     pub(in crate::app) fn forget_unapplied_lens(&mut self) {
@@ -281,12 +309,11 @@ impl SnapshotState {
     /// What became of the restored snapshot whose lens correction failed or
     /// was cancelled, if one waited for it.
     pub(super) fn restored_without_lens(&mut self) -> Option<String> {
-        self.lens_unapplied.take().map(|name| {
-            tr_fmt(
-                "Restored “{name}” without changing the lens correction.",
-                &[("name", &name)],
-            )
-        })
+        let name = self.lens_unapplied.take()?.snapshot?;
+        Some(tr_fmt(
+            "Restored “{name}” without changing the lens correction.",
+            &[("name", &name)],
+        ))
     }
 
     fn change(&mut self, change: SnapshotChange) {
@@ -409,11 +436,12 @@ impl EditSnapshot {
             look_lut: edits.look_lut,
             camera_match: edits.camera_match,
             remove: edits.remove,
+            ai_masks_need_update: edits.ai_masks_need_update,
         }
     }
 
     /// The state as a sidecar holds it, with what the history does not hold.
-    fn to_saved(&self, camera_profile: Option<PathBuf>, ai_masks_need_update: bool) -> EditState {
+    fn to_saved(&self, camera_profile: Option<PathBuf>) -> EditState {
         let refinement = &self.masks.subject_refinement;
         EditState {
             exposure: self.exposure,
@@ -425,7 +453,7 @@ impl EditSnapshot {
             masks: Arc::clone(&self.masks),
             lens: self.lens.to_saved(),
             remove: Arc::clone(&self.remove),
-            ai_masks_need_update,
+            ai_masks_need_update: self.ai_masks_need_update,
         }
     }
 }
@@ -514,7 +542,7 @@ impl CalibRawApp {
     /// Every state of the history has the open photo's camera profile.
     fn saved_form_of_step(&self, step: EditStepId) -> Option<EditState> {
         let state = self.persistence.history.state(step)?;
-        Some(state.to_saved(self.saved_camera_profile(), self.ai.update_needed))
+        Some(state.to_saved(self.saved_camera_profile()))
     }
 
     fn saved_camera_profile(&self) -> Option<PathBuf> {
@@ -710,6 +738,7 @@ impl CalibRawApp {
         }
 
         self.finish_mask_geometry_interaction();
+        self.note_ai_masks_for_history();
         let restored = self.persistence.history.restore(
             read.state,
             &self.develop.exposure,
@@ -720,25 +749,10 @@ impl CalibRawApp {
             self.develop.loaded_raw.as_deref(),
         );
         if let Some((state, masks_changed, remove_changed)) = restored {
-            // Opened again, the photo shows the snapshot's lens correction too.
-            let reopens = matches!(profile, SnapshotProfile::Other(_));
-            if reopens || state.lens.is_shown(&self.develop.lens_correction) {
-                // Its masks were made for the rest of the snapshot, so they are
-                // as current as they were. This decides whether they are
-                // reused, and applying the other Retouch strokes marks them as
-                // stale.
-                self.ai.update_needed = read.ai_masks_need_update;
-                self.apply_edit_snapshot(state, masks_changed, remove_changed);
-                self.ai.update_needed = read.ai_masks_need_update;
-            } else {
-                self.apply_edit_snapshot(state, masks_changed, remove_changed);
-                // They were made for a lens correction the photo does not show,
-                // and never will if it fails or is cancelled. Masks the edit
-                // had already are as current as they were, as after a lens edit.
-                if masks_changed {
-                    self.note_lens_correction_changed_for_masks();
-                }
-                self.persistence.snapshots.lens_unapplied = Some(info.name.clone());
+            let lens_shown = state.lens.is_shown(&self.develop.lens_correction);
+            self.apply_edit_snapshot(state, masks_changed, remove_changed);
+            if let Some(unapplied) = &mut self.persistence.snapshots.lens_unapplied {
+                unapplied.snapshot = (!lens_shown).then(|| info.name.clone());
             }
             self.clear_preset_row_selection();
         }
