@@ -2733,6 +2733,7 @@
   "Restore": "Восстановить",
   "Restore snapshot?": "Восстановить снапшот?",
   "Restored “{name}” without its camera profile, which was not found.": "«{name}» восстановлен без профиля камеры: он не найден.",
+  "Restored “{name}” without changing the lens correction.": "«{name}» восстановлен без изменения коррекции объектива.",
   "Restored “{name}”.": "«{name}» восстановлен.",
   "Save as snapshot…": "Сохранить как снапшот…",
   "Save snapshot": "Сохранить снапшот",

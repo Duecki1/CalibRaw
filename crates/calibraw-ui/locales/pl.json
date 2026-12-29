@@ -2733,6 +2733,7 @@
   "Restore": "Przywróć",
   "Restore snapshot?": "Przywrócić snapshot?",
   "Restored “{name}” without its camera profile, which was not found.": "Przywrócono „{name}” bez profilu aparatu, którego nie znaleziono.",
+  "Restored “{name}” without changing the lens correction.": "Przywrócono „{name}” bez zmiany korekcji obiektywu.",
   "Restored “{name}”.": "Przywrócono „{name}”.",
   "Save as snapshot…": "Zapisz jako snapshot…",
   "Save snapshot": "Zapisz snapshot",

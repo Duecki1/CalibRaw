@@ -222,6 +222,9 @@ pub(crate) struct SnapshotState {
     /// The masks of a state just returned to may lack the photo's mask source,
     /// as those of a restored snapshot do until it is captured.
     range_sources_due: bool,
+    /// The name of the snapshot restored last, while the photo does not show
+    /// its lens correction yet.
+    lens_unapplied: Option<String>,
     pub(crate) dialog: Option<SnapshotDialog>,
 }
 
@@ -243,6 +246,7 @@ impl SnapshotState {
         self.reading = None;
         self.restoring = None;
         self.range_sources_due = false;
+        self.lens_unapplied = None;
         self.dialog = None;
     }
 
@@ -266,6 +270,23 @@ impl SnapshotState {
     /// of a restored snapshot whose masks have no source yet.
     pub(super) fn note_returned_to_state(&mut self) {
         self.range_sources_due = true;
+    }
+
+    /// Notes that the photo shows the edit's lens correction, that another one
+    /// was asked for, or that the edit became another state of the history.
+    pub(in crate::app) fn forget_unapplied_lens(&mut self) {
+        self.lens_unapplied = None;
+    }
+
+    /// What became of the restored snapshot whose lens correction failed or
+    /// was cancelled, if one waited for it.
+    pub(super) fn restored_without_lens(&mut self) -> Option<String> {
+        self.lens_unapplied.take().map(|name| {
+            tr_fmt(
+                "Restored “{name}” without changing the lens correction.",
+                &[("name", &name)],
+            )
+        })
     }
 
     fn change(&mut self, change: SnapshotChange) {
@@ -699,12 +720,26 @@ impl CalibRawApp {
             self.develop.loaded_raw.as_deref(),
         );
         if let Some((state, masks_changed, remove_changed)) = restored {
-            // Its masks were made for the rest of the snapshot, so they are as
-            // current as they were. This decides whether they are reused, and
-            // applying the other Retouch strokes marks them as stale.
-            self.ai.update_needed = read.ai_masks_need_update;
-            self.apply_edit_snapshot(state, masks_changed, remove_changed);
-            self.ai.update_needed = read.ai_masks_need_update;
+            // Opened again, the photo shows the snapshot's lens correction too.
+            let reopens = matches!(profile, SnapshotProfile::Other(_));
+            if reopens || state.lens.is_shown(&self.develop.lens_correction) {
+                // Its masks were made for the rest of the snapshot, so they are
+                // as current as they were. This decides whether they are
+                // reused, and applying the other Retouch strokes marks them as
+                // stale.
+                self.ai.update_needed = read.ai_masks_need_update;
+                self.apply_edit_snapshot(state, masks_changed, remove_changed);
+                self.ai.update_needed = read.ai_masks_need_update;
+            } else {
+                self.apply_edit_snapshot(state, masks_changed, remove_changed);
+                // They were made for a lens correction the photo does not show,
+                // and never will if it fails or is cancelled. Masks the edit
+                // had already are as current as they were, as after a lens edit.
+                if masks_changed {
+                    self.note_lens_correction_changed_for_masks();
+                }
+                self.persistence.snapshots.lens_unapplied = Some(info.name.clone());
+            }
             self.clear_preset_row_selection();
         }
         // Also when nothing differs: a source asked for before may have been
@@ -753,7 +788,6 @@ impl CalibRawApp {
     /// the source shows the corrected photo.
     fn fill_restored_range_sources(&mut self, frame: &eframe::Frame) {
         if !self.persistence.snapshots.range_sources_due
-            || self.persistence.lens_restore_masks.is_some()
             || self.develop.lens_correction_dirty
             || self.foreground_operation_active()
         {

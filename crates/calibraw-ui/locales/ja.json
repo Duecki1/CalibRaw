@@ -2733,6 +2733,7 @@
   "Restore": "復元",
   "Restore snapshot?": "スナップショットを復元しますか？",
   "Restored “{name}” without its camera profile, which was not found.": "「{name}」を復元しましたが、カメラプロファイルは見つからなかったため適用されていません。",
+  "Restored “{name}” without changing the lens correction.": "「{name}」を復元しましたが、レンズ補正は変更していません。",
   "Restored “{name}”.": "「{name}」を復元しました。",
   "Save as snapshot…": "スナップショットとして保存…",
   "Save snapshot": "スナップショットを保存",

@@ -87,7 +87,6 @@ pub(crate) struct SidecarAutosaveDeadline {
 
 pub(crate) struct PersistenceState {
     pub(crate) history: EditHistory,
-    pub(crate) lens_restore_masks: Option<MaskStack>,
     pub(crate) sidecar_target: Option<crate::sidecar::SidecarTarget>,
     pub(crate) document_start: DocumentStart,
     /// The edits the open photo's sidecar held when it was opened, then what

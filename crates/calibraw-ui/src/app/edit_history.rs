@@ -786,17 +786,10 @@ impl CalibRawApp {
     }
 
     pub(crate) fn note_remove_edit_changed(&mut self) {
-        // An undo that needs another lens correction sets its masks aside
-        // until the correction starts.
-        let masks = self
-            .persistence
-            .lens_restore_masks
-            .as_ref()
-            .unwrap_or(&self.masks.stack);
         self.persistence.history.commit_remove_state(
             &self.develop.exposure,
             self.develop.geometry,
-            masks,
+            &self.masks.stack,
             &self.develop.lens_correction,
             EditLooks::of(&self.develop),
             self.develop.loaded_raw.as_deref(),
@@ -836,7 +829,6 @@ impl CalibRawApp {
     }
 
     pub(crate) fn reset_edit_history(&mut self) {
-        self.persistence.lens_restore_masks = None;
         self.persistence.history.reset(
             &self.develop.exposure,
             self.develop.geometry,
@@ -996,6 +988,7 @@ impl CalibRawApp {
         let source_reference_changed =
             snapshot.exposure.source_reference() != self.develop.exposure.source_reference();
         self.cancel_document_bound_foreground_operation();
+        self.persistence.snapshots.forget_unapplied_lens();
 
         self.persistence.history.set_restoring_snapshot(true);
         self.develop.exposure = snapshot.exposure;
@@ -1058,7 +1051,12 @@ impl CalibRawApp {
         self.persistence.snapshots.note_returned_to_state();
 
         if lens_changed {
-            self.persistence.lens_restore_masks = Some(std::mem::take(&mut self.masks.stack));
+            // The corrected source renders the edit once it is installed, with
+            // the masks the preview keeps (`preview_mask_stack`). Until then
+            // the edit with its other masks shows on the source there is.
+            if masks_changed {
+                super::preview_visibility::PreviewVisibility::refresh_projection(&self.egui_ctx);
+            }
             self.mark_lens_correction_dirty();
         } else {
             self.render_restored_edit(
@@ -1096,8 +1094,8 @@ impl CalibRawApp {
     /// one the photo shows, after the correction for a newer one failed or was
     /// cancelled. An undo, redo or jump that needed the correction is called
     /// off as a whole, and every step stays. A restored snapshot is a new step,
-    /// which keeps the rest of its edit.
-    pub(in crate::app) fn restore_applied_lens_correction(&mut self) {
+    /// which keeps the rest of its edit: returns the message that says so.
+    pub(in crate::app) fn restore_applied_lens_correction(&mut self) -> Option<String> {
         let shown = self
             .persistence
             .history
@@ -1109,7 +1107,7 @@ impl CalibRawApp {
             lens.restore_applied();
             lens.catalog.status = applied_lens_status(lens.applied());
             self.apply_edit_snapshot(snapshot, masks_changed, remove_changed);
-            return;
+            return None;
         }
         let replaced = LensEditState::capture(&self.develop.lens_correction);
         let lens = &mut self.develop.lens_correction;
@@ -1128,6 +1126,7 @@ impl CalibRawApp {
         self.persistence.history.set_restoring_snapshot(true);
         self.render_restored_edit(true, true, ai_denoise_added);
         self.persistence.history.set_restoring_snapshot(false);
+        self.persistence.snapshots.restored_without_lens()
     }
 
     pub(super) fn rehydrate_restored_mask_state(&mut self) {

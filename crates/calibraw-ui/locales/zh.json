@@ -2733,6 +2733,7 @@
   "Restore": "恢复",
   "Restore snapshot?": "恢复快照？",
   "Restored “{name}” without its camera profile, which was not found.": "已恢复“{name}”，但找不到其相机配置文件，因此未应用。",
+  "Restored “{name}” without changing the lens correction.": "已恢复“{name}”，但未更改镜头校正。",
   "Restored “{name}”.": "已恢复“{name}”。",
   "Save as snapshot…": "保存为快照…",
   "Save snapshot": "保存快照",

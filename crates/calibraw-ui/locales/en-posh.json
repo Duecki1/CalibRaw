@@ -2733,6 +2733,7 @@
   "Restore": "Reinstate",
   "Restore snapshot?": "Reinstate snapshot?",
   "Restored “{name}” without its camera profile, which was not found.": "“{name}” has been reinstated without its camera profile, which could not be found.",
+  "Restored “{name}” without changing the lens correction.": "“{name}” has been reinstated without altering the lens correction.",
   "Restored “{name}”.": "“{name}” has been reinstated.",
   "Save as snapshot…": "Preserve as snapshot…",
   "Save snapshot": "Preserve snapshot",

@@ -3,6 +3,7 @@ use crate::i18n::{tr, tr_fmt};
 
 impl CalibRawApp {
     pub(crate) fn mark_lens_correction_dirty(&mut self) {
+        self.persistence.snapshots.forget_unapplied_lens();
         self.note_edit_changed();
         if self.develop.original_raw.is_some() {
             self.develop.lens_correction_dirty = true;
@@ -66,11 +67,6 @@ impl CalibRawApp {
             hot_pixels,
             lens: self.develop.lens_correction.requested_correction(),
         };
-
-        if let Some(restored_masks) = self.persistence.lens_restore_masks.take() {
-            self.masks.stack = restored_masks;
-            self.rehydrate_restored_mask_state();
-        }
 
         // Constrained memory keeps the last sources prepared with and without
         // a lens correction, so switching it does not prepare them again.
@@ -282,13 +278,16 @@ impl CalibRawApp {
     fn source_task_failed(&mut self, purpose: SourceTask, message: String) {
         match purpose {
             SourceTask::Lens => {
-                self.restore_applied_lens_correction();
+                let restored = self.restore_applied_lens_correction();
                 self.develop
                     .lens_correction
                     .catalog
                     .status
                     .clone_from(&message);
                 self.report_error(ErrorKind::LensCorrection, message);
+                if let Some(restored) = restored {
+                    self.announce(restored);
+                }
             }
             SourceTask::HotPixels { removed } => {
                 self.develop.hot_pixels_failed = Some(removed);
@@ -370,7 +369,12 @@ impl CalibRawApp {
         if operation.is_cancelled() {
             // A newer lens edit cancels the task too, and is prepared next.
             if purpose == SourceTask::Lens && !self.develop.lens_correction_dirty {
-                self.restore_applied_lens_correction();
+                let restored = self.restore_applied_lens_correction();
+                // It may tell of the undo that was called off.
+                self.ui.notice = None;
+                if let Some(restored) = restored {
+                    self.announce(restored);
+                }
             }
             return;
         }
@@ -379,11 +383,14 @@ impl CalibRawApp {
             Err(error) => {
                 match purpose {
                     SourceTask::Lens => {
-                        self.restore_applied_lens_correction();
+                        let restored = self.restore_applied_lens_correction();
                         self.develop.lens_correction.catalog.status = error;
                         self.report_error(
                             ErrorKind::LensCorrection,
-                            tr("Lens correction failed; restored the previous preview.").to_owned(),
+                            restored.unwrap_or_else(|| {
+                                tr("Lens correction failed; restored the previous preview.")
+                                    .to_owned()
+                            }),
                         );
                     }
                     SourceTask::HotPixels { .. } => self.source_task_failed(purpose, error),
@@ -453,6 +460,7 @@ impl CalibRawApp {
 
         match purpose {
             SourceTask::Lens => {
+                self.persistence.snapshots.forget_unapplied_lens();
                 self.rehydrate_restored_mask_state();
                 self.note_lens_correction_changed_for_masks();
                 self.preview.reset_view();

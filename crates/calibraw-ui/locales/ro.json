@@ -2733,6 +2733,7 @@
   "Restore": "Restaurează",
   "Restore snapshot?": "Restaurezi instantaneul?",
   "Restored “{name}” without its camera profile, which was not found.": "„{name}” a fost restaurat fără profilul camerei, care nu a fost găsit.",
+  "Restored “{name}” without changing the lens correction.": "„{name}” a fost restaurat fără a modifica corecția obiectivului.",
   "Restored “{name}”.": "„{name}” a fost restaurat.",
   "Save as snapshot…": "Salvează ca instantaneu…",
   "Save snapshot": "Salvează instantaneul",

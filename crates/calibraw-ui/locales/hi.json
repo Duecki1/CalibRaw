@@ -2733,6 +2733,7 @@
   "Restore": "पुनर्स्थापित करें",
   "Restore snapshot?": "स्नैपशॉट पुनर्स्थापित करें?",
   "Restored “{name}” without its camera profile, which was not found.": "“{name}” अपनी कैमरा प्रोफ़ाइल के बिना पुनर्स्थापित किया गया, क्योंकि वह नहीं मिली।",
+  "Restored “{name}” without changing the lens correction.": "“{name}” लेंस सुधार बदले बिना पुनर्स्थापित किया गया।",
   "Restored “{name}”.": "“{name}” पुनर्स्थापित किया गया।",
   "Save as snapshot…": "स्नैपशॉट के रूप में सहेजें…",
   "Save snapshot": "स्नैपशॉट सहेजें",

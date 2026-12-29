@@ -2733,6 +2733,7 @@
   "Restore": "복원",
   "Restore snapshot?": "스냅샷을 복원할까요?",
   "Restored “{name}” without its camera profile, which was not found.": "“{name}”을(를) 복원했지만 카메라 프로필은 찾을 수 없어 적용하지 못했습니다.",
+  "Restored “{name}” without changing the lens correction.": "“{name}”을(를) 복원했지만 렌즈 보정은 변경하지 않았습니다.",
   "Restored “{name}”.": "“{name}”을(를) 복원했습니다.",
   "Save as snapshot…": "스냅샷으로 저장…",
   "Save snapshot": "스냅샷 저장",

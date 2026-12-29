@@ -2733,6 +2733,7 @@
   "Restore": "Geri yükle",
   "Restore snapshot?": "Anlık görüntü geri yüklensin mi?",
   "Restored “{name}” without its camera profile, which was not found.": "“{name}” kamera profili olmadan geri yüklendi; profil bulunamadı.",
+  "Restored “{name}” without changing the lens correction.": "“{name}” lens düzeltmesi değiştirilmeden geri yüklendi.",
   "Restored “{name}”.": "“{name}” geri yüklendi.",
   "Save as snapshot…": "Anlık görüntü olarak kaydet…",
   "Save snapshot": "Anlık görüntüyü kaydet",

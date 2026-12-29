@@ -2733,6 +2733,7 @@
   "Restore": "Gendan",
   "Restore snapshot?": "Gendan snapshot?",
   "Restored “{name}” without its camera profile, which was not found.": "“{name}” er gendannet uden sin kameraprofil, som ikke blev fundet.",
+  "Restored “{name}” without changing the lens correction.": "“{name}” er gendannet uden at ændre objektivkorrektionen.",
   "Restored “{name}”.": "“{name}” er gendannet.",
   "Save as snapshot…": "Gem som snapshot…",
   "Save snapshot": "Gem snapshot",

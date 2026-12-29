@@ -2733,6 +2733,7 @@
   "Restore": "Restaurar",
   "Restore snapshot?": "¿Restaurar instantánea?",
   "Restored “{name}” without its camera profile, which was not found.": "Se restauró «{name}» sin su perfil de cámara, que no se encontró.",
+  "Restored “{name}” without changing the lens correction.": "Se restauró «{name}» sin cambiar la corrección del objetivo.",
   "Restored “{name}”.": "Se restauró «{name}».",
   "Save as snapshot…": "Guardar como instantánea…",
   "Save snapshot": "Guardar instantánea",
