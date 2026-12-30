@@ -2,7 +2,8 @@ use super::*;
 use crate::i18n::{tr, tr_fmt};
 
 use crate::app::{
-    EditTransfer, EditTransferOrigin, ErrorKind, LibraryEditTransferOutcome, PresetAmount,
+    AiRefreshPhoto, EditTransfer, EditTransferOrigin, ErrorKind, LibraryEditTransferOutcome,
+    PresetAmount,
 };
 use crate::photo_label::photo_name;
 use crate::sidecar::{AdjustmentPasteMode, BatchAiDenoise, BatchEdit};
@@ -207,10 +208,13 @@ pub(super) fn start_transfer(
                     Err(tr("The destination image is not loaded.").to_owned())
                 };
                 match result {
-                    Ok(refresh) => {
+                    Ok(masks_needed) => {
                         outcome.completed += 1;
-                        if refresh || app.open_photo_ai_denoise_missing() {
-                            outcome.ai_refresh.push(asset);
+                        if masks_needed || app.open_photo_ai_denoise_missing() {
+                            outcome.ai_refresh.push(AiRefreshPhoto {
+                                asset,
+                                masks_needed,
+                            });
                         }
                     }
                     Err(error) => outcome
@@ -559,15 +563,7 @@ fn finish_library_edit_transfer(
     app.library.report(status);
     app.library.ai_mask_refresh_prompt =
         (!ai_refresh.is_empty()).then(|| LibraryAiMaskRefreshPrompt {
-            assets: ai_refresh,
+            photos: ai_refresh,
             requested: transfer.requests_ai_results(),
         });
-}
-
-pub(super) fn start_library_ai_mask_refresh_for_assets(
-    app: &mut CalibRawApp,
-    assets: Vec<LibraryAsset>,
-    frame: &eframe::Frame,
-) {
-    start_local_library_ai_mask_refresh(app, &assets, frame);
 }

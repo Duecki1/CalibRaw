@@ -182,6 +182,14 @@ pub(crate) enum EditTransferOrigin {
     Develop,
 }
 
+/// A Library photo with AI results to regenerate.
+#[derive(Clone, Debug)]
+pub(crate) struct AiRefreshPhoto {
+    pub(crate) asset: LibraryAsset,
+    /// Its AI masks or scene depth are among them, not its AI denoise alone.
+    pub(crate) masks_needed: bool,
+}
+
 /// The result of applying an [`EditTransfer`] to several Library photos.
 #[derive(Debug, Default)]
 pub(crate) struct LibraryEditTransferOutcome {
@@ -189,7 +197,7 @@ pub(crate) struct LibraryEditTransferOutcome {
     pub(crate) saved: Vec<(LibraryAssetId, bool)>,
     /// Photos whose new edit has AI masks that must be regenerated, or AI
     /// denoise without a result.
-    pub(crate) ai_refresh: Vec<crate::ui::library::LibraryAsset>,
+    pub(crate) ai_refresh: Vec<AiRefreshPhoto>,
     pub(crate) failures: Vec<String>,
 }
 
@@ -482,10 +490,12 @@ impl LibraryEditReader {
                 let raster = library_asset_is_raster(&asset);
                 let changed = self.transfer_to_closed(transfer, &edits, raster);
                 let result = changed.as_ref().unwrap_or(&edits);
-                let refresh = result.ai_masks_need_update
-                    || (result.exposure.ai_denoise_enabled
-                        && !raster
-                        && library_asset_ai_denoise_missing(&*self.platform, &asset));
+                let denoise_missing = result.exposure.ai_denoise_enabled
+                    && !raster
+                    && library_asset_ai_denoise_missing(&*self.platform, &asset);
+                let masks_stale = result.ai_masks_need_update;
+                let refresh = (masks_stale || denoise_missing)
+                    .then(|| masks_stale || result.masks.scene_depth_missing());
                 let Some(edits) = changed else {
                     return Ok((refresh, None));
                 };
@@ -509,8 +519,11 @@ impl LibraryEditReader {
                     if let Some(edited) = edited {
                         outcome.saved.push((asset.id.clone(), edited));
                     }
-                    if refresh {
-                        outcome.ai_refresh.push(asset);
+                    if let Some(masks_needed) = refresh {
+                        outcome.ai_refresh.push(AiRefreshPhoto {
+                            asset,
+                            masks_needed,
+                        });
                     }
                 }
                 Err(error) => outcome
@@ -712,7 +725,7 @@ impl CalibRawApp {
 
     pub(crate) fn start_library_ai_mask_refresh(
         &mut self,
-        photos: Vec<SidecarTarget>,
+        photos: &[AiRefreshPhoto],
         frame: &eframe::Frame,
     ) {
         if photos.is_empty() {
@@ -726,9 +739,10 @@ impl CalibRawApp {
             return;
         }
         let pending = photos
-            .into_iter()
+            .iter()
             .map(|photo| LibraryAiMaskRefreshJob {
-                photo,
+                photo: photo.asset.locator.clone(),
+                masks_needed: photo.masks_needed,
                 mask_targets: 0,
                 denoise: false,
             })
@@ -743,6 +757,7 @@ impl CalibRawApp {
             mask_total: 0,
             mask_completed: 0,
             failures: Vec::new(),
+            denoise_left_out: false,
             cancel_requested: false,
         });
         self.start_next_library_ai_mask_refresh(frame);
@@ -859,6 +874,7 @@ impl CalibRawApp {
         let mask_targets = self.masks.stack.content_dependencies().ai_run_count();
         let denoise = self.open_photo_ai_denoise_missing();
         if let Some(state) = self.ai.library_mask_refresh.as_mut() {
+            let denoise = denoise && !state.denoise_left_out;
             let previous_runs = state
                 .current
                 .as_ref()
@@ -1009,10 +1025,9 @@ impl CalibRawApp {
                 if !self.develop.exposure.ai_denoise_enabled || self.open_photo_ai_denoise_missing()
                 {
                     // The download was declined or failed, and the next photo
-                    // would ask for it again. The photos left keep what they
-                    // wait for until they are opened.
+                    // would ask for it again.
                     if self.ai_download_needed(calibraw_ai::AiFeature::Denoise) {
-                        self.cancel_library_ai_mask_refresh();
+                        self.leave_denoise_out_of_library_refresh(frame);
                         return;
                     }
                     let reason = tr("AI denoise was not applied").to_owned();
@@ -1049,6 +1064,33 @@ impl CalibRawApp {
         }
     }
 
+    /// Goes on with the AI masks alone. This photo and those left keep AI
+    /// denoise without its result until they are shown in Develop, and those
+    /// that wait for nothing else are not opened now.
+    fn leave_denoise_out_of_library_refresh(&mut self, frame: &eframe::Frame) {
+        // The failed download turned it off here alone.
+        if !self.develop.exposure.ai_denoise_enabled {
+            self.develop.exposure.ai_denoise_enabled = true;
+            self.develop.target_exposure.ai_denoise_enabled =
+                self.preview_exposure().ai_denoise_enabled;
+            self.note_edit_changed();
+        }
+        let Some(state) = self.ai.library_mask_refresh.as_mut() else {
+            return;
+        };
+        state.denoise_left_out = true;
+        state.pending.retain(|job| job.masks_needed);
+        if let Some(job) = state.current.as_mut().filter(|job| job.masks_needed) {
+            state.mask_total = state.mask_total.saturating_sub(usize::from(job.denoise));
+            job.denoise = false;
+            self.save_library_ai_refresh();
+            return;
+        }
+        let dropped_runs = state.current.take().map_or(0, |job| job.ai_runs());
+        state.mask_total = state.mask_total.saturating_sub(dropped_runs);
+        self.start_next_library_ai_mask_refresh(frame);
+    }
+
     fn save_library_ai_refresh(&mut self) {
         self.commit_edit_history_now();
         self.queue_explicit_sidecar_save();
@@ -1062,15 +1104,23 @@ impl CalibRawApp {
             return;
         };
         let cancelled = state.cancel_requested;
+        let failed = !state.failures.is_empty();
         let succeeded = state.completed.saturating_sub(state.failures.len());
+        let mut missing = state.failures;
+        if state.denoise_left_out {
+            missing.push(tr("AI denoise was not applied").to_owned());
+        }
         self.ui.active_tab = AppTab::Library;
+        // The photo left open is not loaded again when it is shown in Develop,
+        // which then asks for the result it lacks.
+        self.ai.denoise_resume_pending |= self.open_photo_ai_denoise_missing();
         self.library.refresh(&self.egui_ctx);
         let summary = if cancelled {
             tr_fmt(
                 "AI refresh cancelled after {completed}/{total} images.",
                 &[("completed", &state.completed), ("total", &state.total)],
             )
-        } else if state.failures.is_empty() {
+        } else if missing.is_empty() {
             if succeeded == 1 {
                 tr_fmt(
                     "Regenerated AI results for {count} image.",
@@ -1088,15 +1138,15 @@ impl CalibRawApp {
                 &[
                     ("succeeded", &succeeded),
                     ("total", &state.total),
-                    ("failures", &state.failures.join(" · ")),
+                    ("failures", &missing.join(" · ")),
                 ],
             )
         };
         self.library.set_status(summary.clone());
-        if state.failures.is_empty() {
-            self.announce(summary);
-        } else {
+        if failed {
             self.report_error(ErrorKind::AiMaskRefresh, summary);
+        } else {
+            self.announce(summary);
         }
         self.egui_ctx.request_repaint();
     }

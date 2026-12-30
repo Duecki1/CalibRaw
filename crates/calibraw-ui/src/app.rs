@@ -424,7 +424,7 @@ mod luts;
 mod manual_lens;
 mod presets;
 pub(crate) use library_adjustments::{
-    EditTransfer, EditTransferOrigin, LibraryEditTransferOutcome, LibraryJob,
+    AiRefreshPhoto, EditTransfer, EditTransferOrigin, LibraryEditTransferOutcome, LibraryJob,
 };
 pub(crate) use luts::{
     missing_look_lut_notice, LutChoice, LutFolderSetting, LutFolderStatus, LutRef, LutState,

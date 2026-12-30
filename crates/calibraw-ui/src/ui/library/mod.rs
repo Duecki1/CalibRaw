@@ -878,7 +878,7 @@ struct LibraryPermanentDeleteConfirmation {
 
 #[derive(Clone)]
 struct LibraryAiMaskRefreshPrompt {
-    assets: Vec<LibraryAsset>,
+    photos: Vec<crate::app::AiRefreshPhoto>,
     /// The results were asked for, by turning on AI denoise in Batch edit, so
     /// they are generated without the question.
     requested: bool,

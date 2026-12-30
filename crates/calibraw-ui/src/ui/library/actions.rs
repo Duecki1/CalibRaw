@@ -1272,14 +1272,14 @@ pub(crate) fn show_library_action_overlays(
             show_ai_mask_refresh_choice(
                 ui,
                 "library-ai-mask-refresh-prompt",
-                prompt.assets.len(),
+                prompt.photos.len(),
                 can_regenerate,
             )
         });
     if let Some(choice) = refresh_choice {
         if let Some(prompt) = app.library.ai_mask_refresh_prompt.take() {
             if choice == AiMaskRefreshChoice::Regenerate {
-                start_library_ai_mask_refresh_for_assets(app, prompt.assets, frame);
+                app.start_library_ai_mask_refresh(&prompt.photos, frame);
             }
         }
     }
