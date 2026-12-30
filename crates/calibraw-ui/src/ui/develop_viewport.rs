@@ -455,8 +455,9 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     crate::ui::preview::remember_photo_control(&context, compare);
     // Nothing floats over the photo here; forget the docked arrangement's.
     crate::ui::preview::remember_mask_list(&context, None);
-    Sidebar::show_ai_update_on_photo(&context, app, frame, exposed);
-    Sidebar::show_remove_draft_on_photo(&context, app, frame, exposed);
+    let area = Sidebar::overlay_photo_area(exposed);
+    Sidebar::show_ai_update_on_photo(&context, app, frame, area);
+    Sidebar::show_remove_draft_on_photo(&context, app, frame, area);
 
     // With a photo from the Library the sheet and the bars rise together from
     // below the area. Only they move: the photo's place is the one at rest.
@@ -1109,8 +1110,9 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     crate::ui::preview::remember_photo_control(&context, compare);
     // Nothing floats over the photo here; forget the docked arrangement's.
     crate::ui::preview::remember_mask_list(&context, None);
-    Sidebar::show_ai_update_on_photo(&context, app, frame, exposed);
-    Sidebar::show_remove_draft_on_photo(&context, app, frame, exposed);
+    let area = Sidebar::overlay_photo_area(exposed);
+    Sidebar::show_ai_update_on_photo(&context, app, frame, area);
+    Sidebar::show_remove_draft_on_photo(&context, app, frame, area);
     if app.develop_ui.sidebar_open {
         egui::Area::new(egui::Id::new("landscape-overlay-tools"))
             .order(egui::Order::Middle)

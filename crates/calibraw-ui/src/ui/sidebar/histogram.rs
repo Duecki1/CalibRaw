@@ -216,7 +216,7 @@ impl Sidebar {
     }
 
     /// The histogram overlay's rect as last placed, while it is shown.
-    fn histogram_overlay_rect(ctx: &egui::Context) -> Option<egui::Rect> {
+    pub(super) fn histogram_overlay_rect(ctx: &egui::Context) -> Option<egui::Rect> {
         ctx.data(|data| data.get_temp(egui::Id::new("develop-histogram-overlay-rect")))
     }
 
@@ -237,7 +237,7 @@ impl Sidebar {
             }
         }
         if let Some(button) = crate::ui::preview::ai_update_button(ctx) {
-            region.max.x = button.left().min(region.max.x).max(region.min.x);
+            region.max.x = button.rest.left().min(region.max.x).max(region.min.x);
         }
         if let Some(control) = crate::ui::preview::photo_control(ctx) {
             if control.center().y < region.center().y {
@@ -249,50 +249,47 @@ impl Sidebar {
         Some(region)
     }
 
-    /// Where the histogram overlay shows over the top left of the preview
-    /// `canvas` this frame, while it is switched on and the canvas has room
-    /// for it. Keeps clear of any control placed in the upper right (such as
+    /// Where the histogram overlay shows at the top left of `area`, the part
+    /// of the preview surfaces float in, while it is switched on and the area
+    /// has room for it. Keeps clear of any control placed in the upper right (such as
     /// Compare in Portrait Masks).
     pub(in crate::ui::sidebar) fn histogram_overlay_placement(
         ctx: &egui::Context,
         app: &CalibRawApp,
-        canvas: egui::Rect,
+        area: egui::Rect,
     ) -> Option<egui::Rect> {
         if !app.develop_ui.histogram_open
             || !app.develop_ui.histogram_overlay
             || !Self::tab_shows_histogram(app.ui.sidebar_tab)
-            || canvas.width() < 120.0
-            || canvas.height() < 120.0
+            || area.width() < 104.0
+            || area.height() < 104.0
         {
             return None;
         }
-        let mut max_width = (canvas.width() - 16.0).min(220.0);
+        let mut max_width = area.width().min(220.0);
         if let Some(control) = crate::ui::preview::photo_control(ctx)
-            .filter(|control| control.center().y < canvas.center().y)
+            .filter(|control| control.center().y < area.center().y)
         {
-            let room = control.left() - canvas.left() - 16.0;
+            let room = control.left() - area.left() - 8.0;
             if room < 100.0 {
                 return None;
             }
             max_width = max_width.min(room);
         }
         let size = egui::vec2(max_width.max(100.0), 64.0);
-        Some(egui::Rect::from_min_size(
-            canvas.left_top() + egui::vec2(8.0, 8.0),
-            size,
-        ))
+        Some(egui::Rect::from_min_size(area.min, size))
     }
 
-    /// The histogram plot alone, translucent over the top left of the
-    /// preview `canvas`, while it is switched on.
+    /// The histogram plot alone, translucent at the top left of `area`, the
+    /// part of the preview surfaces float in, while it is switched on.
     pub(crate) fn show_histogram_overlay(
         ctx: &egui::Context,
         app: &mut CalibRawApp,
-        canvas: egui::Rect,
+        area: egui::Rect,
     ) {
         let placed = egui::Id::new("develop-histogram-overlay-rect");
         ctx.data_mut(|data| data.remove::<egui::Rect>(placed));
-        let Some(rect) = Self::histogram_overlay_placement(ctx, app, canvas) else {
+        let Some(rect) = Self::histogram_overlay_placement(ctx, app, area) else {
             return;
         };
         // On Portrait the whole plot opens its menu, as its corners are too

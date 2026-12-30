@@ -54,7 +54,13 @@ impl CalibRawApp {
         let exposed = unobscured.unwrap_or_else(|| ui.available_rect_before_wrap());
         crate::ui::preview::remember_exposed_canvas(ui.ctx(), exposed);
         if !self.full_screen() {
-            crate::ui::sidebar::Sidebar::show_histogram_overlay(ui.ctx(), self, exposed);
+            use crate::ui::sidebar::Sidebar;
+            let area = if unobscured.is_none() {
+                Sidebar::docked_photo_area(ui.ctx(), exposed)
+            } else {
+                exposed.shrink(8.0)
+            };
+            Sidebar::show_histogram_overlay(ui.ctx(), self, area);
         }
         let photo = photo.or(unobscured.map(PhotoArea::clear));
         let compare = self

@@ -230,6 +230,16 @@ const DOCUMENTS: [Document; 6] = [
     Document::MonochromeEdited,
 ];
 
+/// What a case shows of the button that updates the AI results.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AiUpdateView {
+    Closed,
+    /// Opened to its text by the mouse over it.
+    Hovered,
+    /// The question a tap on it asks.
+    Asked,
+}
+
 /// What a case prepares beyond its tab and document.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Setup {
@@ -292,10 +302,8 @@ enum Setup {
     /// The photo is a JPEG, which the top bar's tag names.
     RenderedPhoto,
     /// An effect waits for its scene depth, so the button that updates the AI
-    /// results shows over the photo; tapped, if `asked`, its question.
-    AiUpdate {
-        asked: bool,
-    },
+    /// results shows over the photo.
+    AiUpdate(AiUpdateView),
     /// Compare on in a layout that shows the original beside the edit.
     Compare(crate::app::CompareLayout),
     /// The crop shows this overlay, faced this way.
@@ -419,7 +427,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 118] = [
+const CASES: [Case; 119] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -435,11 +443,15 @@ const CASES: [Case; 118] = [
         ..case("jpeg-photo", AppTab::Develop, SidebarTab::Adjustments)
     },
     Case {
-        setup: Setup::AiUpdate { asked: false },
+        setup: Setup::AiUpdate(AiUpdateView::Closed),
         ..case("ai-update", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
-        setup: Setup::AiUpdate { asked: true },
+        setup: Setup::AiUpdate(AiUpdateView::Hovered),
+        ..case("ai-update-hovered", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        setup: Setup::AiUpdate(AiUpdateView::Asked),
         ..case("ai-update-question", AppTab::Develop, SidebarTab::Masks)
     },
     case("crop", AppTab::Develop, SidebarTab::Crop),
@@ -1080,7 +1092,7 @@ impl Case {
                 | Setup::Announcements
                 | Setup::Compare(_)
                 | Setup::RenderedPhoto
-                | Setup::AiUpdate { .. }
+                | Setup::AiUpdate(AiUpdateView::Closed | AiUpdateView::Asked)
                 | Setup::CropOverlay(..)
                 | Setup::CropTurn => true,
                 Setup::Adjustment(AdjustmentSection::ColorMixer)
@@ -1095,7 +1107,8 @@ impl Case {
                 Setup::MasksDocked
                 | Setup::MasksCollapsed
                 | Setup::EditHistory
-                | Setup::SidePanelInfo => caps.is_desktop(),
+                | Setup::SidePanelInfo
+                | Setup::AiUpdate(AiUpdateView::Hovered) => caps.is_desktop(),
                 Setup::ExportProgress => caps.tasks_run_in_service || size[0] >= size[1],
                 Setup::ExportFrame
                 | Setup::ExportWatermark
@@ -2144,7 +2157,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     Setup::RenderedPhoto => {
                         app.develop.current_label = Some("DSC08055.JPG".to_owned());
                     }
-                    Setup::AiUpdate { .. } => app
+                    Setup::AiUpdate(_) => app
                         .masks
                         .stack
                         .global_effects
@@ -2185,7 +2198,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 let settle_frames = match case.setup {
                     Setup::MaskPicker if !docked => SETTLE_FRAMES + 5,
                     Setup::PortraitMenu | Setup::MaskPicker => SETTLE_FRAMES + 2,
-                    Setup::AiUpdate { .. } => SETTLE_FRAMES + 2,
+                    Setup::AiUpdate(_) => SETTLE_FRAMES + 2,
                     // The dialog opens in frame 4 and the list is pasted in
                     // frame 6.
                     Setup::LibrarySelectByList => SETTLE_FRAMES + 6,
@@ -2329,7 +2342,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             | Setup::CropTurn
                             | Setup::PresetGroupOpened
                             | Setup::LibrarySelectByList
-                            | Setup::AiUpdate { asked: true }
+                            | Setup::AiUpdate(AiUpdateView::Hovered | AiUpdateView::Asked)
                     )
                     || case.guide != Guide::None;
                 // The panel's header holds its ⋯, and a tutorial is about the
@@ -2640,13 +2653,25 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             tap(labelled_widget(accessible.as_ref(), control, screen, false)
                                 .unwrap_or_else(|| panic!("{name}: a control labelled {control}")))
                         }
-                        (Setup::AiUpdate { asked: true }, 3) | (Setup::LibrarySelectByList, 3) => {
+                        (
+                            Setup::AiUpdate(AiUpdateView::Hovered | AiUpdateView::Asked)
+                            | Setup::LibrarySelectByList,
+                            3,
+                        ) => {
                             let control = tr(match case.setup {
                                 Setup::LibrarySelectByList => "Select by list",
-                                _ => "AI results need updating",
+                                _ => "Update AI results",
                             });
-                            tap(labelled_widget(accessible.as_ref(), control, screen, false)
-                                .unwrap_or_else(|| panic!("{name}: a control labelled {control}")))
+                            let control =
+                                labelled_widget(accessible.as_ref(), control, screen, false)
+                                    .unwrap_or_else(|| {
+                                        panic!("{name}: a control labelled {control}")
+                                    });
+                            if case.setup == Setup::AiUpdate(AiUpdateView::Hovered) {
+                                vec![egui::Event::PointerMoved(control)]
+                            } else {
+                                tap(control)
+                            }
                         }
                         (Setup::LibrarySelectByList, 6) => vec![egui::Event::Paste(
                             "DSC08055, DSC08058.ARW\n8061 DSC09999".to_owned(),
@@ -3014,7 +3039,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     app.masks.stack.masks[1].effect_components.pop();
                 }
                 app.develop_ui.effect_graphics.crop = None;
-                if let Setup::AiUpdate { .. } = case.setup {
+                if let Setup::AiUpdate(_) = case.setup {
                     app.masks.stack.global_effects.pop();
                     app.develop_ui.ai_update_prompt = false;
                 }
@@ -3119,12 +3144,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 for id in output.textures_delta.free.drain() {
                     renderer.free_texture(&id);
                 }
-                if matches!(case.setup, Setup::MaskStroke | Setup::CropTurn)
-                    || matches!(case.guide, Guide::Popup { .. })
+                if matches!(
+                    case.setup,
+                    Setup::MaskStroke | Setup::CropTurn | Setup::AiUpdate(AiUpdateView::Hovered)
+                ) || matches!(case.guide, Guide::Popup { .. })
                 {
                     // Ends the stroke or the wheel's drag, which the next case
                     // starts without, and takes the pointer off the popup's
-                    // control.
+                    // control or the AI update button.
                     let mut released = context.run_ui(
                         egui::RawInput {
                             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),

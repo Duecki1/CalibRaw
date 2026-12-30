@@ -758,8 +758,9 @@ impl eframe::App for CalibRawApp {
                 if let Some((rect, shown)) = list {
                     Sidebar::show_mask_list_on_photo(ui.ctx(), self, frame, rect, canvas, shown);
                 }
-                Sidebar::show_ai_update_on_photo(ui.ctx(), self, frame, canvas);
-                Sidebar::show_remove_draft_on_photo(ui.ctx(), self, frame, canvas);
+                let area = Sidebar::docked_photo_area(ui.ctx(), canvas);
+                Sidebar::show_ai_update_on_photo(ui.ctx(), self, frame, area);
+                Sidebar::show_remove_draft_on_photo(ui.ctx(), self, frame, area);
                 let swipe = self.show_preview(ui, frame, None, None);
                 surfaces.round_canvas_corners(ui, canvas, self.develop_ui.filmstrip_open);
                 // Once the photo's frame is drawn: opening the next one closes it.

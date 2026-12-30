@@ -158,6 +158,16 @@ impl DockedSurfaces {
         self.gap > 0
     }
 
+    /// Space the fitted photo keeps from the edges of its docked canvas, in
+    /// points: none on a phone's flat canvas, whose edges the photo reaches.
+    pub(crate) const fn photo_inset(self) -> f32 {
+        if self.inset() {
+            18.0
+        } else {
+            0.0
+        }
+    }
+
     /// Shows a resizable docked panel on `side`, with `id`, in `frame`:
     /// `sizes` sets its size limits, and its contents run in
     /// [`docked_panel_contents`]. Flat panels show egui's separator line.

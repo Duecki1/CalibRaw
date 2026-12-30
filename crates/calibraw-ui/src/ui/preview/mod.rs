@@ -206,20 +206,29 @@ fn ai_update_button_id() -> egui::Id {
     egui::Id::new("develop-ai-update-button-rect")
 }
 
+/// Where the AI update button is over the photo.
+#[derive(Clone, Copy)]
+pub(crate) struct AiUpdateButton {
+    /// Its place while closed, which other overlays keep clear of.
+    pub(crate) rest: Rect,
+    /// What it covers now: more than `rest` while it is open.
+    pub(crate) shown: Rect,
+}
+
 /// Remembers where the AI update button shows over the photo, or that it
 /// does not; call it each frame the preview is laid out.
-pub(crate) fn remember_ai_update_button(ctx: &egui::Context, rect: Option<Rect>) {
+pub(crate) fn remember_ai_update_button(ctx: &egui::Context, button: Option<AiUpdateButton>) {
     ctx.data_mut(|data| {
-        if let Some(rect) = rect {
-            data.insert_temp(ai_update_button_id(), rect);
+        if let Some(button) = button {
+            data.insert_temp(ai_update_button_id(), button);
         } else {
-            data.remove::<Rect>(ai_update_button_id());
+            data.remove::<AiUpdateButton>(ai_update_button_id());
         }
     });
 }
 
 /// The AI update button over the photo, as last placed.
-pub(crate) fn ai_update_button(ctx: &egui::Context) -> Option<Rect> {
+pub(crate) fn ai_update_button(ctx: &egui::Context) -> Option<AiUpdateButton> {
     ctx.data(|data| data.get_temp(ai_update_button_id()))
 }
 
@@ -249,7 +258,7 @@ pub(super) fn photo_control_contains(ctx: &egui::Context, point: Pos2) -> bool {
     [
         photo_control(ctx),
         mask_list_rect(ctx),
-        ai_update_button(ctx),
+        ai_update_button(ctx).map(|button| button.shown),
         tool_pill(ctx),
     ]
     .into_iter()
