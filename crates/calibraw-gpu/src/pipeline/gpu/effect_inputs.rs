@@ -1,17 +1,17 @@
 //! GPU inputs that only some effects read, allocated the first time one of
 //! them renders: scene depth and the scene map that every depth-reading effect
 //! shares, the scene shadow map, the image-light map that Fog and Smoke
-//! scatter, the broad light that Surface's Glow changes, the contours
-//! and the light that Glow and Neon emit into the scene, the haze map Dehaze applies, the LUT the view pass applies, the scene
-//! bake (`scene`), whose working image a pass of this pipeline accumulates,
-//! the Glow's pyramids (`styled_glow`) and Lens Blur's textures (`defocus`).
+//! scatter, the broad light that Surface's Glow changes, the contours and the
+//! light that Glow and Neon emit into the scene, the haze map Dehaze applies,
+//! the LUT the view pass applies, the scene bake (`scene`), whose working image
+//! a pass of this pipeline accumulates, the Glow's pyramids (`styled_glow`) and
+//! Lens Blur's textures (`defocus`).
 //!
 //! Until then the passes that read them are bound to placeholders of one
 //! texel, so a pipeline whose edits never use these effects holds none of their
-//! memory. The process
-//! budget reserves them with the pipeline (`GpuResourceResidency::OnDemand`),
-//! so allocating them later cannot exceed it. Once allocated they stay until
-//! the pipeline is dropped.
+//! memory. The process budget reserves them with the pipeline
+//! (`GpuResourceResidency::OnDemand`), so allocating them later cannot exceed
+//! it. Once allocated they stay until the pipeline is dropped.
 //!
 //! The LUT texture is the exception: its size depends on the LUT, so it takes
 //! its own reservation when a LUT is uploaded, and pipelines without one

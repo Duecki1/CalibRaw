@@ -435,8 +435,9 @@ fn blur_image_lights_vertical(@builtin(global_invocation_id) dispatch_gid: vec3<
         vec4<f32>(mix(core, tail, IMAGE_LIGHT_TAIL_SHARE), 1.0));
 }
 
-// Samples along each edge of a cell of a full-image grid whose cells need not
-// read every pixel.
+// Fewest samples along each edge of a cell of a full-image grid whose cells need
+// not read every pixel; a smaller cell reads all of its pixels, and no cell takes
+// twice as many.
 const CELL_SAMPLES_PER_EDGE: i32 = 16;
 
 // The samples this tile takes in a cell of a full-image grid, in global pixels:
