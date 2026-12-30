@@ -1,0 +1,88 @@
+name: Retry Mac builds
+
+# GitHub gives up on a job that no hosted runner takes within about 15 minutes
+# ("The job was not acquired by Runner of type hosted even after multiple
+# attempts") and fails its run, although nothing was built. That is common for
+# the macos-15 runners, so this re-runs those jobs. Failures of the build
+# itself are left alone.
+#
+# workflow_run uses the version of this file on main and a token that can write.
+# It only calls the API and never checks out or executes pull request code.
+on:
+  workflow_run:
+    workflows:
+      - Build iOS
+      - Build macOS
+    types:
+      - completed
+
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+
+jobs:
+  retry:
+    name: Re-run jobs that never got a runner
+    # The first attempt only: the job below follows the later ones itself,
+    # because events caused by GITHUB_TOKEN may not start another workflow.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Re-run until every job had a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          MAX_ATTEMPTS: "6"
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          run="repos/$REPOSITORY/actions/runs/$RUN_ID"
+
+          for (( attempt = 1; attempt < MAX_ATTEMPTS; attempt++ )); do
+            # An API error counts as "not finished yet" and is asked again.
+            until conclusion="$(gh api "$run" --jq \
+                "select(.run_attempt >= $attempt and .status == \"completed\") | .conclusion")" \
+                && [ -n "$conclusion" ]; do
+              sleep 60
+            done
+            if [ "$conclusion" != failure ]; then
+              echo "Attempt $attempt ended with: $conclusion"
+              exit 0
+            fi
+
+            # A job without a runner is cancelled before its first step.
+            built="$(gh api "$run/jobs?per_page=100" --jq '.jobs[]
+              | select(.conclusion != "success" and .conclusion != "skipped")
+              | select(.conclusion != "cancelled" or (.steps | length) > 0)
+              | .name')"
+            if [ -n "$built" ]; then
+              printf 'Not re-running, these jobs had a runner:\n%s\n' "$built"
+              exit 0
+            fi
+
+            # A re-run of an outdated commit would cancel the newer commit's
+            # build, which shares its concurrency group.
+            if [ "$EVENT" = pull_request ]; then
+              tip="$(gh api --method GET "repos/$REPOSITORY/pulls" \
+                -f state=open -f "head=$HEAD_OWNER:$HEAD_BRANCH" --jq '.[0].head.sha')"
+            else
+              tip="$(gh api --method GET "repos/$REPOSITORY/commits" \
+                -f "sha=$HEAD_BRANCH" -f per_page=1 --jq '.[0].sha')"
+            fi
+            if [ "$tip" != "$HEAD_SHA" ]; then
+              echo "Not re-running, $HEAD_SHA is no longer the latest commit."
+              exit 0
+            fi
+
+            echo "Attempt $attempt got no runner, starting attempt $((attempt + 1))"
+            gh api --method POST "$run/rerun-failed-jobs"
+          done
