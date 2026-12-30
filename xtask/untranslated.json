@@ -38,6 +38,7 @@
   {
     "reason": "Stored ids and placeholder names that are the same in every language",
     "texts": [
+      "DSC01234, DSC01240, DSC01251",
       "FocalLength",
       "MouseBack",
       "MouseForward",

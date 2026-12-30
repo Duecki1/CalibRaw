@@ -1,9 +1,14 @@
 use super::Ui;
 use crate::i18n::tr;
 use crate::pipeline::effect_params::FloatParamSpec;
+use crate::pipeline::graphics::BlendMode;
 
 /// Keep the detail sliders full-width even in narrow portrait cards.
-pub(super) fn effect_details(ui: &mut Ui, label: &str, body: impl FnOnce(&mut Ui) -> bool) -> bool {
+pub(in crate::ui::sidebar) fn effect_details(
+    ui: &mut Ui,
+    label: &str,
+    body: impl FnOnce(&mut Ui) -> bool,
+) -> bool {
     effect_details_with_help(ui, label, None, body)
 }
 
@@ -21,6 +26,32 @@ pub(super) fn effect_details_with_help(
         section.header.on_hover_text(help);
     }
     section.body.unwrap_or(false)
+}
+
+/// The Blend mode dropdown of a Text block or an image.
+pub(super) fn blend_choice(ui: &mut Ui, id_salt: &'static str, value: &mut BlendMode) -> bool {
+    let mut blend = *value;
+    moduwu_design::form_combo(
+        ui,
+        tr("Blend mode"),
+        id_salt,
+        tr(blend.label()),
+        160.0,
+        |ui| {
+            for (index, group) in BlendMode::GROUPS.iter().enumerate() {
+                if index > 0 {
+                    ui.separator();
+                }
+                for mode in *group {
+                    moduwu_design::combo_value(ui, &mut blend, *mode, tr(mode.label()));
+                }
+            }
+        },
+    );
+    ui.add_space(moduwu_design::SPACE_SM);
+    let changed = blend != *value;
+    *value = blend;
+    changed
 }
 
 /// A random-pattern seed: a Shuffle button and the exact number, so a look

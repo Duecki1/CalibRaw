@@ -7,11 +7,12 @@
 //! is sharpened against a block's edge. Coverage is a block's alpha times its
 //! opacity: its text drawn at its size in the file, or its image's own alpha.
 //! A block's mask is not read, so a block its mask hides in part still
-//! protects all of it.
+//! protects all of it. The photo shows through a block in a blend mode other
+//! than Normal, so such a block is sharpened with it.
 
 use super::*;
 use crate::pipeline::effect_lanes::text as lanes;
-use crate::pipeline::graphics::GraphicContent;
+use crate::pipeline::graphics::{BlendMode, GraphicContent};
 use crate::pipeline::{EffectComponent, MaskEffect, MaskEffectSettings, PackContext};
 
 /// Longest side text is drawn at for its coverage; larger text is magnified.
@@ -31,7 +32,7 @@ struct ProtectedBlock {
     size: [usize; 2],
     /// The texels the block's extent covers.
     box_texels: [f32; 2],
-    /// Centre and size, in output pixels.
+    /// Centre and size of what the block draws, in output pixels.
     center: [f32; 2],
     extent: [f32; 2],
     cosine: f32,
@@ -138,7 +139,8 @@ impl ProtectedBlock {
         let opacity = (lane(lanes::OPACITY) / 100.0).clamp(0.0, 1.0);
         let extent = [lane(lanes::EXTENT_W), lane(lanes::EXTENT_H)]
             .map(|percent| percent / 100.0 * short_edge);
-        if opacity <= 0.0 || !extent.iter().all(|edge| *edge > 0.0) {
+        let covers = lane(lanes::BLEND) == BlendMode::Normal.shader_id() as f32;
+        if !covers || opacity <= 0.0 || !extent.iter().all(|edge| *edge > 0.0) {
             return None;
         }
         let (alpha, size, box_texels) = match &content {
@@ -159,21 +161,22 @@ impl ProtectedBlock {
                 (alpha, size, unit.map(|edge| edge * em))
             }
             GraphicContent::Image(image) => {
-                let rgba = image.rgba().ok()?;
-                let alpha = rgba
-                    .chunks_exact(4)
+                let pixels = image.pixels().ok()?;
+                let size = [image.width() as usize, image.height() as usize];
+                let alpha = (0..size[1])
+                    .flat_map(|y| pixels.row(y).chunks_exact(4))
                     .map(|pixel| f32::from(pixel[3]) / 255.0 * opacity)
                     .collect();
-                let size = [image.width() as usize, image.height() as usize];
                 (alpha, size, size.map(|edge| edge as f32))
             }
         };
-        let center = [
-            lane(lanes::CENTER_X) / 100.0 * raster[0],
-            lane(lanes::CENTER_Y) / 100.0 * raster[1],
-        ];
         let angle = lane(lanes::ROTATION).to_radians();
         let (sine, cosine) = angle.sin_cos();
+        let shift = lane(lanes::SHIFT) / 100.0 * short_edge;
+        let center = [
+            lane(lanes::CENTER_X) / 100.0 * raster[0] + shift * cosine,
+            lane(lanes::CENTER_Y) / 100.0 * raster[1] + shift * sine,
+        ];
         // Half the rotated block's bounding box, and a pixel for the
         // neighbours and the filter.
         let reach = [

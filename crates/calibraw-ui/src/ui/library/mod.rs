@@ -41,9 +41,10 @@ mod local;
 mod media_library;
 mod merge;
 mod review;
+mod select_by_list;
 mod sources;
 mod state;
-pub(crate) use state::LibraryPreferences;
+pub(crate) use state::{HddMode, LibraryPreferences};
 mod storage;
 mod thumbnails;
 mod view;
@@ -759,6 +760,11 @@ enum ScanEvent {
         warning_count: usize,
         truncated: bool,
     },
+    /// Whether the scanned folder is on a hard drive.
+    HardDrive {
+        generation: u64,
+        hard_drive: bool,
+    },
     FolderTree {
         generation: u64,
         tree: LibraryFolderNode,
@@ -1128,6 +1134,7 @@ pub(crate) struct LibraryState {
     /// The manual worker limit; see `automatic_thumbnail_workers`.
     thumbnail_workers: usize,
     automatic_thumbnail_workers: bool,
+    hdd_mode: HddMode,
     sort_order: LibrarySortOrder,
     view: LibraryView,
     search_query: String,
@@ -1155,6 +1162,7 @@ pub(crate) struct LibraryState {
     delete_confirmation: Option<LibraryDeleteConfirmation>,
     permanent_delete_confirmation: Option<LibraryPermanentDeleteConfirmation>,
     raw_name_dialog: Option<LibraryRawNameDialog>,
+    select_by_list: Option<select_by_list::SelectByListDialog>,
     export_dialog: Option<LibraryExportDialog>,
     adjustment_copy_dialog: Option<LibraryAdjustmentCopyDialog>,
     adjustment_paste_dialog: Option<LibraryAdjustmentPasteDialog>,

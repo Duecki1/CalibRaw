@@ -15,11 +15,11 @@ const MIN_LIST_WIDTH: f32 = 160.0;
 /// its larger eye.
 const TABLET_LIST_WIDTH: f32 = 224.0;
 const TABLET_MIN_LIST_WIDTH: f32 = 208.0;
-/// Space between the floating list or the side strip and the canvas edges,
-/// in points.
-pub(in crate::ui::sidebar) const LIST_INSET: f32 = 12.0;
+/// Space between a surface floating over the photo and the edges of a canvas
+/// the photo reaches, in points.
+const SURFACE_INSET: f32 = 12.0;
 /// Space between a surface floating over the canvas, such as the mask list
-/// or the AI update card, and a control above, below or beside it, in
+/// or the AI update button, and a control above, below or beside it, in
 /// points.
 pub(in crate::ui::sidebar) const CONTROL_GAP: f32 = 8.0;
 /// Space between the floating list's edge and its rows, in points.
@@ -66,7 +66,7 @@ const MASK_LIST_CORNERS: [(MaskListCorner, &str); 4] = [
     (MaskListCorner::BottomRight, "Bottom right"),
 ];
 
-/// The translucent surface the mask list and the AI update card float over
+/// The translucent surface the mask list and the AI update button float over
 /// the photo on, with a hairline edge and, where it floats free of the
 /// canvas edges, [`Self::SHADOW`].
 pub(in crate::ui::sidebar) struct PhotoSurface {
@@ -151,9 +151,23 @@ impl Sidebar {
         column + surfaces.gap()
     }
 
+    /// The part of a docked `canvas` that surfaces float in: where its photo
+    /// is inset, the area that is fitted to, so their edges line up with those
+    /// of a photo that fills it.
+    pub(crate) fn docked_photo_area(ctx: &egui::Context, canvas: Rect) -> Rect {
+        let photo_inset = crate::ui::layout::DockedSurfaces::of(ctx).photo_inset();
+        canvas.shrink(photo_inset.max(SURFACE_INSET))
+    }
+
+    /// The part of an overlay layout's `exposed` canvas that surfaces float
+    /// in.
+    pub(crate) fn overlay_photo_area(exposed: Rect) -> Rect {
+        exposed.shrink(SURFACE_INSET)
+    }
+
     /// The floating list's width and the narrowest it gets before it
     /// collapses.
-    pub(in crate::ui::sidebar) fn floating_mask_list_widths(ctx: &egui::Context) -> (f32, f32) {
+    fn floating_mask_list_widths(ctx: &egui::Context) -> (f32, f32) {
         if moduwu_design::Metrics::of(ctx).touch_layout {
             (TABLET_LIST_WIDTH, TABLET_MIN_LIST_WIDTH)
         } else {
@@ -170,7 +184,7 @@ impl Sidebar {
             MaskListPlacement::Floating => {
                 let (_, min_width) = Self::floating_mask_list_widths(ctx);
                 crate::ui::preview::exposed_canvas(ctx)
-                    .is_none_or(|canvas| canvas.width() >= min_width + 2.0 * LIST_INSET)
+                    .is_none_or(|canvas| Self::docked_photo_area(ctx, canvas).width() >= min_width)
             }
         }
     }
@@ -213,7 +227,7 @@ impl Sidebar {
         if !Self::shows_mask_list(app) || docked {
             return None;
         }
-        let inner = canvas.shrink(LIST_INSET);
+        let inner = Self::docked_photo_area(ctx, canvas);
         let available = inner.width();
         let (list_width, min_width) = Self::floating_mask_list_widths(ctx);
         let shown = if app.preferences.mask_list_placement == MaskListPlacement::Floating
@@ -242,7 +256,7 @@ impl Sidebar {
         let column = egui::Rangef::new(left, left + width);
         let (mut start, mut end) = (inner.top(), inner.bottom());
         for reserved in [
-            Self::histogram_overlay_placement(ctx, app, canvas),
+            Self::histogram_overlay_placement(ctx, app, inner),
             Some(filmstrip_toggle),
         ]
         .into_iter()

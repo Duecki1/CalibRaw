@@ -245,6 +245,8 @@ impl CalibRawApp {
         // A worker still rendering it finds its receiver gone.
         self.compare.reference = None;
         self.sync_compare_original_toggle();
+        // The reference covered the edit a fade would show first.
+        self.preview.original_fade.clear();
     }
 
     /// What the canvas paints for Compare this frame; `None` while Compare

@@ -337,9 +337,9 @@ pub(super) struct SceneToneUniforms {
     /// `sigmoid_power`; [`ViewTransformMode::DisplayRetone`] inverts it.
     pub(super) reference_sigmoid_curve: [f32; 4],
     pub(super) reference_sigmoid_power: [f32; 4],
-    /// Global point curves (master, red, green, blue), each packed by
+    /// Global point curves (master, red, green, blue, parametric), each packed by
     /// [`pack_local_point_curve`]: eight point pairs, then `[count, identity, 0, 0]`.
-    pub(super) tone_curves: [[[f32; 4]; LOCAL_POINT_CURVE_BLOCKS]; 4],
+    pub(super) tone_curves: [[[f32; 4]; LOCAL_POINT_CURVE_BLOCKS]; 5],
     pub(super) hsl_hue_0: [f32; 4],
     pub(super) hsl_hue_1: [f32; 4],
     pub(super) hsl_saturation_0: [f32; 4],
@@ -412,7 +412,7 @@ pub(super) struct EffectsUniforms {
 
 const _: () =
     assert!(std::mem::size_of::<EffectsUniforms>() == EFFECTS_UNIFORMS_SIZE_BYTES as usize);
-const _: () = assert!(GPU_STAGE_UNIFORM_SIZE_BYTES == 2_480);
+const _: () = assert!(GPU_STAGE_UNIFORM_SIZE_BYTES == 2_624);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]

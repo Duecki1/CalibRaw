@@ -5,6 +5,7 @@ mod editors;
 mod entry;
 pub(super) mod files;
 mod gamepad;
+mod hard_drive;
 mod keyboard_layout;
 #[cfg(target_os = "macos")]
 mod macos_menu;

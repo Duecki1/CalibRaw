@@ -122,7 +122,7 @@ fn image_controls(ui: &mut Ui, view: WatermarkView<'_>) -> bool {
         return moduwu_design::secondary_button_enabled(ui, enabled, tr("Choose image…")).clicked();
     };
     ui.horizontal(|ui| {
-        graphic_thumbnail(ui, texture, size, tr("Watermark image"));
+        graphic_thumbnail(ui, Some(texture), size, tr("Watermark image"));
         moduwu_design::secondary_button_enabled(ui, enabled, tr("Change image…")).clicked()
     })
     .inner

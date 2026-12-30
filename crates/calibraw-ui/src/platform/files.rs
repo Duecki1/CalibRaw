@@ -99,6 +99,12 @@ pub(crate) const fn trash_name() -> &'static str {
     }
 }
 
+/// Whether `folder` is on a spinning hard drive; `false` also where that is
+/// unknown. It reads the file system, so call it on a worker thread.
+pub(crate) fn is_on_hard_drive(folder: &Path) -> bool {
+    imp::is_on_hard_drive(folder)
+}
+
 /// Whether CalibRaw runs inside Flatpak, whose document grants and host
 /// services need portal-specific handling.
 pub(crate) fn is_flatpak() -> bool {
@@ -174,6 +180,10 @@ mod imp {
             "The trash is not available on Android"
         }
         .to_owned())
+    }
+
+    pub(super) fn is_on_hard_drive(_folder: &Path) -> bool {
+        false
     }
 
     pub(super) fn is_flatpak() -> bool {

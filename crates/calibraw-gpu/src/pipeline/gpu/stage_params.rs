@@ -351,6 +351,7 @@ pub(super) fn pack_scene_tone_params(ctx: &GpuParamContext<'_>) -> SceneToneUnif
         &exposure.tone_curve_red,
         &exposure.tone_curve_green,
         &exposure.tone_curve_blue,
+        &exposure.parametric_curve.point_curve(),
     ]
     .map(pack_local_point_curve);
     let mut point_colors = [PackedPointColor::zeroed(); MAX_POINT_COLORS];

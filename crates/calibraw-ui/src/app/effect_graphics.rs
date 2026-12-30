@@ -10,17 +10,21 @@
 //! part of the edit (`GraphicImage` keeps its encoded file); an imported font
 //! is copied into the `fonts` folder beside the settings file, offered for
 //! every photo from then on, and loaded again at startup
-//! ([`CalibRawApp::load_imported_fonts`]).
+//! ([`CalibRawApp::load_imported_fonts`]). An imported image is offered for
+//! cropping at once ([`ImageCropDialog`]).
 
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::camera_look::ReferenceImage;
-use crate::pipeline::graphics::{fonts, FontInfo, GraphicImage, MAX_FONT_FILE_BYTES};
-use crate::pipeline::MaskEffect;
+use crate::pipeline::graphics::{fonts, FontInfo, GraphicImage, ImageView, MAX_FONT_FILE_BYTES};
+use crate::pipeline::{EffectComponent, ImageItem, MaskEffect};
+use crate::ui::components::graphic_thumbnail::ReducedImage;
 
 const FONTS_FOLDER_NAME: &str = "fonts";
+/// The longest side, in pixels, of the picture the crop dialog shows.
+const CROP_PICTURE_EDGE: u32 = 1536;
 
-/// What an effect card asks for, for one of its instances.
+/// The files an effect card asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GraphicPickKind {
     /// The image of an Image instance.
@@ -29,33 +33,32 @@ pub(crate) enum GraphicPickKind {
     Font,
 }
 
-impl GraphicPickKind {
-    fn effect(self) -> MaskEffect {
-        match self {
-            Self::Image => MaskEffect::Image,
-            Self::Font => MaskEffect::Text,
-        }
-    }
-}
-
-/// A card's request, for `instance` of its effect.
+/// What an effect card asks for, for one of its instances.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct GraphicPick {
-    pub(crate) instance: usize,
-    pub(crate) kind: GraphicPickKind,
+pub(crate) enum GraphicRequest {
+    /// A file for the instance.
+    Pick(GraphicPickKind),
+    /// The dialog that crops the instance's image.
+    Crop,
 }
 
-/// A [`GraphicPick`] of the effect in `list`.
+/// A card's request for `instance` of the effect in `list`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct EffectGraphicRequest {
     pub(crate) list: EffectList,
-    pub(crate) pick: GraphicPick,
+    pub(crate) instance: usize,
+    pub(crate) request: GraphicRequest,
 }
 
 /// Who asked for a file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GraphicTarget {
-    Effect(EffectGraphicRequest),
+    /// An instance of the Text or Image effect in `list`.
+    Effect {
+        list: EffectList,
+        instance: usize,
+        kind: GraphicPickKind,
+    },
     /// The Camera match card, for the image to match the photo to.
     CameraMatch,
 }
@@ -63,7 +66,7 @@ enum GraphicTarget {
 impl GraphicTarget {
     fn kind(self) -> GraphicPickKind {
         match self {
-            Self::Effect(request) => request.pick.kind,
+            Self::Effect { kind, .. } => kind,
             Self::CameraMatch => GraphicPickKind::Image,
         }
     }
@@ -83,12 +86,46 @@ struct PendingGraphic {
     revision: u64,
 }
 
-/// The request whose picker is open or whose file is being read; one at a
-/// time.
+/// The dialog that crops the image of an Image instance.
+pub(crate) struct ImageCropDialog {
+    list: EffectList,
+    instance: usize,
+    document: u64,
+    image: GraphicImage,
+    /// Whether the image was just imported, so the crop is placed as the whole
+    /// image would be. A later crop leaves what stays drawn where it is.
+    imported: bool,
+    /// The whole image, reduced to [`CROP_PICTURE_EDGE`].
+    pub(crate) picture: ReducedImage,
+    /// Left, top, right and bottom, 0–1 of the image.
+    pub(crate) crop: [f32; 4],
+    pub(crate) drag: Option<CropDragState>,
+}
+
+impl ImageCropDialog {
+    pub(crate) const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+    /// The size of the whole image, in pixels.
+    pub(crate) fn image_size(&self) -> [u32; 2] {
+        [self.image.width(), self.image.height()]
+    }
+
+    /// What the crop keeps, in whole pixels.
+    pub(crate) fn view(&self) -> ImageView {
+        let size = self.image_size();
+        let edges =
+            std::array::from_fn(|edge| (self.crop[edge] * size[edge % 2] as f32).round() as u32);
+        ImageView::new(self.image.clone(), Some(edges))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct EffectGraphicsState {
+    /// The request whose picker is open or whose file is being read; one at a
+    /// time.
     picking: Option<PendingGraphic>,
     loading: Option<mpsc::Receiver<GraphicLoad>>,
+    pub(crate) crop: Option<ImageCropDialog>,
 }
 
 impl CalibRawApp {
@@ -103,9 +140,20 @@ impl CalibRawApp {
         }
     }
 
-    /// Opens the picker `request` asks for, unless another request is open.
     pub(crate) fn request_effect_graphic(&mut self, request: EffectGraphicRequest) {
-        self.open_graphic_picker(GraphicTarget::Effect(request));
+        let EffectGraphicRequest {
+            list,
+            instance,
+            request,
+        } = request;
+        match request {
+            GraphicRequest::Pick(kind) => self.open_graphic_picker(GraphicTarget::Effect {
+                list,
+                instance,
+                kind,
+            }),
+            GraphicRequest::Crop => self.open_image_crop(list, instance, false),
+        }
     }
 
     /// Opens the picker of the image to match the photo to, unless another
@@ -114,6 +162,8 @@ impl CalibRawApp {
         self.open_graphic_picker(GraphicTarget::CameraMatch);
     }
 
+    /// Opens the picker of the file for `target`, unless another request is
+    /// open.
     fn open_graphic_picker(&mut self, target: GraphicTarget) {
         let graphics = &self.develop_ui.effect_graphics;
         if graphics.picking.is_some() || graphics.loading.is_some() {
@@ -205,7 +255,7 @@ impl CalibRawApp {
                 GraphicTarget::CameraMatch => ReferenceImage::load(&path)
                     .map(LoadedGraphic::Reference)
                     .map_err(|error| format!("{error:#}")),
-                GraphicTarget::Effect(request) => match request.pick.kind {
+                GraphicTarget::Effect { kind, .. } => match kind {
                     GraphicPickKind::Image => {
                         super::watermark::read_image_file(&path).map(LoadedGraphic::Image)
                     }
@@ -243,17 +293,15 @@ impl CalibRawApp {
         }
         let target = pending.target;
         // The indices can point to different instances after editing the stack.
-        if matches!(target, GraphicTarget::Effect(_))
+        if matches!(target, GraphicTarget::Effect { .. })
             && pending.revision != self.edit_commit_revision()
         {
             return;
         }
         match (result, target) {
             (Ok(LoadedGraphic::Reference(image)), _) => self.match_reference_image(image),
-            (Ok(loaded), GraphicTarget::Effect(request)) => {
-                if self.place_effect_graphic(request, loaded) {
-                    self.mark_mask_adjustments_dirty();
-                }
+            (Ok(loaded), GraphicTarget::Effect { list, instance, .. }) => {
+                self.place_effect_graphic(list, instance, loaded);
             }
             (Ok(_), GraphicTarget::CameraMatch) => {}
             (Err(error), target) => {
@@ -270,44 +318,114 @@ impl CalibRawApp {
         }
     }
 
-    /// Whether `loaded` changed the instance `request` names; an effect or
-    /// instance removed meanwhile is left as it is.
-    fn place_effect_graphic(
-        &mut self,
-        request: EffectGraphicRequest,
-        loaded: LoadedGraphic,
-    ) -> bool {
-        let stack = &mut self.masks.stack;
-        let components = match request.list {
-            EffectList::Global => &mut stack.global_effects,
-            EffectList::Mask(mask) => match stack.masks.get_mut(mask) {
-                Some(mask) => &mut mask.effect_components,
-                None => return false,
-            },
-        };
-        let Some(component) = components
-            .iter_mut()
-            .find(|component| component.effect == request.pick.kind.effect())
-        else {
-            return false;
-        };
-        let instance = request.pick.instance;
+    /// Puts `loaded` into the instance that asked for it, if it still exists,
+    /// and offers to crop a new image.
+    fn place_effect_graphic(&mut self, list: EffectList, instance: usize, loaded: LoadedGraphic) {
         match loaded {
-            LoadedGraphic::Image(image) => match component.settings.image.items.get_mut(instance) {
-                Some(item) => {
-                    item.image = Some(image);
-                    true
-                }
-                None => false,
-            },
-            LoadedGraphic::Font(font) => match component.settings.text.blocks.get_mut(instance) {
-                Some(block) if block.font != font.id => {
+            LoadedGraphic::Image(image) => {
+                let Some(item) = self.image_item_mut(list, instance) else {
+                    return;
+                };
+                item.image = Some(image);
+                item.crop = None;
+                self.mark_mask_adjustments_dirty();
+                self.open_image_crop(list, instance, true);
+            }
+            LoadedGraphic::Font(font) => {
+                let block = self
+                    .graphic_component_mut(list, MaskEffect::Text)
+                    .and_then(|component| component.settings.text.blocks.get_mut(instance));
+                if let Some(block) = block.filter(|block| block.font != font.id) {
                     block.font = font.id;
-                    true
+                    self.mark_mask_adjustments_dirty();
                 }
-                _ => false,
-            },
-            LoadedGraphic::Reference(_) => false,
+            }
+            LoadedGraphic::Reference(_) => {}
+        }
+    }
+
+    fn graphic_component_mut(
+        &mut self,
+        list: EffectList,
+        effect: MaskEffect,
+    ) -> Option<&mut EffectComponent> {
+        let stack = &mut self.masks.stack;
+        let components = match list {
+            EffectList::Global => &mut stack.global_effects,
+            EffectList::Mask(mask) => &mut stack.masks.get_mut(mask)?.effect_components,
+        };
+        components
+            .iter_mut()
+            .find(|component| component.effect == effect)
+    }
+
+    fn image_item_mut(&mut self, list: EffectList, instance: usize) -> Option<&mut ImageItem> {
+        self.graphic_component_mut(list, MaskEffect::Image)?
+            .settings
+            .image
+            .items
+            .get_mut(instance)
+    }
+
+    fn open_image_crop(&mut self, list: EffectList, instance: usize, imported: bool) {
+        let Some(item) = self.image_item_mut(list, instance) else {
+            return;
+        };
+        let (Some(image), crop) = (item.image.clone(), item.crop) else {
+            return;
+        };
+        let size = [image.width(), image.height()];
+        let crop = crop.map_or(ImageCropDialog::WHOLE, |crop| {
+            std::array::from_fn(|edge| crop[edge] as f32 / size[edge % 2] as f32)
+        });
+        let whole = ImageView::new(image.clone(), None);
+        self.develop_ui.effect_graphics.crop = Some(ImageCropDialog {
+            list,
+            instance,
+            document: self.persistence.document_generation,
+            image,
+            imported,
+            picture: ReducedImage::of(&self.egui_ctx, whole, CROP_PICTURE_EDGE),
+            crop,
+            drag: None,
+        });
+    }
+
+    /// The open crop dialog, taken for the frame that shows it; closed when
+    /// its instance no longer holds the image or the image cannot be shown.
+    pub(crate) fn take_image_crop(&mut self) -> Option<ImageCropDialog> {
+        let mut dialog = self.develop_ui.effect_graphics.crop.take()?;
+        if dialog.document != self.persistence.document_generation {
+            return None;
+        }
+        let item = self.image_item_mut(dialog.list, dialog.instance)?;
+        if item.image.as_ref() != Some(&dialog.image) {
+            return None;
+        }
+        if let Some(Err(error)) = dialog.picture.poll(&self.egui_ctx) {
+            let message = tr_fmt("Could not load the image: {error}", &[("error", &error)]);
+            self.report_error(ErrorKind::EffectGraphic, message);
+            return None;
+        }
+        Some(dialog)
+    }
+
+    /// Crops the image as `dialog` shows; a crop that keeps all of it is none.
+    /// What stays of an image placed before keeps its place in the photo.
+    pub(crate) fn apply_image_crop(&mut self, dialog: &ImageCropDialog) {
+        let [width, height] = dialog.image_size();
+        let crop = Some(dialog.view().rect()).filter(|rect| *rect != [0, 0, width, height]);
+        let aspect = self.preview_photo_aspect();
+        let Some(item) = self.image_item_mut(dialog.list, dialog.instance) else {
+            return;
+        };
+        if item.crop != crop {
+            if dialog.imported {
+                item.crop = crop;
+            } else {
+                item.crop_in_place(crop, aspect);
+            }
+            self.mark_mask_adjustments_dirty();
         }
     }
 

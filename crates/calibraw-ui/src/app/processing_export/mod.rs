@@ -15,10 +15,10 @@ mod program_warmup;
 pub(in crate::app) use lens::lens_correction_label;
 pub(in crate::app) use preview::DetailRender;
 pub(crate) use preview::FittedPipeline;
-pub(crate) use preview::OriginalPictures;
 pub(crate) use preview::PreviewNavigation;
 pub(in crate::app) use preview::ReferenceCapture;
 pub(in crate::app) use preview::{pace_heavy_edit, ReducedGraph, ReducedJob};
+pub(crate) use preview::{CropPicture, FadeLayer, OriginalFade, OriginalPictures};
 pub(crate) use program_warmup::ProgramWarmup;
 mod replay;
 

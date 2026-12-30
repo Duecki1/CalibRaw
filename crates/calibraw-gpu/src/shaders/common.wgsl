@@ -213,9 +213,10 @@ struct SceneToneUniforms {
     // taken to be rendered with it, so VIEW_TRANSFORM_DISPLAY_RETONE inverts it.
     reference_sigmoid_curve: vec4<f32>,
     reference_sigmoid_power: vec4<f32>,
-    // Master, red, green and blue point curves. Blocks 0-7 hold point pairs
-    // (x0, y0, x1, y1) in curve-encoded [0, 1]; block 8 is (count, identity, 0, 0).
-    tone_curves: array<array<vec4<f32>, 9>, 4>,
+    // Master, red, green and blue point curves and the parametric curve. Blocks
+    // 0-7 hold point pairs (x0, y0, x1, y1) in curve-encoded [0, 1]; block 8 is
+    // (count, identity, 0, 0).
+    tone_curves: array<array<vec4<f32>, 9>, 5>,
     hsl_hue_0_field: vec4<f32>,
     hsl_hue_1_field: vec4<f32>,
     hsl_saturation_0_field: vec4<f32>,

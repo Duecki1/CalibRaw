@@ -379,6 +379,8 @@ impl Sidebar {
                         region: Self::photo_overlay_region(ui.ctx()),
                     },
                 );
+                changed |=
+                    parametric_curve::parametric_curve_sliders(ui, &mut exposure.parametric_curve);
             },
         );
         if let Some(copied) = copied.filter(|_| paste) {

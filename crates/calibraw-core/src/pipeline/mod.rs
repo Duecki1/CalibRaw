@@ -28,6 +28,8 @@ mod mosaic_resample;
 pub mod noise;
 mod output_color;
 pub mod panorama;
+mod parametric_curve;
+pub use parametric_curve::ParametricCurve;
 pub mod point_color;
 pub mod processing;
 mod pyramid;

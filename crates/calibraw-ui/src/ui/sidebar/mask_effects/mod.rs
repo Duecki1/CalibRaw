@@ -15,7 +15,8 @@ pub(super) mod tilt_shift;
 pub(super) mod vignette;
 
 use crate::i18n::{tr, tr_fmt};
-use controls::{effect_details, effect_details_with_help, pattern_seed};
+pub(super) use controls::effect_details;
+use controls::{blend_choice, effect_details_with_help, pattern_seed};
 pub(super) use generated::generated_card;
 pub(crate) use instances::InstanceSelection;
 pub(crate) use lens_blur::focus_range_adjusting;

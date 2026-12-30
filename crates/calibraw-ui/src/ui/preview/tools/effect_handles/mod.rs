@@ -8,7 +8,7 @@
 //! drag or scroll on one reaches it instead of panning, zooming or editing a
 //! mask.
 
-use super::super::handles::{arrow_steps, FINE_STEP};
+use super::super::handles::{arrow_steps, page_steps, FINE_STEP};
 use super::super::*;
 use crate::app::{EffectComponentRef, EffectHandle, EffectHandleAction};
 use crate::pipeline::MaskEffect;
@@ -155,12 +155,6 @@ fn grab(ui: &Ui, id: egui::Id, center: Pos2, name: &str, value: String) -> egui:
     response
 }
 
-/// Page Up presses minus Page Down presses on a focused handle this frame.
-fn page_steps(ui: &Ui, response: &egui::Response) -> f32 {
-    handles::key_steps(ui, response, egui::Key::PageUp)
-        - handles::key_steps(ui, response, egui::Key::PageDown)
-}
-
 fn is_active(response: &egui::Response) -> bool {
     response.hovered() || response.dragged()
 }
@@ -193,6 +187,14 @@ impl Placement {
         Self { anchor, drawn }
     }
 
+    /// A handle drawn at its position, also past the viewport's edge.
+    fn at(anchor: Pos2) -> Self {
+        Self {
+            anchor,
+            drawn: anchor,
+        }
+    }
+
     fn in_view(self) -> bool {
         self.anchor.distance(self.drawn) < 0.5
     }
@@ -201,7 +203,7 @@ impl Placement {
 /// Where a dragged handle moves to this frame. The anchor keeps its offset
 /// from the pointer, so grabbing a handle off-center does not make it jump;
 /// an anchor outside the view comes to the pointer.
-fn drag_to(ui: &Ui, response: &egui::Response, id: egui::Id, placement: Placement) -> Option<Pos2> {
+fn drag_to(ui: &Ui, response: &egui::Response, placement: Placement) -> Option<Pos2> {
     let pointer = response.interact_pointer_pos()?;
     if response.drag_started() {
         // Measured from the press: the drag starts past a small threshold.
@@ -213,13 +215,13 @@ fn drag_to(ui: &Ui, response: &egui::Response, id: egui::Id, placement: Placemen
         } else {
             egui::Vec2::ZERO
         };
-        ui.data_mut(|data| data.insert_temp(id, offset));
+        ui.data_mut(|data| data.insert_temp(response.id, offset));
     }
     if !response.dragged() {
         return None;
     }
     let offset = ui
-        .data(|data| data.get_temp::<egui::Vec2>(id))
+        .data(|data| data.get_temp::<egui::Vec2>(response.id))
         .unwrap_or_default();
     let moved = pointer + offset;
     (moved.distance(placement.anchor) > 0.01).then_some(moved)
@@ -229,8 +231,8 @@ fn drag_to(ui: &Ui, response: &egui::Response, id: egui::Id, placement: Placemen
 /// degrees.
 const ANGLE_SNAP: f32 = 15.0;
 
-/// `degrees` wrapped into the angle parameters' range (-180, 180], snapped
-/// to [`ANGLE_SNAP`] first when `snap`: Tilt-Shift's knob and the blocks'.
+/// `degrees` wrapped into the angle parameters' range, snapped to
+/// [`ANGLE_SNAP`] first when `snap`: Tilt-Shift's knob and the blocks'.
 fn knob_angle(degrees: f32, snap: bool) -> f32 {
     let degrees = if snap {
         (degrees / ANGLE_SNAP).round() * ANGLE_SNAP
@@ -240,13 +242,13 @@ fn knob_angle(degrees: f32, snap: bool) -> f32 {
     wrap_degrees(degrees)
 }
 
-/// Wraps degrees into the angle parameters' range (-180, 180].
+/// Wraps degrees into the angle parameters' range, -180 to 180. An angle within
+/// it stays as it is, to the last bit, so a handle nobody moves edits nothing.
 fn wrap_degrees(angle: f32) -> f32 {
-    let wrapped = (angle + 180.0).rem_euclid(360.0) - 180.0;
-    if wrapped <= -180.0 {
-        wrapped + 360.0
+    if (-180.0..=180.0).contains(&angle) {
+        angle
     } else {
-        wrapped
+        (angle + 180.0).rem_euclid(360.0) - 180.0
     }
 }
 

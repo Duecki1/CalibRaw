@@ -1,4 +1,4 @@
-use super::masks::{PhotoSurface, LIST_INSET};
+use super::masks::PhotoSurface;
 use super::*;
 use crate::app::{
     AreaOwner, RetouchSourceMode, SelectGesture, ShortcutAction, FEATHER_PERCENT, OPACITY_PERCENT,
@@ -114,7 +114,7 @@ impl Sidebar {
     }
 
     /// Offers Undo, Cancel and Remove for the Remove draft at the bottom
-    /// centre of `canvas`, above a control placed there. Enter fills the
+    /// centre of `area`, above a control placed there. Enter fills the
     /// draft and Escape drops it. Call it after the preview's controls are
     /// remembered and before the preview, which keeps pointer input over the
     /// actions off the photo.
@@ -122,7 +122,7 @@ impl Sidebar {
         ctx: &egui::Context,
         app: &mut CalibRawApp,
         frame: &eframe::Frame,
-        canvas: Rect,
+        area: Rect,
     ) {
         let id = egui::Id::new("remove-draft-on-photo");
         let shown = app.ui.sidebar_tab == SidebarTab::Inpainting
@@ -140,10 +140,7 @@ impl Sidebar {
             .memory(|memory| memory.area_rect(id))
             .map_or(egui::Vec2::ZERO, |rect| rect.size());
         let mut rect = Rect::from_min_size(
-            egui::pos2(
-                canvas.center().x - size.x * 0.5,
-                canvas.bottom() - LIST_INSET - size.y,
-            ),
+            egui::pos2(area.center().x - size.x * 0.5, area.bottom() - size.y),
             size,
         );
         if let Some(control) =

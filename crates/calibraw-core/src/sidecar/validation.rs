@@ -587,6 +587,8 @@ fn validate_exposure(exposure: &ExposureParams) -> Result<(), SidecarError> {
             calibration.blue.saturation,
         ],
     )?;
+    finite("parametric tone curve", &exposure.parametric_curve.amounts)?;
+    finite("parametric tone curve", &exposure.parametric_curve.splits)?;
     finite("global HSL hue", &exposure.hsl_hue)?;
     finite("global HSL saturation", &exposure.hsl_saturation)?;
     finite("global HSL luminance", &exposure.hsl_luminance)?;

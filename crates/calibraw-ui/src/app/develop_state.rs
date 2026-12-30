@@ -1001,6 +1001,8 @@ pub(crate) struct DevelopUiState {
     /// The Text or Image file, or the image to match the photo to, being
     /// picked or read.
     pub(crate) effect_graphics: crate::app::EffectGraphicsState,
+    /// The dialog that asks whether to update the AI results is open.
+    pub(crate) ai_update_prompt: bool,
     /// The edit file being exported or imported.
     pub(crate) edit_packages: crate::app::EditPackageState,
     pub(crate) tone_curve_tab: ToneCurveTab,

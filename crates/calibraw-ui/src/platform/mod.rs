@@ -39,7 +39,7 @@ mod ios_library;
 
 pub(crate) use caps::{GpuAi, MemoryClass, PlatformCaps, StorageKind, VideoEncoder};
 pub(crate) use files::{
-    camera_profile_search_locations, detected_camera_profile_folder, is_flatpak,
+    camera_profile_search_locations, detected_camera_profile_folder, is_flatpak, is_on_hard_drive,
     is_onnx_runtime_library_name, trash, trash_name, FileDialog, ONNX_RUNTIME_IS_DLL,
     PRIMARY_MODIFIER_NAME,
 };

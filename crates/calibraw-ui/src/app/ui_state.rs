@@ -75,7 +75,6 @@ pub(crate) struct PreferencesState {
     pub(crate) edit_replay_detail: crate::services::replay::ReplayDetail,
     pub(crate) edit_in: crate::edit_in::EditInSettings,
     pub(crate) discord_rich_presence: bool,
-    pub(crate) hdd_mode: bool,
     /// Applied to `calibraw_core` where the platform has folders, and off
     /// elsewhere.
     pub(crate) xmp_review: crate::sidecar::xmp_review::XmpReviewSettings,
