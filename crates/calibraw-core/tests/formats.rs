@@ -200,7 +200,19 @@ fn read(kind: &str, path: &Path) -> Value {
 
 fn read_sidecar(path: &Path) -> Result<Value, String> {
     let bytes = load_json_fixture(path)?;
-    let loaded = sidecar::decode(&bytes).map_err(|error| error.to_string())?;
+    let loaded = sidecar::decode(&bytes).map_err(|error| {
+        // A save replaces a sidecar whose metadata it can read, so a schema or
+        // format that is refused has to be refused there as well.
+        if matches!(error, sidecar::SidecarError::Unsupported(_)) {
+            let metadata = sidecar::decode_sidecar_metadata(&bytes);
+            assert!(
+                matches!(metadata, Err(sidecar::SidecarError::Unsupported(_))),
+                "{}: a save would replace a sidecar that is refused: {error}",
+                path.display()
+            );
+        }
+        error.to_string()
+    })?;
     saved_sidecar(loaded)
 }
 
