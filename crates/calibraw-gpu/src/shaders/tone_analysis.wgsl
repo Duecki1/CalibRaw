@@ -640,11 +640,11 @@ fn resolve_broad_light(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
         let ev = ToneCommon::TONE_EV_MIN + (f32(layer) + 0.5)
             * (ToneCommon::TONE_EV_RANGE / f32(Common::BROAD_LIGHT_BINS));
         var near = vec3<f32>(0.0);
-        var wide = vec3<f32>(0.0);
+        var wide = vec2<f32>(0.0);
         for (var bin = 0u; bin < Common::BROAD_LIGHT_BINS; bin = bin + 1u) {
             near = near
                 + broad_light_weighted(broad_light_cells[first + bin], ev, BROAD_LIGHT_NEAR_EV);
-            wide = wide + broad_light_weighted(around[bin], ev, BROAD_LIGHT_WIDE_EV);
+            wide = wide + broad_light_weighted(around[bin], ev, BROAD_LIGHT_WIDE_EV).xy;
         }
         near = near / max(count, 1.0);
         textureStore(

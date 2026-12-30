@@ -68,7 +68,7 @@ const SURFACE_GAIN_MAX_STEP: i32 = 3;
 // (Table I, whose strengths count the steps of section 4.1). Photos of faces
 // have that much at 44 to 50. For Glow the limit was the strongest change the
 // viewers were shown, on faces the one before it, at about 70.
-const SURFACE_GAINS: vec4<f32> = vec4<f32>(2.3, 2.7, 2.2, 3.4);
+const SURFACE_GAINS: vec4<f32> = vec4<f32>(2.3, 2.4, 2.2, 3.4);
 // Most stops a control adds, which keeps a glint that already stands several
 // stops above its surroundings from gaining several times as many.
 const SURFACE_MAX_GAIN_EV: f32 = 2.5;
@@ -86,9 +86,14 @@ const SURFACE_NEUTRAL_SHINE: f32 = 1.0 / 3.0;
 // Along an outline a pixel passes through brightnesses between those of its two
 // sides, which hardly anything around it has, and Glow would draw it as a thin
 // bright line. So of the cell's light that is as bright as the pixel's or brighter,
-// more than this share has to be about as bright. The share does not depend on how
-// much of the cell a sheen covers, as the place of the cells must not show.
-const SURFACE_OUTLINE_SHARE: f32 = 0.3;
+// the share about as bright decides: none of it counts below the first of these,
+// all of it from the second. A share of the whole cell would depend on how much of
+// it a sheen covers, and the place of the cells would show.
+const SURFACE_OUTLINE_SHARE: vec2<f32> = vec2<f32>(0.3, 0.8);
+// Most stops that the light around a pixel counts as brighter than the pixel. Beside
+// an outline more than that comes from its brighter side; without any, the darker
+// parts of a pattern would get less Glow than its brighter ones.
+const SURFACE_BRIGHTER_AROUND_EV: f32 = 0.1;
 
 // The light in and around each cell of the photo by brightness (`broad_light_out`
 // in tone_analysis.wgsl).
@@ -233,8 +238,8 @@ fn surface_detail(pos: vec2<i32>) -> vec3<f32> {
     return vec3<f32>(strong, detail.x + detail.y - strong.x - strong.y);
 }
 
-// The broad light at `pos`: how many stops the light around it, or the pixel where
-// that is darker, is brighter than the wider surroundings; none on an outline.
+// The broad light at `pos`: how many stops the light around it is brighter than
+// that of its wider surroundings; none on an outline.
 fn surface_glow(pos: vec2<i32>) -> f32 {
     let grid = vec2<f32>(Common::broad_light_grid());
     let cell = clamp(full_image_uv(pos) * grid, vec2<f32>(0.5), grid - vec2<f32>(0.5));
@@ -246,9 +251,10 @@ fn surface_glow(pos: vec2<i32>) -> f32 {
         vec3<f32>(cell / f32(Common::BROAD_LIGHT_GRID_LONG), layer),
         0.0,
     );
-    let above = min(light.x / max(light.y, 1e-4), 0.0) - light.z;
+    let around = min(light.x / max(light.y, 1e-4), SURFACE_BRIGHTER_AROUND_EV);
     let share = light.y / max(light.w, 1e-4);
-    return smoothstep(SURFACE_OUTLINE_SHARE, 1.0, share) * max(above, 0.0);
+    return smoothstep(SURFACE_OUTLINE_SHARE.x, SURFACE_OUTLINE_SHARE.y, share)
+        * max(around - light.z, 0.0);
 }
 
 // The change in stops that `amounts` make to `parts` of a pixel of luminance
