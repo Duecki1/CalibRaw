@@ -2745,5 +2745,10 @@
   "“{name}” uses another camera profile. Restoring it clears the edit history, so you cannot undo it.": "「{name}」は別のカメラプロファイルを使用しています。復元すると編集履歴が消去されるため、元に戻せません。",
   "“{name}” was not saved: this photo's snapshots take too much space. Delete one to save another.": "「{name}」を保存できませんでした：この写真のスナップショットの容量が大きすぎます。別のものを保存するには1つ削除してください。",
   "“{name}” was not saved: {error}": "「{name}」を保存できませんでした：{error}",
-  "“{name}” will be deleted.": "「{name}」を削除します。"
+  "“{name}” will be deleted.": "「{name}」を削除します。",
+  "Blotches": "ムラ",
+  "Change how a material looks, such as skin, leather, metal or a road: from matte to wet, smooth to rough or clean to weathered. The mask controls where it applies.": "肌、革、金属、路面などの素材の見え方を変えます。マットから濡れた質感へ、なめらかから粗い質感へ、きれいな状態から風化した状態へ調整できます。マスクで効果の範囲を指定します。",
+  "Pores & Lines": "毛穴とシワ",
+  "Shine": "ツヤ",
+  "Surface": "表面"
 }

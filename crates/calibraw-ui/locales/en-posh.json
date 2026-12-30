@@ -2745,5 +2745,10 @@
   "“{name}” uses another camera profile. Restoring it clears the edit history, so you cannot undo it.": "“{name}” employs another camera profile. Reinstating it clears the edit history, and so cannot be retracted.",
   "“{name}” was not saved: this photo's snapshots take too much space. Delete one to save another.": "“{name}” was not preserved: this photograph's snapshots occupy too much space. Kindly expunge one to preserve another.",
   "“{name}” was not saved: {error}": "“{name}” was not preserved: {error}",
-  "“{name}” will be deleted.": "“{name}” will be expunged."
+  "“{name}” will be deleted.": "“{name}” will be expunged.",
+  "Blotches": "Mottling",
+  "Change how a material looks, such as skin, leather, metal or a road: from matte to wet, smooth to rough or clean to weathered. The mask controls where it applies.": "Alter the character of a material, be it skin, leather, metal or a road: from matte to wet, from smooth to rough, or from immaculate to weathered. The mask determines where it shall apply.",
+  "Pores & Lines": "Pores & Furrows",
+  "Shine": "Lustre",
+  "Surface": "Surface"
 }

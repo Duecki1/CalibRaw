@@ -93,7 +93,13 @@ pub const DETAIL_CLARITY_SUPPORT: u32 = 254;
 // Texture and Clarity run in one pass over the same input, so their
 // footprints overlap rather than add up; sharpening's adds to them.
 const _: () = assert!(DETAIL_TEXTURE_SUPPORT <= DETAIL_CLARITY_SUPPORT);
-pub(super) const LOCAL_EFFECTS_SUPPORT: u32 = CAPTURE_SHARPEN_SUPPORT + DETAIL_CLARITY_SUPPORT;
+/// Surface's cascade has the levels of Clarity's (surface.wgsl), and its
+/// result is read 2 taps each side at steps up to `SURFACE_GAIN_MAX_STEP`.
+pub const SURFACE_SUPPORT: u32 = DETAIL_CLARITY_SUPPORT + 6;
+// Neon and Surface read the input of Texture and Clarity too, so Surface's
+// footprint, the widest, reserves all of theirs in the largest halo.
+const _: () = assert!(DETAIL_CLARITY_SUPPORT <= SURFACE_SUPPORT && NEON_SUPPORT <= SURFACE_SUPPORT);
+pub(super) const LOCAL_EFFECTS_SUPPORT: u32 = CAPTURE_SHARPEN_SUPPORT + SURFACE_SUPPORT;
 // Effect reaches, which the effect registry assigns (`EffectReach`).
 pub(crate) const NEON_SUPPORT: u32 = 48;
 pub(crate) const MASK_BLUR_SUPPORT: u32 = 72;
@@ -123,7 +129,6 @@ const EXPORT_CUMULATIVE_SUPPORT: u32 = HIGHLIGHT_RECONSTRUCTION_SUPPORT
     + TONE_GUIDE_SUPPORT
     + MASK_DENOISE_SUPPORT
     + LOCAL_EFFECTS_SUPPORT
-    + NEON_SUPPORT
     + MASK_BLUR_SUPPORT
     + FOCUS_BLUR_SUPPORT
     + CREATIVE_SUPPORT
@@ -251,17 +256,16 @@ pub fn required_export_tile_halo(
     .map(|(_, support)| support)
     .max()
     .unwrap_or(0);
-    support += scene_effects_support;
+    support += scene_effects_support.max(reach(ReachGroup::SceneEffects));
 
-    // The scene effects pass, the blur passes, the creative pass and the Glow
-    // reads chain, so their reaches add up. The Glowing Area shares the Glow
+    // The blur passes, the creative pass and the Glow read each other's
+    // results, so their reaches add up. The Glowing Area shares the Glow
     // diffusion passes; the Glow's near pyramid and the legacy highlight Glow
     // and Halation sample the same local_effects input with their own reach,
     // so the group reserves the widest once, not the sum of their footprints.
     // The Glow's wider spread comes from its full-image map, which needs no
     // halo.
     support += [
-        ReachGroup::SceneEffects,
         ReachGroup::MaskBlur,
         ReachGroup::FocusBlur,
         ReachGroup::Creative,

@@ -2745,5 +2745,10 @@
   "“{name}” uses another camera profile. Restoring it clears the edit history, so you cannot undo it.": "“{name}” başka bir kamera profili kullanıyor. Geri yüklemek düzenleme geçmişini temizler, bu yüzden geri alınamaz.",
   "“{name}” was not saved: this photo's snapshots take too much space. Delete one to save another.": "“{name}” kaydedilmedi: bu fotoğrafın anlık görüntüleri çok fazla yer kaplıyor. Yenisini kaydetmek için birini silin.",
   "“{name}” was not saved: {error}": "“{name}” kaydedilmedi: {error}",
-  "“{name}” will be deleted.": "“{name}” silinecek."
+  "“{name}” will be deleted.": "“{name}” silinecek.",
+  "Blotches": "Lekeler",
+  "Change how a material looks, such as skin, leather, metal or a road: from matte to wet, smooth to rough or clean to weathered. The mask controls where it applies.": "Cilt, deri, metal veya yol gibi bir malzemenin görünümünü değiştirin: mattan ıslağa, pürüzsüzden pürüzlüye veya temizden yıpranmışa. Nerede uygulanacağını maske denetler.",
+  "Pores & Lines": "Gözenekler ve çizgiler",
+  "Shine": "Parlama",
+  "Surface": "Yüzey"
 }

@@ -9,6 +9,9 @@ pub enum EffectPass {
     /// The scene effects pass, with Texture and Clarity
     /// (`apply_scene_effects_node` in creative_effects.wgsl).
     SceneEffects,
+    /// The end of the scene effects, on the result of their pass and measured
+    /// on its input (surface.wgsl).
+    Surface,
     /// The blur passes (blur.wgsl and its family).
     Blur,
     /// The creative pass, slot by slot in card order: the shader calls the

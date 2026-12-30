@@ -75,6 +75,9 @@ pub(in crate::pipeline::gpu) const MASK_DENOISE_LEVELS: usize = MASK_DENOISE_LEV
 /// Octaves of the native resolution the levels cover (`MASK_DENOISE_OCTAVES`
 /// in mask_denoise.wgsl).
 pub(in crate::pipeline::gpu) const MASK_DENOISE_OCTAVES: f32 = MASK_DENOISE_LEVELS as f32;
+/// Gaussian sigma of Surface's widest base (`SURFACE_WIDEST_SIGMA` in
+/// surface.wgsl), in pixels per reference scale.
+pub(in crate::pipeline::gpu) const SURFACE_WIDEST_SIGMA: f32 = 24.0;
 
 /// Where every program sits in the pass list. Program templates share
 /// compiled programs by position, so bind group layouts, pass assembly and
@@ -184,6 +187,10 @@ pub(in crate::pipeline::gpu) struct StageIndices {
     /// which run before the scene preparation. They come last so that adding
     /// them kept earlier positions.
     pub(in crate::pipeline::gpu) mask_denoise_start_index: usize,
+    /// Surface's cascade levels, then `apply_surface_node`. They run between
+    /// the scene effects and the blurs but come last so that adding them kept
+    /// earlier positions.
+    pub(in crate::pipeline::gpu) surface_start_index: usize,
     pub(in crate::pipeline::gpu) pass_count: usize,
 }
 
@@ -247,6 +254,7 @@ impl StageIndices {
         let raster_highlight_pass_index = take(1);
         let capture_deconvolution_start_index = take(CAPTURE_DECONVOLUTION_ENTRIES.len());
         let mask_denoise_start_index = take(MASK_DENOISE_ENTRIES.len());
+        let surface_start_index = take(DETAIL_PYRAMID_LEVELS + 1);
         let pass_count = next;
         Self {
             highlight_pass_index,
@@ -293,6 +301,7 @@ impl StageIndices {
             raster_highlight_pass_index,
             capture_deconvolution_start_index,
             mask_denoise_start_index,
+            surface_start_index,
             pass_count,
         }
     }
@@ -992,6 +1001,24 @@ pub(in crate::pipeline::gpu) fn assemble_passes(
             image_workgroups,
         ));
     }
+
+    ensure_planned(&passes, indices.surface_start_index, "Surface")?;
+    for (level, bind_group) in groups.bg_detail_pyramid.iter().enumerate() {
+        passes.push(assembler.make_pass(
+            shaders.creative_effects_module.as_ref(),
+            &format!("build_surface_level_{level}"),
+            &layouts.bgl_detail_pyramid,
+            bind_group.clone(),
+            image_workgroups,
+        ));
+    }
+    passes.push(assembler.make_pass(
+        shaders.creative_effects_module.as_ref(),
+        "apply_surface_node",
+        &layouts.bgl_adjust_effects,
+        groups.bg_adjust_effects_copy.clone(),
+        image_workgroups,
+    ));
 
     // Scale 8 reads `tex1` (not `scene`), so Balanced quality can write its
     // output straight back to `scene` using scale 32's bind group (`tex1 -> scene`)

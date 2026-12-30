@@ -2745,5 +2745,10 @@
   "“{name}” uses another camera profile. Restoring it clears the edit history, so you cannot undo it.": "«{name}» використовує інший профіль камери. Відновлення очистить історію редагування, тому його не можна скасувати.",
   "“{name}” was not saved: this photo's snapshots take too much space. Delete one to save another.": "«{name}» не збережено: снапшоти цієї фотографії займають забагато місця. Видаліть один, щоб зберегти інший.",
   "“{name}” was not saved: {error}": "«{name}» не збережено: {error}",
-  "“{name}” will be deleted.": "«{name}» буде видалено."
+  "“{name}” will be deleted.": "«{name}» буде видалено.",
+  "Blotches": "Плями",
+  "Change how a material looks, such as skin, leather, metal or a road: from matte to wet, smooth to rough or clean to weathered. The mask controls where it applies.": "Змініть вигляд матеріалу, наприклад шкіри, металу чи дороги: від матового до мокрого, від гладкого до шорсткого або від чистого до зістареного. Маска визначає ділянку застосування ефекту.",
+  "Pores & Lines": "Пори та лінії",
+  "Shine": "Блиск",
+  "Surface": "Поверхня"
 }

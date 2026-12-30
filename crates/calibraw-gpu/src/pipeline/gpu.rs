@@ -533,7 +533,8 @@ impl StageIndices {
     /// scene preparation and tone into the second work texture, then only the
     /// passes `params` give work
     /// to. The mask tone pass moves the image to the first work texture and
-    /// the scene effects pass, which reads it there, back to the second. A
+    /// the scene effects pass, which reads it there, back to the second.
+    /// Surface then measures the first and moves the image there. A
     /// pass left out would have copied its input unchanged, so the image is
     /// the same wherever it ends. Returns whether that is the second work
     /// texture.
@@ -562,7 +563,14 @@ impl StageIndices {
             }
         }
         visit(self.adjustment_effects_pass_index);
-        true
+        let surface_levels = params.surface_levels();
+        if surface_levels == 0 {
+            return true;
+        }
+        let start = self.surface_start_index;
+        (start..start + surface_levels).for_each(&mut visit);
+        visit(start + DETAIL_PYRAMID_LEVELS);
+        false
     }
 
     /// The passes whose programs a graph leaves out until an edit asks for

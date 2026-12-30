@@ -44,9 +44,11 @@ pub const PRESET_SUFFIX: &str = ".calibraw-preset";
 /// of both share; schemas 13 and 15 changed sidecars alone.
 /// Schema 16 adds the scale of Depth Range masks
 /// (`migrations::depth_range_scale`).
+/// Schema 20 adds the Surface effect; schemas 17 and 18 changed sidecars
+/// alone, and 19 is reserved as for sidecars.
 /// Presets use the oldest schema that holds them
 /// (`migrations::older_readers`).
-pub const PRESET_SCHEMA_VERSION: u32 = 16;
+pub const PRESET_SCHEMA_VERSION: u32 = 20;
 pub const DEFAULT_PRESET_GROUP: &str = "User Presets";
 pub const MAX_PRESET_NAME_CHARS: usize = 64;
 /// Largest preset read or written, including any embedded overlay images.
@@ -377,6 +379,9 @@ impl Preset {
             | migrations::older_readers::V13_SCHEMA_VERSION
             | migrations::older_readers::V14_SCHEMA_VERSION
             | migrations::older_readers::V15_SCHEMA_VERSION
+            | migrations::older_readers::V16_SCHEMA_VERSION
+            | migrations::older_readers::V17_SCHEMA_VERSION
+            | migrations::older_readers::V18_SCHEMA_VERSION
             | PRESET_SCHEMA_VERSION => {
                 serde_json::from_slice::<PresetDocument>(bytes).map_err(|error| {
                     PresetError::Invalid(format!("invalid preset JSON: {error}"))

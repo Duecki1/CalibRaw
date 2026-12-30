@@ -66,6 +66,8 @@
 //!   to (`camera_match_image`): it would drop the image with its next save and
 //!   fit the look to the embedded preview. Edits with one are written with
 //!   schema 18.
+//! - Readers before schema 20 cannot decode the Surface effect. Edits with
+//!   one are written with schema 20.
 
 use super::effect_sliders::GlobalSliders;
 use crate::pipeline::{
@@ -115,9 +117,11 @@ pub(crate) const V16_SCHEMA_VERSION: u32 = 16;
 /// Last schema whose Camera match looks are all fitted to the embedded
 /// preview, and the oldest with snapshots.
 pub(crate) const V17_SCHEMA_VERSION: u32 = 17;
-/// The newest schema an edit needs: the first whose Camera match can be fitted
-/// to an image the user chose.
+/// Last schema without the Surface effect, and the oldest whose Camera match
+/// can be fitted to an image the user chose.
 pub(crate) const V18_SCHEMA_VERSION: u32 = 18;
+/// The oldest schema with the Surface effect.
+const V20_SCHEMA_VERSION: u32 = 20;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
 /// Effects-card sliders at rest.
@@ -190,8 +194,8 @@ pub(crate) fn serialize_color_range<S: Serializer>(
 /// Shape style and a built-in lens correction, which no earlier reader
 /// decodes, and a mask's Vibrance and Detail card, which earlier readers drop,
 /// need schema 14, scene depth from the current model schema 15, Depth Range
-/// masks that select by distance schema 16 and an image Camera match is fitted
-/// to schema 18.
+/// masks that select by distance schema 16, an image Camera match is fitted to
+/// schema 18 and the Surface effect schema 20.
 pub(crate) fn schema_version(edits: &EditState) -> u32 {
     let masks = &edits.masks;
     let uses_effect = |effects: &[MaskEffect]| {
@@ -212,6 +216,9 @@ pub(crate) fn schema_version(edits: &EditState) -> u32 {
         .map(|component| &component.settings)
         .chain(masks.masks.iter().map(|mask| &mask.effect_settings))
         .any(|settings| settings.styled_glow.style == GlowStyle::Shape);
+    if uses_effect(&[MaskEffect::Surface]) {
+        return V20_SCHEMA_VERSION;
+    }
     if edits.camera_match.reference_image().is_some() {
         return V18_SCHEMA_VERSION;
     }

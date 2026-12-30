@@ -52,7 +52,7 @@ pub(in crate::pipeline::gpu) struct BindGroups {
     pub(in crate::pipeline::gpu) bg_pixelate_blocks_after_blur: wgpu::BindGroup,
 }
 
-/// Mask denoise, the detail pyramid and Pixelate share scratch after
+/// Mask denoise, the detail pyramid, Surface and Pixelate share scratch after
 /// demosaicing, each done with it before the next starts. On
 /// X-Trans, highlight work A can hold the cached AI source for the next
 /// RAW dispatch. Markesteijn's completed state has the same extent and

@@ -2745,5 +2745,10 @@
   "“{name}” uses another camera profile. Restoring it clears the edit history, so you cannot undo it.": "Snapshot „{name}” używa innego profilu aparatu. Przywrócenie go czyści historię edycji, więc nie można go cofnąć.",
   "“{name}” was not saved: this photo's snapshots take too much space. Delete one to save another.": "Nie zapisano „{name}”: snapshoty tego zdjęcia zajmują za dużo miejsca. Usuń jeden, aby zapisać kolejny.",
   "“{name}” was not saved: {error}": "Nie zapisano „{name}”: {error}",
-  "“{name}” will be deleted.": "Snapshot „{name}” zostanie usunięty."
+  "“{name}” will be deleted.": "Snapshot „{name}” zostanie usunięty.",
+  "Blotches": "Plamy",
+  "Change how a material looks, such as skin, leather, metal or a road: from matte to wet, smooth to rough or clean to weathered. The mask controls where it applies.": "Zmień wygląd materiału, np. skóry, metalu lub drogi: od matowego do mokrego, od gładkiego do szorstkiego lub od czystego do zwietrzałego. Maska określa, gdzie działa efekt.",
+  "Pores & Lines": "Pory i linie",
+  "Shine": "Połysk",
+  "Surface": "Powierzchnia"
 }

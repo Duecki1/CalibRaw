@@ -2745,5 +2745,10 @@
   "“{name}” uses another camera profile. Restoring it clears the edit history, so you cannot undo it.": "«{name}» использует другой профиль камеры. Восстановление очистит историю правок, поэтому его нельзя отменить.",
   "“{name}” was not saved: this photo's snapshots take too much space. Delete one to save another.": "«{name}» не сохранён: снапшоты этой фотографии занимают слишком много места. Удалите один, чтобы сохранить другой.",
   "“{name}” was not saved: {error}": "«{name}» не сохранён: {error}",
-  "“{name}” will be deleted.": "«{name}» будет удалён."
+  "“{name}” will be deleted.": "«{name}» будет удалён.",
+  "Blotches": "Пятна",
+  "Change how a material looks, such as skin, leather, metal or a road: from matte to wet, smooth to rough or clean to weathered. The mask controls where it applies.": "Меняет вид материала, например кожи, металла или дороги: от матового до мокрого, от гладкого до шероховатого или от чистого до состаренного. Маска определяет область эффекта.",
+  "Pores & Lines": "Поры и линии",
+  "Shine": "Блеск",
+  "Surface": "Поверхность"
 }

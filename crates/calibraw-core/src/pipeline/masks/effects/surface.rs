@@ -1,0 +1,76 @@
+//! Surface: makes a material look wetter or drier, smoother or rougher, by
+//! the contrast of the photo's detail (surface.wgsl).
+//!
+//! The method is band-sifting (Boyadzhiev, Bala, Paris and Adelson,
+//! "Band-Sifting Decomposition for Image Based Material Editing", ACM
+//! Transactions on Graphics 34(5), 2015, doi:10.1145/2809796). The log
+//! luminance is split into detail sizes, and each size into strong and weak
+//! detail, brighter or darker than its surroundings. Three of those parts are
+//! what viewers in that study read as a property of the surface:
+//!
+//! - Shine, small and strong bright detail: highlights;
+//! - Pores & Lines, small and strong dark detail: pores and wrinkles;
+//! - Blotches, small and weak detail of either sign: stains and wear.
+//!
+//! Each control scales its part: 0 leaves it, -100 removes it and 100 changes
+//! it as much as the study's strongest setting that still looked natural on
+//! objects. On faces that limit was lower, at about 50. The contrast of a part
+//! needs no surface colour, so the controls work on grey, white and black
+//! materials as well. They only change detail the photo holds: a surface lit
+//! without any highlight has no shine to raise.
+//!
+//! The parts are measured before Texture and Clarity, whose changes add to
+//! these.
+
+use super::lanes::{effect_lanes, EffectLanes, LaneName, PackContext};
+use super::params::surface::*;
+use super::settings::{EffectControl, EffectControls, EffectSettings};
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct SurfaceEffectSettings {
+    pub shine: f32,
+    pub pores: f32,
+    pub blotches: f32,
+}
+
+impl Default for SurfaceEffectSettings {
+    fn default() -> Self {
+        Self {
+            shine: SHINE.default,
+            pores: PORES.default,
+            blotches: BLOTCHES.default,
+        }
+    }
+}
+
+effect_lanes! {
+    // Each from -1 to 1.
+    SHINE = 0,
+    PORES = 1,
+    BLOTCHES = 2,
+}
+
+impl EffectSettings for SurfaceEffectSettings {
+    const LANES: &'static [LaneName] = lanes::ALL;
+
+    fn is_active(&self) -> bool {
+        [self.shine, self.pores, self.blotches]
+            .iter()
+            .any(|value| value.abs() > 1e-6)
+    }
+
+    fn controls(&mut self) -> EffectControls<'_> {
+        EffectControls::new(vec![
+            EffectControl::Slider(&mut self.shine, SHINE),
+            EffectControl::Slider(&mut self.pores, PORES),
+            EffectControl::Slider(&mut self.blotches, BLOTCHES),
+        ])
+    }
+
+    fn pack(&self, slot: &mut EffectLanes, _: &PackContext) {
+        slot.set(lanes::SHINE, SHINE.clamp(self.shine) / 100.0);
+        slot.set(lanes::PORES, PORES.clamp(self.pores) / 100.0);
+        slot.set(lanes::BLOTCHES, BLOTCHES.clamp(self.blotches) / 100.0);
+    }
+}

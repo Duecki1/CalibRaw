@@ -25,9 +25,9 @@ pub use effects::{
     LightShaftsMode, MaskEffect, MaskEffectCategory, MaskEffectSettings, MotionBlurEffectSettings,
     NeonEffectSettings, PackContext, PixelateEffectSettings, RadialBlurEffectSettings,
     RadialBlurMode, ReachGroup, RelightEffectSettings, RelightLight, SceneNeed, SceneNeeds,
-    SharpenEffectSettings, SmokeEffectSettings, StarPoints, StyledGlowEffectSettings, TextBlock,
-    TextEffectSettings, TiltShiftEffectSettings, VignetteEffectSettings, MAX_EFFECT_INSTANCES,
-    OPTION_COUNT,
+    SharpenEffectSettings, SmokeEffectSettings, StarPoints, StyledGlowEffectSettings,
+    SurfaceEffectSettings, TextBlock, TextEffectSettings, TiltShiftEffectSettings,
+    VignetteEffectSettings, MAX_EFFECT_INSTANCES, OPTION_COUNT,
 };
 
 mod area;

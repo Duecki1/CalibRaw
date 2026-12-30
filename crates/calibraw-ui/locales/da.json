@@ -2745,5 +2745,10 @@
   "“{name}” uses another camera profile. Restoring it clears the edit history, so you cannot undo it.": "“{name}” bruger en anden kameraprofil. Gendannelsen rydder redigeringshistorikken, så den kan ikke fortrydes.",
   "“{name}” was not saved: this photo's snapshots take too much space. Delete one to save another.": "“{name}” blev ikke gemt: Fotoets snapshots fylder for meget. Slet et for at gemme et nyt.",
   "“{name}” was not saved: {error}": "“{name}” blev ikke gemt: {error}",
-  "“{name}” will be deleted.": "“{name}” slettes."
+  "“{name}” will be deleted.": "“{name}” slettes.",
+  "Blotches": "Skjolder",
+  "Change how a material looks, such as skin, leather, metal or a road: from matte to wet, smooth to rough or clean to weathered. The mask controls where it applies.": "Ændr, hvordan et materiale ser ud, f.eks. hud, læder, metal eller en vej: fra mat til vådt, fra glat til ru eller fra rent til vejrbidt. Masken styrer, hvor effekten virker.",
+  "Pores & Lines": "Porer og linjer",
+  "Shine": "Glans",
+  "Surface": "Overflade"
 }

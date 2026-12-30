@@ -1,0 +1,75 @@
+{
+  "edits": {
+    "masks": {
+      "global_effects": [
+        {
+          "effect": "Surface",
+          "enabled": true,
+          "settings": {
+            "surface": {
+              "blotches": -20.0,
+              "pores": 0.0,
+              "shine": 45.0
+            }
+          }
+        }
+      ],
+      "masks": [
+        {
+          "adjustments": {},
+          "adjustments_enabled": true,
+          "components": [
+            {
+              "combine": "Add",
+              "enabled": true,
+              "geometry": {
+                "Radial": {
+                  "center": [0.5,0.5],
+                  "feather": 0.55,
+                  "initialized": false,
+                  "radius": [0.22,0.16],
+                  "rotation": 0.0
+                }
+              },
+              "invert": false,
+              "kind": "Radial",
+              "name": "Radial gradient"
+            }
+          ],
+          "effect": "Adjustment",
+          "effect_components": [
+            {
+              "effect": "Surface",
+              "enabled": true,
+              "settings": {
+                "surface": {
+                  "blotches": 0.0,
+                  "pores": -35.0,
+                  "shine": -60.0
+                }
+              }
+            }
+          ],
+          "enabled": true,
+          "invert": false,
+          "name": "Mask 1",
+          "opacity": 1.0
+        }
+      ]
+    }
+  },
+  "name": "Matte",
+  "schema_version": 20,
+  "selection": {
+    "adjustment_groups": [
+      "effects"
+    ],
+    "ai_masks": false,
+    "camera_match": "$absent",
+    "camera_profile": false,
+    "geometry": false,
+    "lens_correction": false,
+    "lut": false,
+    "raw_processing": false
+  }
+}

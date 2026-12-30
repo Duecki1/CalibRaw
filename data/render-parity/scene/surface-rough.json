@@ -1,0 +1,21 @@
+{
+  "edits": {
+    "exposure": {
+      "clarity": 30.0
+    },
+    "masks": {
+      "global_effects": [
+        {
+          "effect": "Surface",
+          "settings": {
+            "surface": {
+              "blotches": 60.0,
+              "pores": 80.0,
+              "shine": 100.0
+            }
+          }
+        }
+      ]
+    }
+  }
+}

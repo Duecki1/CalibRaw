@@ -2745,5 +2745,10 @@
   "“{name}” uses another camera profile. Restoring it clears the edit history, so you cannot undo it.": "“{name}”使用其他相机配置文件。恢复它会清除编辑历史，因此无法撤销。",
   "“{name}” was not saved: this photo's snapshots take too much space. Delete one to save another.": "未保存“{name}”：此照片的快照占用空间过大。请删除一个再保存新的快照。",
   "“{name}” was not saved: {error}": "未保存“{name}”：{error}",
-  "“{name}” will be deleted.": "将删除“{name}”。"
+  "“{name}” will be deleted.": "将删除“{name}”。",
+  "Blotches": "斑驳",
+  "Change how a material looks, such as skin, leather, metal or a road: from matte to wet, smooth to rough or clean to weathered. The mask controls where it applies.": "改变材质的外观，例如皮肤、皮革、金属或路面：从哑光到湿润、从光滑到粗糙，或从洁净到风化。蒙版控制效果应用的位置。",
+  "Pores & Lines": "毛孔与纹路",
+  "Shine": "光泽",
+  "Surface": "表面"
 }

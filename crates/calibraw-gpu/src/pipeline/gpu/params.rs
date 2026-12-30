@@ -1286,7 +1286,8 @@ impl GpuParams {
 
     /// Whether the scene effects pass (`apply_scene_effects_node`) changes
     /// the image: global Saturation, Vibrance, Texture or Clarity, an
-    /// adjustment slot with one of them, or an effect that runs in it (Neon).
+    /// adjustment slot with one of them, or an effect that runs in it (Neon)
+    /// or on its result (Surface).
     /// Mirrors what its shader skips; without any it copies its input.
     pub(super) fn needs_scene_effects_pass(&self) -> bool {
         let [global_texture, global_clarity, ..] = self.effects.presence;
@@ -1307,6 +1308,33 @@ impl GpuParams {
                         .iter()
                         .any(|value| value.abs() > 1e-7)
             })
+    }
+
+    /// How many levels of Surface's cascade (surface.wgsl) run: none without
+    /// the effect, and in a reduced preview only those up to the widest base.
+    /// Always odd, so the last level lands in the output scratch, which
+    /// `apply_surface_node` then reads.
+    pub(super) fn surface_levels(&self) -> usize {
+        if !self
+            .mask_slots()
+            .iter()
+            .any(|mask| mask.runs_in(EffectPass::Surface))
+        {
+            return 0;
+        }
+        // `resolution_scale` in common.wgsl.
+        let short_edge = self.camera.full_width.min(self.camera.full_height).max(1) as f32;
+        let source_edge = match self.camera.source_short_edge {
+            0 => short_edge,
+            edge => edge as f32,
+        };
+        let scale = (source_edge / 1080.0).clamp(0.55, MAX_RESOLUTION_SCALE as f32) * short_edge
+            / source_edge;
+        let sigma = SURFACE_WIDEST_SIGMA * scale;
+        // The level count whose variance (`detail_level_variance`) is sigma²,
+        // with a margin for the shader's rounding.
+        let levels = 0.5 * (3.0 * sigma * sigma + 1.0).log2() + 1e-3;
+        (levels.ceil() as usize | 1).min(DETAIL_PYRAMID_LEVELS)
     }
 
     /// Whether the creative pass (`apply_creative_effects`) changes the image:
