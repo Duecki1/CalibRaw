@@ -741,7 +741,8 @@ pub(super) fn prepare_ahead_of_open(
 /// The camera profile to request from the decoder.
 struct CameraProfileRequest {
     choice: CameraProfileChoice,
-    /// The request came from the document's sidecar, so a mismatch is reported.
+    /// The document's sidecar holds a profile chosen for the photo, so a
+    /// mismatch is reported.
     from_sidecar: bool,
 }
 
@@ -764,7 +765,8 @@ impl CameraProfileRequest {
                     loaded.edits.camera_profile.as_deref(),
                     folder,
                 ),
-                from_sidecar: loaded.edits.camera_profile.is_some(),
+                from_sidecar: loaded.edits.camera_profile.is_some()
+                    && !loaded.edits.camera_profile_unchecked,
             },
             // No sidecar, or one without adjustments: start like a first import.
             Ok(_) => Self {
@@ -1006,6 +1008,7 @@ impl InitialEdits {
     ) -> Self {
         // What the Library left to the first open is saved as settled.
         let settles_on_open = edits.exposure.detail_pending
+            || edits.camera_profile_unchecked
             || edits.lens.source == crate::sidecar::LensSource::Automatic;
         Self {
             exposure: edits.exposure,

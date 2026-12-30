@@ -66,6 +66,7 @@ impl CalibRawApp {
             exposure: self.develop.exposure,
             geometry: self.develop.geometry.sanitized(),
             camera_profile,
+            camera_profile_unchecked: false,
             look_lut: self.develop.look_lut.clone(),
             camera_match: self.develop.camera_match.clone(),
             subject_refinement: (!masks.subject_refinement.is_empty())

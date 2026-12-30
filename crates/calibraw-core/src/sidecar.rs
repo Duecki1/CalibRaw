@@ -427,6 +427,13 @@ pub struct EditState {
     /// The saved form of a `CameraProfileChoice`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_profile: Option<PathBuf>,
+    /// `camera_profile` is the one new photos start with, which the Library
+    /// gave the photo without reading it, so it may not fit the photo's
+    /// camera. Opening the photo then takes the automatic profile as a first
+    /// open does, without reporting it, and settles the choice. Left out of
+    /// files once it is settled, which stay as they were.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub camera_profile_unchecked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look_lut: Option<LookLut>,
     /// Camera match: off, or on with the look fitted to this photo's own
@@ -484,6 +491,7 @@ pub fn default_edit_state() -> EditState {
         exposure: ExposureParams::scene_referred_default(),
         geometry: GeometryTransform::default(),
         camera_profile: None,
+        camera_profile_unchecked: false,
         look_lut: None,
         camera_match: CameraMatch::Off,
         masks: Arc::new(MaskStack::default()),

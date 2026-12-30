@@ -118,7 +118,9 @@ change that establishes a boundary, not in advance.
 - A batch edit (`sidecar::BatchEdit`) names changes instead of a photo to take
   them from, and is applied like a paste or preset (`EditTransfer`). It changes
   what the photo opens with, so a photo without edits first gets the camera
-  profile and preset for new photos. A closed photo it leaves as it was, such as
+  profile and preset for new photos. That profile may not fit the photo's
+  camera, which its next open checks (`EditState::camera_profile_unchecked`).
+  A closed photo it leaves as it was, such as
   a JPEG under AI denoise, is not saved.
 - A photo can have several independent edits: its own in `<photo>.calibraw`, and
   those of its virtual copies in `<photo>.vc<number>.calibraw`, ordinary

@@ -572,6 +572,8 @@ impl LibraryEditReader {
             let amount = *amount;
             EditTransfer::Preset { preset, amount }.apply(&mut edits, photo);
         }
+        // Neither profile was chosen for this photo.
+        edits.camera_profile_unchecked = edits.camera_profile.is_some();
         edits
     }
 }
