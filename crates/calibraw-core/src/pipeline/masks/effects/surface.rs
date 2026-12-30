@@ -14,9 +14,9 @@
 //! - Blotches, small and weak detail of either sign: stains and wear.
 //!
 //! Each control scales its part: 0 leaves it, -100 removes it and 100 changes
-//! it as much as the setting of the study that as many viewers called natural
-//! as unnatural on objects; for Glow, the strongest setting shown. On faces that
-//! was reached earlier, at about 50, or 70 for Glow.
+//! a typical photo about as much as the setting of the study that as many viewers
+//! called natural as unnatural on objects; for Glow, the strongest setting shown.
+//! On faces that was reached earlier, at about 50, 35 for Blotches or 60 for Glow.
 //! The contrast of a part needs no surface colour, so the controls work on
 //! grey, white and black materials as well. They only change the light of
 //! detail the photo holds: a surface lit without any highlight has no shine to

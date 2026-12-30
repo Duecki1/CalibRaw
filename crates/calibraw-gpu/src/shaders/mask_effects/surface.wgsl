@@ -63,11 +63,12 @@ const SURFACE_STRONG_EV: f32 = 0.08;
 const SURFACE_GAIN_MAX_STEP: i32 = 3;
 
 // How much of its part each control (Shine, Glow, Pores & Lines, Blotches) adds
-// at 100: as much change as the authors' published photos of objects have at the
-// strength where the paper's viewers were split between natural and unnatural
-// (Table I, whose strengths count the steps of section 4.1). Photos of faces
-// have that much at 44 to 50. For Glow the limit was the strongest change the
-// viewers were shown, on faces the one before it, at about 70.
+// at 100: about as much change (RMS CIELab difference in the subject, median over
+// the photos; single ones differ much more) as the authors' published photos of
+// objects have at the strength where the paper's viewers were split between natural
+// and unnatural (Table I, whose strengths count the steps of section 4.1). Photos of
+// faces have that much at about 50, for Blotches at about 35. For Glow the limit was
+// the strongest change the viewers were shown, on faces the one before it, at about 60.
 const SURFACE_GAINS: vec4<f32> = vec4<f32>(2.3, 2.4, 2.2, 3.4);
 // Most stops a control adds, which keeps a glint that already stands several
 // stops above its surroundings from gaining several times as many.

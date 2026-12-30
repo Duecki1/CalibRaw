@@ -544,8 +544,9 @@ fn accumulate_contours(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
 // Broad light (Common::broad_light_grid): what Surface's Glow changes, the light
 // of areas too wide for an export tile's halo. It is the difference of two means
 // of the unexposed photo, both only of light about as bright as the pixel, so that
-// what lies beyond an outline does not count: one over the pixel's cell, about as
-// wide as the widest detail of Surface's cascade, and one over the cells around it.
+// what lies beyond an outline does not count: one over the pixel's cell, in a 3:2
+// photo about as wide as the widest detail of Surface's cascade, and one over the
+// cells around it.
 // The grid is a bilateral grid (Chen, Paris and Durand, "Real-time Edge-Aware Image
 // Processing with the Bilateral Grid", ACM Transactions on Graphics 26(3), 2007,
 // doi:10.1145/1276377.1276506): a histogram for each cell of the photo.

@@ -653,7 +653,7 @@ pub(in crate::pipeline::gpu) fn create_bind_groups(
     });
 
     // Level 0 reads the adjustment base and writes the output scratch.
-    // Both level counts are odd, so the last level also lands there.
+    // Every level count, Surface's included, is odd, so the last level also lands there.
     let detail_pyramid_view = output_scratch(surfaces);
     let bg_detail_pyramid = std::array::from_fn(|level| {
         let (read_view, write_view) = ping_pong(level, highlight_work_b_view, detail_pyramid_view);
