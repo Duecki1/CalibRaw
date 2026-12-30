@@ -17,6 +17,10 @@ pub(super) enum GridKey {
     Open,
     StopSelecting,
     SelectAll,
+    /// Shows or hides Focus crops.
+    FocusCrops,
+    /// Opens the active photo in Focus view.
+    FocusView,
     Review(ReviewKey),
     Photo(PhotoKey),
 }
@@ -43,8 +47,10 @@ const MOVES: [(egui::Key, GridStep); 8] = [
 ];
 
 /// The library actions a changeable shortcut starts.
-const PHOTO_SHORTCUTS: [(ShortcutAction, GridKey); 6] = [
+const PHOTO_SHORTCUTS: [(ShortcutAction, GridKey); 8] = [
     (ShortcutAction::SelectAll, GridKey::SelectAll),
+    (ShortcutAction::FocusCrops, GridKey::FocusCrops),
+    (ShortcutAction::FocusView, GridKey::FocusView),
     (
         ShortcutAction::CopyAdjustments,
         GridKey::Photo(PhotoKey::CopyAdjustments),
@@ -156,60 +162,82 @@ pub(super) fn apply_grid_key(
         GridKey::Open => *open_asset = app.library.active_asset(visible),
         GridKey::StopSelecting => app.library.clear_selection(),
         GridKey::SelectAll => app.library.select_all(),
-        GridKey::Review(ReviewKey { change, advance }) => {
-            if !library_actions_enabled(app) {
-                return;
-            }
-            // Neighbours are found before the change, which can re-sort
-            // the photos or hide the active one behind a filter.
+        GridKey::FocusCrops => {
+            let mut view = app.library.view();
+            view.focus_crops = !view.focus_crops;
+            app.set_library_view(view);
+        }
+        GridKey::FocusView => app.open_focus_view(),
+        GridKey::Review(key) => {
             let position = app
                 .library
                 .active_position(visible)
                 .filter(|_| !app.library.is_selecting());
-            let neighbour = |offset: isize| {
-                let index = visible.get(position?.checked_add_signed(offset)?)?;
-                Some(app.library.entries[*index].asset.id.clone())
-            };
-            let (next, previous) = (neighbour(1), neighbour(-1));
-            app.review_photos_from_keyboard(app.library.target_assets(visible), change);
-            let hidden = position.is_some()
-                && app
-                    .library
-                    .active_position(&app.library.visible_entry_indices())
-                    .is_none();
-            // Shift moves on; a photo the filters now hide hands over to
-            // its neighbour.
-            if advance || hidden {
-                if let Some(asset_id) = next.or(previous.filter(|_| hidden)) {
-                    app.library.activate_id(asset_id);
-                }
-            }
+            let targets = app.library.target_assets(visible);
+            review_from_keyboard(app, key, visible, targets, position);
         }
         GridKey::Photo(key) => {
             // Like the bar and menus, no photo action starts while another runs.
             if library_actions_enabled(app) {
-                *library_action = photo_action(app, key, visible);
+                let active = app.library.active_asset(visible);
+                let targets = app.library.target_assets(visible);
+                *library_action = photo_action(&app.library, key, active.as_ref(), targets);
             }
         }
     }
 }
 
-/// Copying adjustments takes the active photo; the others take the selection
-/// while selecting.
-fn photo_action(app: &CalibRawApp, key: PhotoKey, visible: &[usize]) -> Option<LibraryAction> {
-    let library = &app.library;
-    let targets = || Some(library.target_assets(visible)).filter(|targets| !targets.is_empty());
+/// Changes the review of the `targets`. With `position`, the active photo's
+/// among the `visible` ones, the change can also move on to its neighbour.
+pub(super) fn review_from_keyboard(
+    app: &mut CalibRawApp,
+    ReviewKey { change, advance }: ReviewKey,
+    visible: &[usize],
+    targets: Vec<LibraryAsset>,
+    position: Option<usize>,
+) {
+    if !library_actions_enabled(app) {
+        return;
+    }
+    // Neighbours are found before the change, which can re-sort the photos or
+    // hide the active one behind a filter.
+    let neighbour = |offset: isize| {
+        let index = visible.get(position?.checked_add_signed(offset)?)?;
+        Some(app.library.entries[*index].asset.id.clone())
+    };
+    let (next, previous) = (neighbour(1), neighbour(-1));
+    app.review_photos_from_keyboard(targets, change);
+    let hidden = position.is_some()
+        && app
+            .library
+            .active_position(&app.library.visible_entry_indices())
+            .is_none();
+    // Shift moves on; a photo the filters now hide hands over to its
+    // neighbour.
+    if advance || hidden {
+        if let Some(asset_id) = next.or(previous.filter(|_| hidden)) {
+            app.library.activate_id(asset_id);
+        }
+    }
+}
+
+/// Copying adjustments takes the `active` photo; the others take the
+/// `targets`.
+pub(super) fn photo_action(
+    library: &LibraryState,
+    key: PhotoKey,
+    active: Option<&LibraryAsset>,
+    targets: Vec<LibraryAsset>,
+) -> Option<LibraryAction> {
+    let active = active.cloned();
+    let targets = Some(targets).filter(|targets| !targets.is_empty());
     match key {
-        PhotoKey::CopyAdjustments => library
-            .active_asset(visible)
-            .map(LibraryAction::CopyAdjustments),
-        PhotoKey::ChooseAdjustmentsToCopy => library
-            .active_asset(visible)
-            .map(LibraryAction::ChooseAdjustmentsToCopy),
-        PhotoKey::PasteAdjustments => targets()
+        PhotoKey::CopyAdjustments => active.map(LibraryAction::CopyAdjustments),
+        PhotoKey::ChooseAdjustmentsToCopy => active.map(LibraryAction::ChooseAdjustmentsToCopy),
+        PhotoKey::PasteAdjustments => targets
             .filter(|_| library.has_copied_adjustments())
             .map(LibraryAction::PasteAdjustments),
-        PhotoKey::Delete => targets().map(LibraryAction::Delete),
-        PhotoKey::Export => targets().map(LibraryAction::Export),
+        PhotoKey::Delete => targets.map(LibraryAction::Delete),
+        PhotoKey::Export => targets.map(LibraryAction::Export),
     }
 }

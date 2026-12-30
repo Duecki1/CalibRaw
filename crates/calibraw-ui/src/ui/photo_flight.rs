@@ -2,7 +2,7 @@
 //! flies to where Develop shows it while Develop's tools come in around it,
 //! and its thumbnail stays over the place until the developed render has
 //! faded in. A photo Develop switches to (the filmstrip, the previous and
-//! next photo keys, Portrait's swipe) fades in at its place instead, and its
+//! next photo keys, a swipe) fades in at its place instead, and its
 //! render fades in under it the same way.
 //!
 //! The Library calls [`launch`] as it opens a photo, and Develop [`switch`]

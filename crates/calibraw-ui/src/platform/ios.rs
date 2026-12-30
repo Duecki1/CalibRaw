@@ -523,6 +523,19 @@ impl Platform for IosPlatform {
             .load_library_thumbnail(uri, name, bytes, modified_seconds, maximum_edge)
     }
 
+    fn read_library_photo(
+        &self,
+        uri: &str,
+        display_name: &str,
+        read: &mut dyn FnMut(&Path) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let path = self
+            .state
+            .library
+            .materialize_library_document(uri, display_name)?;
+        read(&path)
+    }
+
     fn load_library_display_dimensions(&self, uri: &str) -> Result<[u32; 2], String> {
         self.state.library.load_library_display_dimensions(uri)
     }

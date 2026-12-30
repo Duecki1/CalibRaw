@@ -1148,8 +1148,10 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     let photo = compare
         .filter(|_| app.ui.sidebar_tab.fits_whole_photo())
         .map(|compare| PhotoArea::clear(exposed.with_max_y(compare.top())));
-    app.show_preview(ui, frame, Some(exposed), photo);
+    let swipe = app.show_preview(ui, frame, Some(exposed), photo);
     if let Some(compare) = compare {
         show_compare(&context, app, compare);
     }
+    // Once the photo's frame is drawn, as in Portrait.
+    crate::ui::develop::follow_touch_swipe(&context, app, swipe, frame);
 }

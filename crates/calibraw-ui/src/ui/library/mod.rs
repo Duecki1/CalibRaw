@@ -32,6 +32,7 @@ mod deferred_metadata;
 mod dialogs;
 mod export;
 mod filter;
+mod focus;
 mod folders;
 mod hover;
 mod keys;
@@ -63,6 +64,7 @@ use deferred_metadata::*;
 use dialogs::*;
 use export::*;
 use filter::*;
+use focus::{paint_verdict_badge, show_focus_view, EntryFocus, LibraryFocus, FOCUS_ICON};
 use folders::catalog::*;
 use folders::files::*;
 use keys::*;
@@ -344,6 +346,9 @@ pub(crate) struct LibraryView {
     pub(crate) square_thumbnails: bool,
     /// Also show the photos of every folder below the selected one.
     pub(crate) include_subfolders: bool,
+    /// Focus crops: each tile shows its photo at 100% where the camera
+    /// focused.
+    pub(crate) focus_crops: bool,
 }
 
 /// The manual worker setting's initial and reset value.
@@ -543,6 +548,7 @@ pub(crate) struct LibraryEntry {
     thumbnail_loads_received: u32,
     edits: ThumbnailEdits,
     last_used: u64,
+    focus: EntryFocus,
 }
 
 impl LibraryEntry {
@@ -655,6 +661,8 @@ pub(crate) enum ThumbnailStage {
     Previews,
     /// Rendering the saved edits that previews do not show, after them.
     Edits,
+    /// Reading what is known of every photo's focus, while that is used.
+    Focus,
 }
 
 impl ThumbnailBackgroundProgress {
@@ -1102,6 +1110,8 @@ pub(crate) struct LibraryState {
     thumbnail_progress: ThumbnailBackgroundProgress,
     /// Renders the saved edits of photos whose thumbnail does not show them.
     developed: DevelopedRenders,
+    /// Focus crops, Focus view and the comparison of bursts.
+    focus: LibraryFocus,
     /// The editor's GPU device for those renders, once the app has one.
     saved_edits_gpu: Option<crate::app::SavedEditsGpu>,
     scanning: bool,

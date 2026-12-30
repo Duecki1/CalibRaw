@@ -14,6 +14,7 @@ mod display_raster;
 mod exif_metadata;
 pub use exif_metadata::{load_focal_length_35mm, ExifIfd, PreservedExifField};
 pub mod film_negative;
+pub mod focus;
 pub mod focus_stack;
 pub mod geometry;
 pub mod graphics;
@@ -133,7 +134,7 @@ pub use raw_loader::{
     decodes_as_raster, is_supported_raw_path, is_unsupported_raw_error,
     load_raw_display_dimensions, load_raw_display_metadata, load_raw_embedded_thumbnail,
     load_raw_file, load_raw_file_with_dcp, load_raw_file_with_profile_config,
-    load_raw_file_with_profile_selection, load_raw_thumbnail,
+    load_raw_file_with_profile_selection, load_raw_small_preview, load_raw_thumbnail,
     load_raw_thumbnail_with_display_metadata, reflect_index, refused_format, AiDenoisedImage,
     BinnedClipping, BinnedSensor, CameraColorModel, CameraProfileCandidate, CameraProfileChoice,
     CameraProfileMode, CameraWhiteBalanceModel, CfaKind, CompactPixelMap, DngColorEndpoint,

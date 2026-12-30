@@ -371,13 +371,15 @@ pub(super) struct ThumbnailTile {
     pub(super) badges: BadgeSlots,
 }
 
-/// Paints a thumbnail and its badges. The grid handles the keyboard, so
-/// tiles take clicks but not keyboard focus.
+/// Paints a thumbnail and its badges, with `focus_crops` the photo at 100%
+/// where the camera focused once that has been read. The grid handles the
+/// keyboard, so tiles take clicks but not keyboard focus.
 pub(super) fn thumbnail_tile(
     ui: &mut Ui,
     entry: &LibraryEntry,
     rect: egui::Rect,
     selected: Option<bool>,
+    focus_crops: bool,
 ) -> ThumbnailTile {
     let response = ui.interact(
         rect,
@@ -397,14 +399,28 @@ pub(super) fn thumbnail_tile(
     let image_rect = tile_rect;
     let radius = thumbnail_radius(ui.ctx());
     let painter = ui.painter_at(tile_rect);
-    if let Some(texture) = &entry.texture {
+    let focus_crop = focus_crops
+        .then(|| {
+            let pixels_per_point = ui.ctx().pixels_per_point();
+            entry
+                .focus
+                .crop_for_tile(image_rect.size(), pixels_per_point)
+        })
+        .flatten();
+    if let Some((texture, uv)) = focus_crop {
+        painter.add(
+            egui::epaint::RectShape::filled(image_rect, radius, Color32::WHITE)
+                .with_texture(texture, uv),
+        );
+    } else if let Some(texture) = &entry.texture {
         let uv = thumbnail_cover_uv(entry.thumbnail_size, image_rect.size());
         painter.add(
             egui::epaint::RectShape::filled(image_rect, radius, Color32::WHITE)
                 .with_texture(texture.id(), uv),
         );
-        // The thumbnail stays until the saved edits it lacks have rendered.
-        if entry.edits == ThumbnailEdits::Rendering {
+        // The thumbnail stays until the saved edits it lacks have rendered, or
+        // the focus crop shown in its place has been read.
+        if entry.edits == ThumbnailEdits::Rendering || focus_crops && entry.focus.crop_pending() {
             crate::ui::components::loading_wave::paint_loading_wave(ui, image_rect, radius);
         }
     } else {
@@ -443,6 +459,7 @@ pub(super) fn thumbnail_tile(
             paint_format_badge(ui, &mut badges, label);
         }
     }
+    paint_verdict_badge(ui, &mut badges, entry.focus.verdict());
 
     ThumbnailTile { response, badges }
 }

@@ -1,7 +1,8 @@
 //! A sideways swipe that turns to the item before or after: the pages of a
-//! tutorial or slides (`ui/guide/paging.rs`), and in Portrait the photos,
-//! across the fitted photo or the tool bar below it, as the previous and
-//! next photo keys do.
+//! tutorial or slides (`ui/guide/paging.rs`), and the photos, as the previous
+//! and next photo keys do: across the fitted photo in Develop and in the
+//! library's Focus view on touch screens, and in Portrait also across the tool
+//! bar below it.
 //!
 //! A swipe turns once the finger lifts, so moving it back calls the turn off.
 //! Nothing follows the finger and nothing bounces at the first and last item,

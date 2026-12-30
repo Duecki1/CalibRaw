@@ -6,6 +6,7 @@ pub(crate) mod components;
 pub(crate) mod develop;
 pub(crate) mod develop_viewport;
 pub(crate) mod edit_selection;
+pub(crate) mod focus_marks;
 pub(crate) mod full_screen;
 pub(crate) mod guide;
 pub(crate) mod icons;

@@ -501,7 +501,7 @@ impl TopBar {
 
     /// View options shared between the Desktop top bar's View menu and
     /// Portrait's View submenu: Histogram, Histogram over the photo, Shadow
-    /// and Highlight clipping, Preview background, and on Portrait (`portrait`)
+    /// and Highlight clipping, Focus, Preview background, and on Portrait (`portrait`)
     /// also Zoom and Full screen.
     fn show_view_menu_items(ui: &mut Ui, app: &mut CalibRawApp, portrait: bool) {
         use egui_phosphor::bold as icons;
@@ -536,6 +536,7 @@ impl TopBar {
             &mut app.preview.clipping.highlights,
             tr("Highlight clipping"),
         );
+        moduwu_design::menu_checkbox_item(ui, &mut app.preview.focus_overlay.shown, tr("Focus"));
         ui.separator();
         let backdrop = app.preferences.preview_backdrop;
         let picked_backdrop = moduwu_design::submenu(
@@ -801,7 +802,7 @@ impl TopBar {
     /// The Develop controls to the left of Settings in a right-to-left
     /// toolbar row, rightmost first: the panel and window controls (editing
     /// sidebar, History, Full screen), a divider, Export, View options
-    /// (histogram, clipping, preview background), zoom, the rating where the
+    /// (histogram, clipping, focus, preview background), zoom, the rating where the
     /// row is wide, Compare, Redo, Undo and the save status, which leaves
     /// room for the destination tabs, `tabs_width` wide, and the photo title.
     fn show_develop_controls(
@@ -847,9 +848,11 @@ impl TopBar {
     }
 
     /// View options in the Develop top bar: Histogram, Histogram over the
-    /// photo, Shadow and Highlight clipping, and Preview background.
+    /// photo, Shadow and Highlight clipping, Focus, and Preview background.
     fn show_view_menu(ui: &mut Ui, app: &mut CalibRawApp) {
-        let active = app.preview.clipping.shadows || app.preview.clipping.highlights;
+        let active = app.preview.clipping.shadows
+            || app.preview.clipping.highlights
+            || app.preview.focus_overlay.shown;
         let response = moduwu_design::ghost_icon_toggle_button(
             ui,
             egui_phosphor::bold::EYE,

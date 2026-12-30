@@ -175,6 +175,7 @@ impl LibraryState {
             decode_gate: Arc::new(RwLock::new(())),
             thumbnail_progress: ThumbnailBackgroundProgress::default(),
             developed: DevelopedRenders::default(),
+            focus: LibraryFocus::default(),
             saved_edits_gpu: None,
             scanning: false,
             catalog_ready: false,
@@ -321,7 +322,9 @@ impl LibraryState {
             .enumerate()
             .filter_map(|(index, entry)| {
                 (library_filename_matches(&entry.asset.display_name, &terms)
-                    && self.photo_filter.matches(&entry.asset.metadata)
+                    && self
+                        .photo_filter
+                        .matches(&entry.asset.metadata, entry.focus.verdict())
                     && !self.hides_raw_companion(&entry.asset.id))
                 .then_some(index)
             })
@@ -456,12 +459,14 @@ impl LibraryState {
         self.saved_edits_gpu.as_ref()
     }
 
-    /// The previews loading, or after them the saved edits rendering.
+    /// The previews loading, or after them the saved edits rendering, or
+    /// after those the photos being read for their focus.
     pub(crate) fn thumbnail_background_progress(&self) -> Option<ThumbnailProgress> {
         let paused = self.decoding_paused.load(Ordering::Acquire);
         self.thumbnail_progress
             .snapshot(paused)
             .or_else(|| self.developed_render_progress(paused))
+            .or_else(|| self.focus_progress(paused))
     }
 
     pub(crate) fn view(&self) -> LibraryView {
@@ -500,6 +505,7 @@ impl LibraryState {
         self.entries.clear();
         self.entry_indices.clear();
         self.reset_selection();
+        self.close_focus_view();
         self.catalog_ready = false;
     }
 
@@ -629,6 +635,7 @@ impl LibraryState {
         self.decoding_paused.store(true, Ordering::Release);
         // Its photo renders again when the library is shown.
         self.developed.cancel();
+        self.pause_focus_work();
         if self.platform.caps().constrained_memory() {
             self.evict_textures_to_limit(ANDROID_DEVELOP_TEXTURE_CACHE_LIMIT);
         }
@@ -659,6 +666,7 @@ impl LibraryState {
             entry.edits = ThumbnailEdits::Unedited;
             entry.last_used = 0;
         }
+        self.forget_focus();
     }
 
     pub(super) fn resume_thumbnail_decoding(&self) {

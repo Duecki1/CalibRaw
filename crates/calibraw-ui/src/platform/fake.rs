@@ -98,6 +98,18 @@ impl Platform for FakePlatform {
         }
     }
 
+    fn read_library_photo(
+        &self,
+        uri: &str,
+        _display_name: &str,
+        read: &mut dyn FnMut(&Path) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let path = uri
+            .strip_prefix("file://")
+            .ok_or_else(|| "No local file for this document".to_owned())?;
+        read(Path::new(path))
+    }
+
     fn select_library_folder(&self, relative_path: &str) -> Result<(), String> {
         self.record(format!("select_library_folder {relative_path}"));
         Ok(())

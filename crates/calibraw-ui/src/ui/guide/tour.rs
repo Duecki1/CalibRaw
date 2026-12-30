@@ -140,6 +140,22 @@ impl Tour {
                         tr("Switch between browsing your photos and editing one."),
                     ),
                 ],
+                // The library shows one of the two.
+                vec![
+                    spot(
+                        Anchor::LibraryFocusView,
+                        tr("Focus view"),
+                        pick(
+                            tr("Check sharpness one photo at a time: a box marks where the camera focused. Click the photo to see it at 100%."),
+                            tr("Check sharpness one photo at a time: a box marks where the camera focused. Tap the photo to see it at 100%, and swipe for the next one."),
+                        ),
+                    ),
+                    spot(
+                        Anchor::LibraryFocusViewMenu,
+                        tr("Focus view"),
+                        tr("Pick Focus view in this menu to check sharpness one photo at a time: a box marks where the camera focused. Tap the photo to see it at 100%, and swipe for the next one."),
+                    ),
+                ],
             ],
             Self::Edit => vec![
                 vec![

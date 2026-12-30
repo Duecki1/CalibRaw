@@ -565,6 +565,11 @@ impl CalibRawApp {
         }
     }
 
+    /// Shows the library's active photo in Focus view.
+    pub(crate) fn open_focus_view(&mut self) {
+        self.library.open_focus_view(&self.egui_ctx);
+    }
+
     pub(crate) fn set_library_sort_order(
         &mut self,
         sort_order: crate::ui::library::LibrarySortOrder,
@@ -773,6 +778,7 @@ impl CalibRawApp {
             library_square_thumbnails: self.library.view().square_thumbnails,
             always_show_thumbnail_details: self.preferences.always_show_thumbnail_details,
             library_include_subfolders: self.library.view().include_subfolders,
+            library_focus_crops: self.library.view().focus_crops,
             library_sort_order: self.library.sort_order(),
             library_stack_raw_companions: self.library.stacks_raw_companions(),
             preview_quality: self.preview.quality,

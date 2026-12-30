@@ -131,6 +131,23 @@ impl Library {
         let mut opened_tile = None;
         let mut library_action = None;
 
+        if app.library.focus_view_open() {
+            app.library
+                .follow_document(super::review::shown_document_id(app));
+            let visible = app.library.visible_entry_indices();
+            show_focus_view(ui, app, visible, &mut open_asset, &mut library_action);
+            app.library.request_focus_work(ui.ctx());
+            if let Some(action) = library_action {
+                apply_library_action(ui, app, frame, action);
+            }
+            sources::show_page_dialogs(ui, app);
+            show_library_action_overlays(ui, app, frame);
+            if let Some(asset) = open_asset {
+                app.open_photo(asset.locator, frame);
+            }
+            return;
+        }
+
         let in_linked_folder = app.library.linked_folder_label().is_some();
         let phone = app.shell() == crate::ui::layout::Shell::Phone;
         // The desktop shell's top bar has the header and chose this frame.
@@ -201,9 +218,15 @@ impl Library {
                 }
             }
         } else if app.library.scanning && !app.library.catalog_ready {
-            show_library_loading_state(ui);
+            show_library_loading_state(ui, tr("Loading photos…"));
         } else if app.library.catalog_ready && app.library.entries.is_empty() {
             empty_adds_photos = show_folder_without_photos(ui, app, frame);
+        } else if visible.is_empty()
+            && app.library.photo_filter.possibly_soft()
+            && app.library.focus_progress(false).is_some()
+        {
+            // None found yet.
+            show_library_loading_state(ui, tr("Checking the focus…"));
         } else if visible.is_empty() {
             if show_library_empty_state(
                 ui,
@@ -232,6 +255,8 @@ impl Library {
                 &mut library_action,
             );
         }
+
+        app.library.request_focus_work(ui.ctx());
 
         show_library_selection_action_bar(ui, app, &mut library_action);
 
@@ -481,8 +506,8 @@ impl Library {
     }
 
     /// The library's controls at the end of the desktop shell's top bar, a
-    /// right-to-left row, rightmost first: Refresh, Select, then the Sort &
-    /// filter and Size menus and search where the bar is `toolbar_width`
+    /// right-to-left row, rightmost first: Refresh, Select, Focus view, then
+    /// the Sort & filter and Size menus and search where the bar is `toolbar_width`
     /// wide enough ([`NARROW_LIBRARY_TOOLBAR_WIDTH`]). `title_room` is what
     /// the row keeps free for the tabs before the title.
     pub(crate) fn show_toolbar_controls(
@@ -515,7 +540,7 @@ impl Library {
         if refresh.clicked() {
             app.library.refresh(ui.ctx());
         }
-        show_header_controls(ui, app, icon_edge, narrow, title_room);
+        show_header_controls(ui, app, icon_edge, narrow, false, title_room);
     }
 }
 
@@ -538,22 +563,26 @@ fn show_folder_sidebar_toggle(ui: &mut Ui, app: &mut CalibRawApp, size: egui::Ve
     }
 }
 
-/// Select, then search and the View and Sort & filter menus unless the
-/// header is `narrow`, in a right-to-left row whose start keeps
+/// Select and Focus view, unless it is `focus_view_in_more`
+/// ([`focus_view_in_more`]), then search and the View and Sort & filter menus
+/// unless the header is `narrow`, in a right-to-left row whose start keeps
 /// `title_room` free. Buttons without a label are `toolbar_size`.
 fn show_header_controls(
     ui: &mut Ui,
     app: &mut CalibRawApp,
     toolbar_size: egui::Vec2,
     narrow: bool,
+    focus_view_in_more: bool,
     title_room: f32,
 ) {
     let has_location = app.library.location.is_some();
     let mobile = app.caps().is_mobile();
     if has_location {
         let selecting = app.library.is_selecting();
+        let focus_view = app.library.focus_view_open();
+        // Focus view has no tiles to select.
         if ui
-            .add_enabled_ui(!app.library.entries.is_empty(), |ui| {
+            .add_enabled_ui(!app.library.entries.is_empty() && !focus_view, |ui| {
                 if mobile {
                     // Beside Size and Sort & filter it is as large as
                     // they are; a narrow header holds icons only.
@@ -592,6 +621,49 @@ fn show_header_controls(
                 app.library.begin_selection();
             }
         }
+        if !focus_view_in_more {
+            let enabled = !app.library.entries.is_empty();
+            let open = ui
+                .add_enabled_ui(enabled, |ui| {
+                    if mobile {
+                        moduwu_design::large_labelled_icon_button(
+                            ui,
+                            if focus_view {
+                                ButtonKind::Selected
+                            } else {
+                                ButtonKind::Ghost
+                            },
+                            Some(Icon::FocusStack),
+                            tr("Focus view"),
+                            None,
+                        )
+                    } else {
+                        let name = tr("Focus view");
+                        let shortcut = app
+                            .preferences
+                            .shortcuts
+                            .label(crate::app::ShortcutAction::FocusView);
+                        let tip = shortcut
+                            .map_or_else(|| name.to_owned(), |keys| format!("{name} ({keys})"));
+                        moduwu_design::ghost_icon_toggle_button(
+                            ui,
+                            FOCUS_ICON,
+                            focus_view,
+                            toolbar_size,
+                            &tip,
+                        )
+                    }
+                })
+                .inner;
+            anchors::mark(ui, Anchor::LibraryFocusView, open.rect);
+            if open.clicked() {
+                if focus_view {
+                    app.library.close_focus_view();
+                } else {
+                    app.open_focus_view();
+                }
+            }
+        }
     }
 
     if has_location && !narrow {
@@ -618,11 +690,12 @@ fn show_header_controls(
 }
 
 /// The library's header on a phone, where it stands in for the desktop
-/// shell's top bar: the folder sidebar toggle, the title, Select and More,
-/// then search and the View and Sort & filter menus where the library is
-/// wide enough. A `narrow` library puts search and Sort & filter in a
-/// second row, or leaves them to the `bottom_bar`. The desktop shell has
-/// these in its top bar and shows only the rows below them here.
+/// shell's top bar: the folder sidebar toggle, the title, Focus view where it
+/// fits ([`focus_view_in_more`]), Select and More, then search and the View and
+/// Sort & filter menus where the library is wide enough. A `narrow` library
+/// puts search and Sort & filter in a second row, or leaves them to the
+/// `bottom_bar`. The desktop shell has these in its top bar and shows only the
+/// rows below them here.
 fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool, bottom_bar: bool) {
     let has_location = app.library.location.is_some();
     let phone = app.shell() == crate::ui::layout::Shell::Phone;
@@ -646,10 +719,22 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool, bottom_bar
     }
 }
 
+/// Narrowest phone header, in points, that holds the labelled Focus view
+/// button beside search and the other menus in every language: Romanian has
+/// the longest labels, and at this width still leaves the title its ellipsis.
+const FOCUS_VIEW_HEADER_WIDTH: f32 = 860.0;
+
+/// Whether a phone's header `width` points wide has no room for the Focus
+/// view button, so More has it. Only touch screens label the button.
+fn focus_view_in_more(app: &CalibRawApp, width: f32, narrow: bool) -> bool {
+    narrow || (app.caps().is_mobile() && width < FOCUS_VIEW_HEADER_WIDTH)
+}
+
 /// The first row of a phone's library header, with background tasks, and
 /// Settings in More.
 fn show_phone_header_row(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool) {
     let title = library_header_title(app);
+    let focus_view_in_more = focus_view_in_more(app, ui.available_width(), narrow);
     let toolbar_size = egui::Vec2::splat(if app.caps().is_mobile() {
         48.0
     } else {
@@ -661,6 +746,9 @@ fn show_phone_header_row(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool) {
             app.show_background_tasks(ui);
             let more =
                 moduwu_design::ghost_icon_button(ui, Icon::More, toolbar_size, tr("More actions"));
+            if focus_view_in_more {
+                anchors::mark(ui, Anchor::LibraryFocusViewMenu, more.rect);
+            }
             moduwu_design::dropdown_menu(&more, |ui| {
                 use egui_phosphor::bold;
                 use moduwu_design::MenuItem;
@@ -675,6 +763,17 @@ fn show_phone_header_row(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool) {
                     app.library.refresh(ui.ctx());
                     ui.close();
                 }
+                if focus_view_in_more
+                    && ui
+                        .add_enabled(
+                            !app.library.entries.is_empty(),
+                            MenuItem::new(tr("Focus view")).icon(FOCUS_ICON),
+                        )
+                        .clicked()
+                {
+                    app.open_focus_view();
+                    ui.close();
+                }
                 if ui
                     .add(MenuItem::new(tr("Settings")).icon(Icon::Gear))
                     .clicked()
@@ -683,7 +782,7 @@ fn show_phone_header_row(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool) {
                     ui.close();
                 }
             });
-            show_header_controls(ui, app, toolbar_size, narrow, 0.0);
+            show_header_controls(ui, app, toolbar_size, narrow, focus_view_in_more, 0.0);
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let text = egui::RichText::new(&title)
                     .strong()
@@ -841,6 +940,7 @@ fn thumbnail_progress(app: &CalibRawApp) -> Option<(String, f32)> {
     let phase = match progress.stage {
         ThumbnailStage::Previews => tr_fmt("Previews {completed}/{total}", &counts),
         ThumbnailStage::Edits => tr_fmt("Edits {completed}/{total}", &counts),
+        ThumbnailStage::Focus => tr_fmt("Focus {completed}/{total}", &counts),
     };
     let fraction = (progress.completed as f32 / progress.total.max(1) as f32).clamp(0.0, 1.0);
     Some((phase, fraction))
@@ -1122,6 +1222,7 @@ fn show_thumbnail_grid(
             let mut drag_target = None;
             // The tiles in view, which a tutorial points at.
             let mut shown_tiles = egui::Rect::NOTHING;
+            let (mut first_in_view, mut active_in_view) = (None, false);
 
             for (position, relative_rect) in placements.iter().copied().enumerate() {
                 if !relative_rect.intersects(preload_viewport) {
@@ -1130,18 +1231,32 @@ fn show_thumbnail_grid(
                 let index = visible[position];
                 protected_thumbnail_indices.insert(index);
                 app.library.touch_and_request_thumbnail(index, ui.ctx());
-                if !relative_rect.intersects(viewport) {
+                let in_view = relative_rect.intersects(viewport);
+                if view.focus_crops {
+                    app.library.want_focus_crop(index, in_view);
+                }
+                if !in_view {
                     continue;
                 }
                 let item_rect = relative_rect.translate(content_rect.min.to_vec2());
                 shown_tiles = shown_tiles.union(item_rect);
                 let entry = &app.library.entries[index];
                 let asset_id = entry.asset.id.clone();
+                if viewport.contains(relative_rect.center()) {
+                    first_in_view = first_in_view.or(Some(index));
+                    active_in_view |= app.library.active_asset_id() == Some(&asset_id);
+                }
                 let selected = app.library.is_selected(&asset_id);
                 let ThumbnailTile {
                     response,
                     mut badges,
-                } = thumbnail_tile(ui, entry, item_rect, selecting.then_some(selected));
+                } = thumbnail_tile(
+                    ui,
+                    entry,
+                    item_rect,
+                    selecting.then_some(selected),
+                    view.focus_crops,
+                );
                 // Browsing with a pointer, hovering shows the details and
                 // rating controls; the setting shows them on every tile, by
                 // touch too. Selecting, the review badge stays, so a tap
@@ -1155,6 +1270,7 @@ fn show_thumbnail_grid(
                         app.library.stacked_formats(&asset_id),
                         &mut badges,
                         always_details,
+                        view.focus_crops,
                     ) {
                         *library_action = Some(action);
                         continue;
@@ -1218,6 +1334,7 @@ fn show_thumbnail_grid(
                 Anchor::LibraryGrid,
                 shown_tiles.intersect(ui.clip_rect()),
             );
+            app.library.note_grid_view(first_in_view, active_in_view);
 
             if drag_selecting {
                 if let Some(target) = drag_target {
@@ -1233,6 +1350,7 @@ fn show_thumbnail_grid(
         app.library.end_drag_selection();
     }
     app.library.evict_old_textures(&protected_thumbnail_indices);
+    app.library.evict_focus_crops(&protected_thumbnail_indices);
     parent.advance_cursor_after_rect(column);
 }
 
@@ -1318,12 +1436,12 @@ fn scroll_near_edges(ui: &mut Ui, pointer: Option<egui::Pos2>) {
     ui.ctx().request_repaint();
 }
 
-fn show_library_loading_state(ui: &mut Ui) {
+fn show_library_loading_state(ui: &mut Ui, message: &str) {
     ui.centered_and_justified(|ui| {
         ui.vertical_centered(|ui| {
             ui.add(egui::Spinner::new().size(28.0));
             ui.add_space(moduwu_design::SPACE_SM);
-            ui.label(tr("Loading photos…"));
+            ui.label(message);
         });
     });
 }

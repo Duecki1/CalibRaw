@@ -7,6 +7,7 @@ use crate::sidecar::{
     VirtualCopy,
 };
 use calibraw_core::display_metadata_cache::{FileStamp, XmpSidecarStamps};
+use calibraw_core::focus_cache::FocusCrop;
 use calibraw_core::luts::{DiskLutFolder, LutFolderSource};
 use calibraw_core::pipeline::RawDisplayMetadata;
 use std::fs::File;
@@ -1121,6 +1122,27 @@ pub(crate) trait Platform: Send + Sync {
         _destination_uri: &str,
     ) -> Result<(), String> {
         Err(unavailable("media-library thumbnails"))
+    }
+    /// The focus crop stored for this version of a media-library photo, by its
+    /// size and modification time; `None` when there is none, as where the
+    /// platform stores none.
+    fn load_focus_crop(
+        &self,
+        _uri: &str,
+        _bytes: u64,
+        _modified_seconds: u64,
+    ) -> Result<Option<FocusCrop>, String> {
+        Ok(None)
+    }
+    /// Stores a photo's focus crop in the library thumbnail cache.
+    fn save_focus_crop(
+        &self,
+        _uri: &str,
+        _bytes: u64,
+        _modified_seconds: u64,
+        _crop: &FocusCrop,
+    ) -> Result<(), String> {
+        Ok(())
     }
     /// Clears the app's library thumbnail cache.
     fn clear_thumbnail_cache(&self) -> Result<(), String> {

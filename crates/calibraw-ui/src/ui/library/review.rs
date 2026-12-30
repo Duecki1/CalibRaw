@@ -392,6 +392,19 @@ fn review_editor(
     rating.or(flag)
 }
 
+/// The rating and flag editor and the color label button after it, in a row
+/// that fills from the right.
+pub(super) fn full_review_editor(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug + Copy,
+    review: PhotoReview,
+) -> Option<ReviewChange> {
+    let label = label_button(ui, id_salt, review);
+    let height = moduwu_design::Metrics::of(ui.ctx()).control_height;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(EDITOR_WIDTH, height), Sense::hover());
+    review_editor(ui, rect, id_salt, review).or(label)
+}
+
 /// How wide each star and flag is in an editor of `width`, which keeps 6
 /// points free at its ends and 12 around the divider.
 fn editor_button_width(width: f32) -> f32 {
@@ -841,11 +854,7 @@ pub(crate) fn show_current_photo_review(ui: &mut Ui, app: &mut CalibRawApp, comp
     const ID: &str = "develop-photo-review";
     let review = app.develop.review;
     let change = if full {
-        // The toolbar fills from the right: the labels follow the flags.
-        let label = label_button(ui, ID, review);
-        let size = egui::vec2(EDITOR_WIDTH, height);
-        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        review_editor(ui, rect, ID, review).or(label)
+        full_review_editor(ui, ID, review)
     } else {
         compact_review_editor(ui, ID, review)
     };

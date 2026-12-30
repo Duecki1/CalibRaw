@@ -279,7 +279,7 @@ pub(crate) struct PreviewViewport {
     geometry: GeometryTransform,
     lens_geometry: Option<Arc<LensGeometryMap>>,
     sidebar_tab: SidebarTab,
-    crop_preview: bool,
+    pub(super) crop_preview: bool,
     final_geometry_preview: bool,
     area_picker_canvas: bool,
     point_color_canvas: bool,
@@ -364,6 +364,12 @@ impl PreviewViewport {
             source_width: self.source_size.0,
             source_height: self.source_size.1,
         }
+    }
+
+    /// Where the photo's parts are on screen.
+    pub(super) fn projection(&self) -> SourceProjection<'_> {
+        self.layout()
+            .projection(self.geometry, self.lens_geometry.as_deref())
     }
 
     /// The layout of the brush and shape tools: while a gesture clears the
@@ -1279,10 +1285,7 @@ impl Preview {
                 viewport.source_size.1,
             )
         } else if viewport.final_geometry_preview {
-            viewport
-                .layout()
-                .projection(viewport.geometry, viewport.lens_geometry.as_deref())
-                .visible_source_uv(visible_screen)
+            viewport.projection().visible_source_uv(visible_screen)
         } else {
             PreviewUvRect {
                 min: [
@@ -1308,9 +1311,7 @@ impl Preview {
         texture_id: egui::TextureId,
         detail: Option<&PreviewDetailImage>,
     ) {
-        let projection = viewport
-            .layout()
-            .projection(viewport.geometry, viewport.lens_geometry.as_deref());
+        let projection = viewport.projection();
         let painter = ui.painter_at(viewport.canvas_rect);
         let photo = viewport.image_rect.intersect(viewport.canvas_rect);
         super::remember_painted_photo(ui.ctx(), Some(photo));
@@ -1465,6 +1466,9 @@ impl Preview {
         }
 
         Self::paint_focus_depth_overlay(ui, app, layout);
+        if app.measuring_focus() {
+            Self::paint_focus_progress(ui, layout);
+        }
 
         // Effect controls go last: drawn over the mask overlay, and their
         // handles sit above the canvas response, so they take the pointer and
