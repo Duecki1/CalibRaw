@@ -15,7 +15,8 @@
 //!
 //! Each control scales its part: 0 leaves it, -100 removes it and 100 changes
 //! it as much as the setting of the study that as many viewers called natural
-//! as unnatural on objects. On faces that was reached earlier, at about 50 (Glow: 90).
+//! as unnatural on objects. On faces that was reached earlier, at about 50, or 90
+//! for Glow.
 //! The contrast of a part needs no surface colour, so the controls work on
 //! grey, white and black materials as well. They only change the light of
 //! detail the photo holds: a surface lit without any highlight has no shine to
@@ -23,8 +24,8 @@
 //! surroundings is only dimmed.
 //!
 //! The parts are measured before Texture and Clarity, whose changes add to
-//! these, and once for all Surface effects, whose amounts add up where they
-//! overlap.
+//! these (Glow's on the photo before its exposure), and once for all Surface
+//! effects, whose amounts add up where they overlap.
 
 use super::lanes::{effect_lanes, EffectLanes, LaneName, PackContext};
 use super::params::surface::*;

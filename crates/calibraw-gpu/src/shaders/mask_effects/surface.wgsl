@@ -30,8 +30,8 @@
 //
 // Glow is wider than the cascade and an export tile's halo. It is the
 // difference of the tone guide, the photo blurred up to its edges, from a map of
-// the whole photo's surroundings (tone_analysis.wgsl), both measured before
-// exposure and every edit.
+// the whole photo's surroundings (tone_analysis.wgsl), both measured on the photo
+// before its exposure.
 //
 // Everything is read at `detail_pyramid_tap_pos`, so the halo that an export
 // tile has beyond the photo holds the edge pixels' result, as the preview's

@@ -523,7 +523,7 @@ stays allocated while anything in it does.
 | AI run times (`STORE`) | `calibraw_ai::run_times` | AI jobs when one ends; the quality ratings | each quality's model times on this device and their file, written while held; a leaf lock |
 | quality-rating snapshot | `calibraw_ai::suitability` | the UI thread rating qualities | the forecast placement and RAM the ratings read, kept two seconds; reads the acceleration settings and the loaded runtime's providers while held, never loads a runtime or a session |
 | AI settings (`RwLock`) | `calibraw_ai::config` | the UI thread writes at startup and on Settings changes; AI jobs read | runtime source and model root; never held across a load or download |
-| effect inputs (`EffectInputs`) | each `RawGpuPipeline` | threads encoding that pipeline | allocates the image-light map, haze map, contour grid or scene emission textures, and the scene bake and its light bake (`calibraw_gpu::pipeline::gpu::scene`, shared by `Arc` with views of part of the image), the first time an effect reads them, the LUT texture when a LUT is uploaded, and the graphics atlas when Text or Image slots are uploaded, and rebinds the passes that read them; encoding holds it only to clone a bind group, never while waiting on the GPU |
+| effect inputs (`EffectInputs`) | each `RawGpuPipeline` | threads encoding that pipeline | allocates the image-light map, haze map, surroundings map, contour grid or scene emission textures, and the scene bake and its light bake (`calibraw_gpu::pipeline::gpu::scene`, shared by `Arc` with views of part of the image), the first time an effect reads them, the LUT texture when a LUT is uploaded, and the graphics atlas when Text or Image slots are uploaded, and rebinds the passes that read them; encoding holds it only to clone a bind group, never while waiting on the GPU |
 | camera look bakes | each fitted `CameraLook`, shared by its clones | the UI thread, document loads, exports and thumbnail workers | the baked table (`OnceLock`) and the last composition with a creative LUT; a leaf lock, never held while a table is computed |
 | highlight model cache (`RwLock`) | each full source's `LoadedRaw::highlight_model_cache`, shared by `Arc` with its crops, proxies and tiles | the highlight-fit worker, preview dispatch, preview and detail rebuilds, exports and edited-thumbnail renders | the last sensor statistics and fitted models by black point, clip, AI input and white balance; a leaf lock, never held while measuring or fitting |
 | LUT cache | `calibraw_core::luts::LutStore`, shared by its clones | the UI thread, document loads, batch export and thumbnail workers | the recently parsed LUTs; a leaf lock, never held while a file is read or parsed |
@@ -829,6 +829,15 @@ part is ready. Motion, Streak and Star build their streaks from the map's first 
 alone, in as many passes as the longest streak needs, and keep them in the map
 texture's second set of layers, so they are shared and exported with it. A level or
 pyramid that no slot reads is not built.
+
+Surface (`mask_effects/surface.wgsl`) measures detail on the input of the scene effects
+pass, as Texture and Clarity do, and changes that pass's output before the blurs run. Its
+cascade keeps edges, so it is not the detail pyramid of those two, but it uses the
+pyramid's textures once they are done with them, and its levels carry the sums of the
+detail split so far, so the pass that applies it reads one level. Its Glow is wider than
+an export halo: it compares the tone guide with a small map of the whole photo's
+surroundings, which is built with the tone stage like the haze map
+(`FullImageMap::Surroundings`).
 
 Export geometry (`geometry_resample.rs`, `geometry_resample.wgsl`) resamples the
 rendered photo through crop, turns, flips, rotation, perspective and the lens map
