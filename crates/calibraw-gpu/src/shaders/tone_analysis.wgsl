@@ -228,7 +228,7 @@ const IMAGE_LIGHT_BAND_MIN_EV: f32 = -6.0;
 // A light is at least this far above the scene's median ...
 const IMAGE_LIGHT_ABOVE_MEDIAN_EV: f32 = 2.5;
 // ... and this far above the median of the surrounding cells.
-const IMAGE_LIGHT_ABOVE_BROAD_LIGHT_EV: f32 = 3.0;
+const IMAGE_LIGHT_ABOVE_SURROUNDINGS_EV: f32 = 3.0;
 // Surrounding cells on each side of a cell.
 const IMAGE_LIGHT_SURROUNDINGS: i32 = 3;
 // Width of the ramp from no light to full light, in stops.
@@ -330,7 +330,7 @@ fn resolve_image_lights(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) 
     let surroundings = image_light_surroundings_ev(vec2<i32>(gid.xy), vec2<i32>(grid));
     let threshold = max(
         median + IMAGE_LIGHT_ABOVE_MEDIAN_EV,
-        surroundings + IMAGE_LIGHT_ABOVE_BROAD_LIGHT_EV,
+        surroundings + IMAGE_LIGHT_ABOVE_SURROUNDINGS_EV,
     );
     let offset = image_light_band_offset(gid.xy);
     var light = vec3<f32>(0.0);
