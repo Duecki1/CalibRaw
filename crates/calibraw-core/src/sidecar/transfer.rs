@@ -288,6 +288,7 @@ pub fn transfer_edits(
     if selection.camera_profile {
         let camera_profile_changed = destination.camera_profile != source.camera_profile;
         destination.camera_profile = source.camera_profile.clone();
+        destination.camera_profile_unchecked = source.camera_profile_unchecked;
         if camera_profile_changed && !destination.masks.content_dependencies().is_empty() {
             destination.ai_masks_need_update = true;
         }

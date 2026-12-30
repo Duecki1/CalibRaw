@@ -255,6 +255,13 @@ impl CalibRawApp {
             .then_some(consent)
     }
 
+    /// Whether a `feature` job the user asks for must download something
+    /// first.
+    pub(in crate::app) fn ai_download_needed(&self, feature: AiFeature) -> bool {
+        self.consent_needed(feature, AiJobOrigin::Requested, AiConsentRequester::Editor)
+            .is_some()
+    }
+
     /// The question about a `feature` job, with what it must download now.
     pub(in crate::app) fn ai_consent(
         &self,
@@ -338,6 +345,9 @@ impl CalibRawApp {
                 self.inpaint.pending_retouch = None;
                 self.inpaint.last_brush_uv = None;
             }
+            // Like a cancelled one, a declined Library refresh keeps the
+            // photo's AI denoise for its next open.
+            AiFeature::Denoise if self.ai.library_mask_refresh.is_some() => {}
             AiFeature::Denoise => {
                 // Declining a restore turns off a saved edit, so record it.
                 let changed = self.develop.exposure.ai_denoise_enabled;

@@ -1,0 +1,20 @@
+{
+  "$base": "hot-pixels",
+  "edit_fingerprint": "$delete",
+  "edits": {
+    "camera_profile": "Canon/Canon EOS R5 Camera Standard.dcp",
+    "camera_profile_unchecked": true,
+    "exposure": {
+      "detail_pending": true,
+      "hot_pixel_removal": "$delete"
+    },
+    "lens": {
+      "automatic": true,
+      "enabled": true,
+      "geometry": true,
+      "vignetting": true
+    }
+  },
+  "schema_version": 18,
+  "start_fingerprint": "cbf29ce484222325"
+}

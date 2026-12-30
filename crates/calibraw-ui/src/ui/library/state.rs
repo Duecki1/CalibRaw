@@ -211,6 +211,7 @@ impl LibraryState {
             export_dialog: None,
             adjustment_copy_dialog: None,
             adjustment_paste_dialog: None,
+            batch_edit_dialog: None,
             ai_mask_refresh_prompt: None,
         }
     }
@@ -262,9 +263,22 @@ impl LibraryState {
         });
     }
 
-    /// Whether a dialog asks which adjustments to copy, or how to paste them.
+    /// Opens the dialog that chooses what to change on `assets`, with the
+    /// choices in `edit`.
+    pub(crate) fn open_batch_edit_dialog(
+        &mut self,
+        assets: Vec<LibraryAsset>,
+        edit: crate::sidecar::BatchEdit,
+    ) {
+        self.batch_edit_dialog = Some(LibraryBatchEditDialog { assets, edit });
+    }
+
+    /// Whether a dialog asks which adjustments to copy, how to paste them, or
+    /// what to change on the selected photos.
     pub(crate) fn asks_about_adjustments(&self) -> bool {
-        self.adjustment_copy_dialog.is_some() || self.adjustment_paste_dialog.is_some()
+        self.adjustment_copy_dialog.is_some()
+            || self.adjustment_paste_dialog.is_some()
+            || self.batch_edit_dialog.is_some()
     }
 
     pub(crate) fn asset_transfer_in_progress(&self) -> bool {
@@ -274,6 +288,7 @@ impl LibraryState {
     pub(crate) fn dismiss_adjustment_dialog(&mut self) -> bool {
         self.adjustment_copy_dialog.take().is_some()
             || self.adjustment_paste_dialog.take().is_some()
+            || self.batch_edit_dialog.take().is_some()
     }
 
     pub(crate) fn transient_dialog_open(&self) -> bool {
@@ -281,8 +296,7 @@ impl LibraryState {
             || self.permanent_delete_confirmation.is_some()
             || self.raw_name_dialog.is_some()
             || self.export_dialog.is_some()
-            || self.adjustment_copy_dialog.is_some()
-            || self.adjustment_paste_dialog.is_some()
+            || self.asks_about_adjustments()
             || self.ai_mask_refresh_prompt.is_some()
             || self.merge_dialog.is_some();
         common

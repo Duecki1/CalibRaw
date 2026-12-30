@@ -158,6 +158,8 @@ pub(crate) enum ExportFolderRequest {
 #[derive(Clone, Debug)]
 pub(super) struct LibraryAiMaskRefreshJob {
     pub(super) photo: SidecarTarget,
+    /// See [`AiRefreshPhoto::masks_needed`](super::AiRefreshPhoto).
+    pub(super) masks_needed: bool,
     pub(super) mask_targets: usize,
     /// AI denoise is on but its result is missing.
     pub(super) denoise: bool,
@@ -188,6 +190,9 @@ pub(crate) struct LibraryAiMaskRefreshState {
     pub(super) mask_total: usize,
     pub(super) mask_completed: usize,
     pub(super) failures: Vec<String>,
+    /// The download AI denoise needs was declined or failed, so only AI masks
+    /// are still regenerated.
+    pub(super) denoise_left_out: bool,
     pub(super) cancel_requested: bool,
 }
 

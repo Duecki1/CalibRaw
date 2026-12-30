@@ -36,7 +36,10 @@ use crate::pipeline::{
     EffectStyle, GlowShape, GlowStyle, LightShaftsMode, MaskCombineMode, MaskEffect, MaskNames,
 };
 use crate::platform::PlatformCaps;
-use crate::sidecar::{ColorLabel, PhotoFile, PhotoFlag, PhotoReview, SidecarTarget};
+use crate::sidecar::{
+    BatchAiDenoise, BatchEdit, BatchLens, BatchRotation, ColorLabel, PhotoFile, PhotoFlag,
+    PhotoReview, SidecarTarget, ToneShift,
+};
 use crate::ui::develop_viewport::SheetSize;
 use crate::ui::library::LibraryView;
 use crate::ui::photo_flight::Thumbnail;
@@ -246,6 +249,9 @@ enum Setup {
     LibraryPhotoMenu,
     /// A populated phone grid in selection mode.
     LibrarySelecting,
+    /// The Batch edit dialog for the library's photos, with some changes
+    /// chosen.
+    LibraryBatchEdit,
     /// An export started from the phone grid's selection: the progress dialog
     /// shows, then the selection ends and the bottom bar comes back under it.
     LibraryExporting,
@@ -399,7 +405,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 111] = [
+const CASES: [Case; 112] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -690,6 +696,14 @@ const CASES: [Case; 111] = [
         )
     },
     Case {
+        setup: Setup::LibraryBatchEdit,
+        ..case(
+            "library-batch-edit",
+            AppTab::Library,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
         setup: Setup::LibraryExporting,
         ..case(
             "library-exporting",
@@ -974,7 +988,7 @@ impl Case {
             && match self.setup {
                 Setup::PopulatedLibrary => self.tab == AppTab::Library || caps.has_folders(),
                 Setup::LibraryFilter => true,
-                Setup::LibraryPhotoMenu => true,
+                Setup::LibraryPhotoMenu | Setup::LibraryBatchEdit => true,
                 Setup::LibrarySelecting | Setup::LibraryExporting => caps.has_media_library(),
                 Setup::LibraryFocusCrops | Setup::LibraryQuickPreview => true,
                 Setup::FocusOverlay => true,
@@ -1705,6 +1719,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     | Setup::LibraryFilter
                     | Setup::LibraryPhotoMenu
                     | Setup::LibrarySelecting
+                    | Setup::LibraryBatchEdit
                     | Setup::LibraryExporting
                     | Setup::LibraryFocusCrops
                     | Setup::LibraryQuickPreview => {
@@ -1799,6 +1814,16 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             )
                         {
                             app.library.begin_selection();
+                        }
+                        if case.setup == Setup::LibraryBatchEdit {
+                            let photos = app.library.filmstrip_entry_indices();
+                            let photos = photos
+                                .into_iter()
+                                .filter_map(|index| app.library.filmstrip_item(index))
+                                .map(|item| item.asset)
+                                .collect();
+                            app.library
+                                .open_batch_edit_dialog(photos, review_batch_edit());
                         }
                         if case.setup == Setup::LibraryExporting {
                             show_review_export(&mut app, &context);
@@ -2910,6 +2935,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     context.memory_mut(|current| *current = memory);
                 }
                 app.develop_ui.side_panel_tab = crate::app::SidePanelTab::History;
+                app.library.dismiss_adjustment_dialog();
                 app.export.task = None;
                 app.export.batch = None;
                 // Messages wait up to a second for what the task says itself.
@@ -3271,6 +3297,29 @@ fn wait_for_library(
         );
         run_frame(app);
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Changes whose rows show their sliders and switches.
+fn review_batch_edit() -> BatchEdit {
+    BatchEdit {
+        ai_denoise: Some(BatchAiDenoise::On { amount: 0.8 }),
+        rotation: Some(BatchRotation::CounterClockwise),
+        lens: Some(BatchLens::On {
+            corrections: crate::pipeline::LensfunCorrections::default(),
+            chromatic_aberration: None,
+        }),
+        tone: ToneShift {
+            exposure: 0.35,
+            shadows: 20.0,
+            ..ToneShift::default()
+        },
+        white_balance: Some(crate::pipeline::WhiteBalance::Custom {
+            kelvin: 5200.0,
+            tint: 4.0,
+            older_reader_offsets: [0.0, 0.0],
+        }),
+        ..BatchEdit::default()
     }
 }
 

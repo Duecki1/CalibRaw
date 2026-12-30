@@ -67,6 +67,7 @@ Checked items are done. Order within a section is not a priority.
 - [X]  Warning instead of hard limit for large images
 - [X]  Virtual copies
 - [X]  Snapshots of an edit, saved with the photo
+- [X]  Batch edit: denoise, lens correction, relative adjustments
 - [ ]  Culling tools
 - [X]  Focus crops, Quick preview, sharpest frame of a burst and a filter for soft photos
 - [ ]  Collections
