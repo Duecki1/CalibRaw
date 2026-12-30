@@ -16,6 +16,11 @@ pub(crate) enum Anchor {
     LibraryGrid,
     /// Search, Size and Sort & filter.
     LibraryFind,
+    /// The button that opens Quick preview.
+    LibraryQuickPreview,
+    /// The menu that opens Quick preview where the header has no room for its
+    /// button.
+    LibraryQuickPreviewMenu,
     /// The top bar's Library and Develop switch.
     AppTabs,
     /// The photo on the Develop canvas.

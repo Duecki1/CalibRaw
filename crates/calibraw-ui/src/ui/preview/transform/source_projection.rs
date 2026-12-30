@@ -69,10 +69,25 @@ impl<'a> SourceProjection<'a> {
     }
 
     pub(crate) fn to_screen(self, source_uv: [f32; 2]) -> Pos2 {
-        let corrected_uv = self.lens.map_or(source_uv, |lens| {
+        normalized_to_screen(
+            self.image_rect,
+            self.output_from_source.apply(self.corrected(source_uv)),
+        )
+    }
+
+    /// Like [`Self::to_screen`] on the uncropped crop-editing canvas.
+    pub(in crate::ui::preview) fn to_crop_workspace(self, source_uv: [f32; 2]) -> Pos2 {
+        let corrected_uv = self.corrected(source_uv);
+        normalized_to_screen(
+            self.image_rect,
+            self.mapping.canvas_uv_from_source_uv().apply(corrected_uv),
+        )
+    }
+
+    fn corrected(self, source_uv: [f32; 2]) -> [f32; 2] {
+        self.lens.map_or(source_uv, |lens| {
             native_source_to_corrected_uv(lens, self.source_width, self.source_height, source_uv)
-        });
-        normalized_to_screen(self.image_rect, self.output_from_source.apply(corrected_uv))
+        })
     }
 
     pub(crate) fn to_source(self, screen: Pos2) -> [f32; 2] {

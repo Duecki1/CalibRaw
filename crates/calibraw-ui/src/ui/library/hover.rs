@@ -65,6 +65,7 @@ pub(super) fn thumbnail_hover_overlay(
     stacked_formats: &[RenderedImageFormat],
     badges: &mut BadgeSlots,
     always: bool,
+    focus_crops: bool,
 ) -> Option<LibraryAction> {
     let asset = &entry.asset;
     let hovered = ui.rect_contains_pointer(rect);
@@ -87,7 +88,7 @@ pub(super) fn thumbnail_hover_overlay(
     let mut overlay = ui.new_child(UiBuilder::new());
     overlay.multiply_opacity(progress);
     let card = CardLayout::new(rect, badges.top_right_bottom());
-    let text_rows = stack_text_rows(&overlay, rect, &card, entry, stacked_formats);
+    let text_rows = stack_text_rows(&overlay, rect, &card, entry, stacked_formats, focus_crops);
     let card_top = text_rows.last().map_or(
         card.review_top - BUTTON_PADDING * card.scale,
         |(row_top, _)| row_top - TEXT_PADDING * card.scale,
@@ -208,7 +209,8 @@ enum TextRow {
     Name,
     /// Aperture, shutter speed, ISO and focal length.
     Capture,
-    /// Format and pixel size, or what is keeping the preview from being current.
+    /// What was found about the focus, format and pixel size, or what is
+    /// keeping the preview from being current.
     File,
 }
 
@@ -220,6 +222,7 @@ impl TextRow {
         ui: &Ui,
         entry: &LibraryEntry,
         stacked_formats: &[RenderedImageFormat],
+        focus_crops: bool,
         width: f32,
     ) -> RowFit {
         let (font, color) = match self {
@@ -235,8 +238,12 @@ impl TextRow {
                 fit(field_candidates(&fields), width, layout)
             }
             Self::File => {
-                let fields = preview_status(entry).map_or_else(
-                    || thumbnail_file_fields(&entry.asset, stacked_formats),
+                let fields = preview_status(entry, focus_crops).map_or_else(
+                    || {
+                        let verdict = entry.focus.verdict().map(|found| found.label().to_owned());
+                        let file = thumbnail_file_fields(&entry.asset, stacked_formats);
+                        verdict.into_iter().chain(file).collect()
+                    },
                     |status| vec![status],
                 );
                 fit(field_candidates(&fields), width, layout)
@@ -261,13 +268,14 @@ fn stack_text_rows(
     card: &CardLayout,
     entry: &LibraryEntry,
     stacked_formats: &[RenderedImageFormat],
+    focus_crops: bool,
 ) -> Vec<(f32, Arc<Galley>)> {
     let width = tile.width() - 2.0 * card.text_inset;
     let highest_top = tile.bottom() - tile.height() * MAX_CARD_SHARE + TEXT_PADDING * card.scale;
     let mut top = card.review_top;
     let mut rows = Vec::new();
     for row in TextRow::STACK {
-        let galley = match row.fit(ui, entry, stacked_formats, width) {
+        let galley = match row.fit(ui, entry, stacked_formats, focus_crops, width) {
             RowFit::Empty => continue,
             RowFit::TooNarrow => break,
             RowFit::Fits(galley) => galley,
@@ -333,8 +341,12 @@ fn field_candidates(fields: &[String]) -> impl Iterator<Item = String> + '_ {
         .map(|count| fields[..count].join(FIELD_SEPARATOR))
 }
 
-/// Why the preview does not show the photo's current state, if it does not.
-fn preview_status(entry: &LibraryEntry) -> Option<String> {
+/// Why the preview does not show the photo's current state, or with
+/// `focus_crops` its focus, if it does not.
+fn preview_status(entry: &LibraryEntry, focus_crops: bool) -> Option<String> {
+    if focus_crops {
+        return entry.focus.crop_problem();
+    }
     entry
         .thumbnail_error
         .clone()

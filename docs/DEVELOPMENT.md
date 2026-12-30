@@ -414,7 +414,8 @@ Lightroom XMP preset, XMP rating, flag and color label (`data/formats/review/`:
 sidecars of other apps and images with an embedded packet) and edit file (`data/formats/edit/`:
 `.calibraw-edit` packages, a bare `.calibraw` sidecar and that of a virtual
 copy) in `data/formats/` the way the app does, writes it again and compares the
-result with `<name>.expected.json`. Sidecar and preset JSON inputs may carry
+result with `<name>.expected.json`. The photos in `data/formats/focus/`, one per
+way a make records its focus point and one per reason to refuse it, are read only. Sidecar and preset JSON inputs may carry
 `"$base": "<stem>"` to patch a permanent sibling fixture (`"$delete"` drops a
 key from the base object); fixtures loaded directly by other tests (such as
 `ui_review_tests.rs`) stay standalone. Canonical default layouts are pinned
@@ -652,7 +653,7 @@ canvases, mask cards, and colour controls in their existing components.
   and never waits for the flight. On Android Develop shows from the tap on,
   while the platform still hands the file over
   (`CalibRawApp::photo_is_opening`). A photo Develop switches to (filmstrip,
-  previous and next photo keys, Portrait's swipe) fades in at its place from
+  previous and next photo keys, a swipe) fades in at its place from
   the backdrop instead (`photo_flight::switch`), and its render fades in under
   its thumbnail the same way.
 - While a photo opens, also in place of another, Develop's panels and
@@ -807,7 +808,8 @@ canvases, mask cards, and colour controls in their existing components.
   which leaves out the floating histogram and Compare. The top bar holds Back,
   Undo, Redo, Export and ⋯; actions without a place of their own (Info, rating,
   zoom, the tool's resets, save status, Settings) go in the ⋯ menu, not in
-  the sheet or a bar. A one-finger swipe across the photo at fit, or across
+  the sheet or a bar. A one-finger swipe across the photo at fit, also with the
+  tools beside it on a touch screen, or across
   the tool bar, opens the previous or next photo in the library's order, as
   ← and → do (`ui/swipe.rs`, `SwipeRule::Pager`); also while a photo opens, so photos can
   be swiped through quickly. On the photo it counts only where the drag would
@@ -877,7 +879,7 @@ because it must leave holes in its scrim. A dialog that opens over it stacks
 above it, and the tutorial waits underneath. Its buttons, the arrow keys and
 a swipe across the screen turn the page (`ui/guide/paging.rs`), and on a
 desktop a click anywhere goes to the next one, or closes the last; the
-swipe (`ui/swipe.rs`, `SwipeRule::Distance`, which Portrait's photo swipe
+swipe (`ui/swipe.rs`, `SwipeRule::Distance`, which Develop's photo swipe
 shares) turns it as the finger lifts, and for patent reasons given there its
 cards neither follow the finger nor bounce at the ends. On narrow windows the
 buttons sit in a card under the page dots, with a Swipe hint on touch. The bar

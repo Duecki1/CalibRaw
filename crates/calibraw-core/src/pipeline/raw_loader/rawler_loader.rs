@@ -8,9 +8,10 @@ use super::dng_stage2::{MosaicSamples, Stage2Corrections, Stage2Layout};
 use super::libraw_loader as shared;
 use super::{
     exif_date_seconds, validate_raw_dimensions, CameraProfileCandidate, CameraProfileChoice,
-    CameraProfileMode, CaptureMetadata, CfaKind, CompactPixelMap, LinearSampleFormat, LoadedRaw,
-    ProfileColorSource, RasterClipping, RawDisplayMetadata, RawThumbnail, SensorSaturation,
-    MAX_RAW_FILE_BYTES, MAX_SENSOR_EDGE, MAX_SENSOR_PIXELS, MONOCHROME_COLOR_INDEX,
+    CameraProfileMode, CaptureMetadata, CfaKind, CompactPixelMap, FullPreview, LinearSampleFormat,
+    LoadedRaw, PreviewLimits, ProfileColorSource, RasterClipping, RawDisplayMetadata, RawThumbnail,
+    SensorSaturation, MAX_RAW_FILE_BYTES, MAX_SENSOR_EDGE, MAX_SENSOR_PIXELS,
+    MONOCHROME_COLOR_INDEX,
 };
 use crate::pipeline::display_raster::{dng_preview_color_space, preview_to_srgb};
 use crate::pipeline::{
@@ -18,6 +19,7 @@ use crate::pipeline::{
     OutputColorSpace,
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
+use image::metadata::Orientation as ImageOrientation;
 use rawler::decoders::{
     Decoder, FormatHint, Orientation, RawDecodeParams, RawMetadata, WellKnownIFD,
 };
@@ -1527,12 +1529,13 @@ enum DngPreviewSource<'a> {
 }
 
 impl DngPreview<'_> {
-    fn decode(&self, input: &Input) -> Result<image::DynamicImage> {
+    fn decode(&self, input: &Input, limits: PreviewLimits) -> Result<image::DynamicImage> {
         let params = RawDecodeParams::default();
         match self.source {
             DngPreviewSource::JpegStrip(ifd) => shared::decode_embedded_jpeg(
                 ifd.singlestrip_data_rawsource(&input.source)
                     .context("read DNG preview JPEG")?,
+                limits,
             ),
             DngPreviewSource::RawlerThumbnail => input
                 .decoder
@@ -1612,8 +1615,13 @@ fn is_jpeg_strip(ifd: &IFD) -> bool {
 
 /// Decodes the smallest of the DNG's thumbnail and previews whose long edge
 /// covers `maximum_edge` (with the largest's aspect ratio, so a letterboxed
-/// thumbnail is not taken), or the largest when none does.
-fn embedded_thumbnail(input: &Input, maximum_edge: u32) -> Result<RawThumbnail> {
+/// thumbnail is not taken), or the largest when none does. The image is not
+/// yet upright, and in the returned colour space.
+fn embedded_preview(
+    input: &Input,
+    maximum_edge: u32,
+    limits: PreviewLimits,
+) -> Result<(image::DynamicImage, OutputColorSpace)> {
     let previews = dng_previews(&input.root);
     let Some((largest, largest_preview)) = previews
         .iter()
@@ -1631,10 +1639,38 @@ fn embedded_thumbnail(input: &Input, maximum_edge: u32) -> Result<RawThumbnail> 
     let preview = &previews[chosen];
     let [width, height] = preview.dimensions;
     let image = preview
-        .decode(input)
+        .decode(input, limits)
         .with_context(|| format!("decode the {width}x{height} DNG preview"))?;
+    Ok((image, preview.color_space))
+}
+
+fn embedded_thumbnail(input: &Input, maximum_edge: u32) -> Result<RawThumbnail> {
+    let (image, color_space) = embedded_preview(input, maximum_edge, shared::THUMBNAIL_LIMITS)?;
     let thumbnail = thumbnail_from_dynamic_image(image, maximum_edge, input.geometry.orientation)?;
-    preview_to_srgb(thumbnail, preview.color_space)
+    preview_to_srgb(thumbnail, color_space)
+}
+
+/// Decodes the DNG's largest thumbnail or preview at its full size.
+pub(super) fn load_full_preview(path: &Path, limits: PreviewLimits) -> Result<FullPreview> {
+    guarded(|| {
+        let input = open(path)?;
+        let (image, color_space) = embedded_preview(&input, u32::MAX, limits)?;
+        Ok(FullPreview {
+            image,
+            orientation: match input.geometry.orientation {
+                Orientation::Normal | Orientation::Unknown => ImageOrientation::NoTransforms,
+                Orientation::HorizontalFlip => ImageOrientation::FlipHorizontal,
+                Orientation::Rotate180 => ImageOrientation::Rotate180,
+                Orientation::VerticalFlip => ImageOrientation::FlipVertical,
+                Orientation::Transpose => ImageOrientation::Rotate90FlipH,
+                Orientation::Rotate90 => ImageOrientation::Rotate90,
+                Orientation::Transverse => ImageOrientation::Rotate270FlipH,
+                Orientation::Rotate270 => ImageOrientation::Rotate270,
+            },
+            color_space,
+            photo_dimensions: Some(input.geometry.dimensions()),
+        })
+    })
 }
 
 pub(super) fn load_raw_embedded_thumbnail(path: &Path, maximum_edge: u32) -> Result<RawThumbnail> {

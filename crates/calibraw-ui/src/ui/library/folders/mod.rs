@@ -369,14 +369,6 @@ pub(super) fn apply_library_folder_ui_action(
     }
 }
 
-pub(in crate::ui::library) fn start_local_library_ai_mask_refresh(
-    app: &mut CalibRawApp,
-    assets: &[LibraryAsset],
-    frame: &eframe::Frame,
-) {
-    app.start_library_ai_mask_refresh(photos_of(assets), frame);
-}
-
 pub(in crate::ui::library) fn start_local_library_export(
     app: &mut CalibRawApp,
     assets: &[LibraryAsset],

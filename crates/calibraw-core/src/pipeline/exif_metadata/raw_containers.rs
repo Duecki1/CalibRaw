@@ -2,7 +2,7 @@
 //! CR3, Fujifilm RAF, Panasonic RW2 and Olympus ORF. All but ORF keep it near the
 //! start of the file, so no more than that is read.
 
-use super::{MAX_EXIF_SCAN_BYTES, TIFF_HEAD_BYTES};
+use super::{ascii, FocusPoint, MAX_EXIF_SCAN_BYTES, TIFF_HEAD_BYTES};
 use anyhow::{Context, Result};
 use exif::{Context as ExifContext, Exif, Field, In, Rational, Reader, Tag, Value};
 use std::fs::File;
@@ -26,35 +26,51 @@ const CR3_METADATA_UUID: [u8; 16] = [
     0x85, 0xc0, 0xb6, 0x87, 0x82, 0x0f, 0x11, 0xe0, 0x81, 0x11, 0xf4, 0xce, 0x46, 0x2b, 0x6a, 0x48,
 ];
 
-/// The EXIF fields of `file`, or `None` when it is none of these containers.
-pub(super) fn read_fields(file: &mut File) -> Result<Option<Vec<Field>>> {
+/// What a container's EXIF holds.
+pub(super) struct Contents {
+    pub(super) fields: Vec<Field>,
+    /// The focus point its maker note states.
+    pub(super) focus: Option<FocusPoint>,
+}
+
+impl From<Exif> for Contents {
+    fn from(exif: Exif) -> Self {
+        Self {
+            fields: exif.fields().cloned().collect(),
+            focus: FocusPoint::of_maker_note(&exif),
+        }
+    }
+}
+
+/// The EXIF of `file`, or `None` when it is none of these containers.
+pub(super) fn read_contents(file: &mut File) -> Result<Option<Contents>> {
     let signature = read_at(file, 0, 12)?;
     let is = |magic: &[u8]| signature.starts_with(magic);
-    let fields = if is(b"FUJIFILM") {
-        raf_fields(file)
+    let contents = if is(b"FUJIFILM") {
+        raf_exif(file)?.into()
     } else if is(b"IIU\0") {
-        rw2_fields(file)
+        rw2_exif(file)?.into()
     } else if is(b"IIRO") || is(b"IIRS") || is(b"MMOR") {
-        orf_fields(file)
+        orf_exif(file)?.into()
     } else if signature.ends_with(b"ftypcrx ") {
-        cr3_fields(file)
+        cr3_contents(file)?
     } else {
         return Ok(None);
     };
-    fields.map(Some)
+    Ok(Some(contents))
 }
 
-fn raf_fields(file: &mut File) -> Result<Vec<Field>> {
+fn raf_exif(file: &mut File) -> Result<Exif> {
     let mut offset = [0; 4];
     file.seek(SeekFrom::Start(RAF_JPEG_OFFSET))?;
     file.read_exact(&mut offset).context("read RAF header")?;
-    jpeg_fields(file, u32::from_be_bytes(offset))
+    jpeg_exif(file, u32::from_be_bytes(offset))
 }
 
-fn rw2_fields(file: &mut File) -> Result<Vec<Field>> {
+fn rw2_exif(file: &mut File) -> Result<Exif> {
     let head = read_at(file, 0, TIFF_HEAD_BYTES)?;
     let offset = rw2_jpeg_offset(&head).context("RW2 embeds no JPEG")?;
-    jpeg_fields(file, offset)
+    jpeg_exif(file, offset)
 }
 
 /// Where the JPEG of the RW2 that starts with `head` is. An RW2 is a little-endian
@@ -73,13 +89,12 @@ fn rw2_jpeg_offset(head: &[u8]) -> Option<u32> {
 /// Like a TIFF, an ORF is read whole when its head does not hold all of its fields:
 /// the maker note can take more than a megabyte, and programs that add a location
 /// write its directory after it.
-fn orf_fields(file: &mut File) -> Result<Vec<Field>> {
+fn orf_exif(file: &mut File) -> Result<Exif> {
     let head = orf_as_tiff(file, TIFF_HEAD_BYTES)?;
-    let exif = match Reader::new().read_raw(head) {
-        Ok(exif) => exif,
-        Err(_) => parse_tiff(orf_as_tiff(file, MAX_EXIF_SCAN_BYTES)?)?,
-    };
-    Ok(exif.fields().cloned().collect())
+    match Reader::new().read_raw(head) {
+        Ok(exif) => Ok(exif),
+        Err(_) => parse_tiff(orf_as_tiff(file, MAX_EXIF_SCAN_BYTES)?),
+    }
 }
 
 /// Up to `length` bytes of an ORF, which is a TIFF but for its magic number
@@ -98,9 +113,9 @@ fn orf_as_tiff(file: &mut File, length: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// A CR3 keeps each EXIF directory in a box of its own, as the first directory of a
-/// TIFF (<https://github.com/lclevy/canon_cr3>).
-fn cr3_fields(file: &mut File) -> Result<Vec<Field>> {
+/// A CR3 keeps each EXIF directory, and the maker note, in a box of its own, as the
+/// first directory of a TIFF (<https://github.com/lclevy/canon_cr3>).
+fn cr3_contents(file: &mut File) -> Result<Contents> {
     let head = read_at(file, 0, TIFF_HEAD_BYTES)?;
     let metadata = boxes(&head)
         .find(|(kind, _)| kind == b"moov")
@@ -130,7 +145,15 @@ fn cr3_fields(file: &mut File) -> Result<Vec<Field>> {
                 .map(|field| cr3_field(field, context)),
         );
     }
-    Ok(fields)
+    let model = fields
+        .iter()
+        .find(|field| field.tag == Tag::Model)
+        .and_then(ascii)
+        .unwrap_or_default();
+    let focus = boxes(metadata)
+        .find(|(kind, _)| kind == b"CMT3")
+        .and_then(|(_, note)| FocusPoint::of_cr3_note(note, &model));
+    Ok(Contents { fields, focus })
 }
 
 /// `field` of a metadata box as the field of `context`'s directory it is.
@@ -166,12 +189,12 @@ fn boxes(mut container: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
     })
 }
 
-/// The EXIF fields of the JPEG at `offset`.
-fn jpeg_fields(file: &mut File, offset: u32) -> Result<Vec<Field>> {
+/// The EXIF of the JPEG at `offset`.
+fn jpeg_exif(file: &mut File, offset: u32) -> Result<Exif> {
     let head = read_at(file, u64::from(offset), JPEG_HEAD_BYTES)?;
     let payload = exif::get_exif_attr_from_jpeg(&mut head.as_slice())
         .context("find the EXIF of the embedded JPEG")?;
-    Ok(parse_tiff(payload)?.fields().cloned().collect())
+    parse_tiff(payload)
 }
 
 /// Parses what can be read of `tiff`.

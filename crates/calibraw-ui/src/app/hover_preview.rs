@@ -1,4 +1,4 @@
-//! The delay and hand-over of a quick preview while the pointer rests on a
+//! The delay and hand-over of a hover preview while the pointer rests on a
 //! choice in a list: a preset, a LUT or a camera profile. Each list owns one
 //! [`HoverPreview`] keyed by what its rows choose.
 use std::time::{Duration, Instant};

@@ -53,6 +53,10 @@
 //!   first open (`LensSource::Automatic`, `ExposureParams::detail_pending`):
 //!   it applies the matched lens profile and keeps the detail settings as
 //!   stored. No edit is lost, so these keep the schema they had.
+//! - Every reader up to v1.6.1 ignores that a camera profile is the one new
+//!   photos start with (`EditState::camera_profile_unchecked`): it says so when
+//!   the profile does not fit the photo's camera, and takes the automatic one
+//!   all the same.
 //! - Every reader up to v1.6.1 ignores the scene rendering
 //!   (`scene_rendering`) and renders bright colours, and the Fujifilm DR200
 //!   and DR400 modes' exposure, as it always has. No edit is lost either.

@@ -115,6 +115,13 @@ change that establishes a boundary, not in advance.
   Whatever decodes the photo next settles them (`lens_to_open`,
   `LensEditState::requested_correction`, `LoadedRaw::settle_detail`), and
   opening it saves the result.
+- A batch edit (`sidecar::BatchEdit`) names changes instead of a photo to take
+  them from, and is applied like a paste or preset (`EditTransfer`). It changes
+  what the photo opens with, so a photo without edits first gets the camera
+  profile and preset for new photos. That profile may not fit the photo's
+  camera, which its next open checks (`EditState::camera_profile_unchecked`).
+  A closed photo it leaves as it was, such as
+  a JPEG under AI denoise, is not saved.
 - A photo can have several independent edits: its own in `<photo>.calibraw`, and
   those of its virtual copies in `<photo>.vc<number>.calibraw`, ordinary
   sidecars of the same layout, whose AI results are named the same way
@@ -455,7 +462,7 @@ about 33 ms each (`PREVIEW_CHUNK_TARGET`), an export's for 100 ms.
 | Mask export (`app/processing_export/mask_export.rs`) | one `ExportTask` of kind `Masks` on a `calibraw-mask-export` thread, from a snapshot of the open photo's source, geometry and applied masks; on Android the files are then published like carousel slides (`SlidePublish`) | the task's `AtomicBool`, checked between strips | none; the snapshot is exported whatever opens next | staged files are discarded; error notice |
 | Photo import (`ui/library/folders/local.rs`; on Android `StorageManager.importDocuments`) | one `calibraw-library-drop-import` thread copies the chosen or dropped photos and folders. A photo brings the files beside it that belong to it (`raw_companion_paths`, and the XMP sidecar named after its stem), or chosen ones of that name kept elsewhere; all take one new name where the photo's is taken or edits of another photo of that name are there, so an import never replaces edits. Android and the Flatpak file chooser grant the chosen files only, so there a sidecar is chosen together with its photo and matched by name | none; other library file actions are refused while one runs | the destination folder is checked again before the copy, and the library refreshes when it ends | a photo whose sidecar cannot be copied is not imported; the status line, on Android an error dialog, names it and any sidecar chosen without its photo |
 | Edit file export and import (`app/edit_package.rs`) | export: the open photo's edit is captured on the UI thread, a library photo's read by the media-library job; the package is built and written atomically on a worker, on Android to the cache and then copied to the picked document by `DocumentSaver`. Import: the file is read and its fonts installed on a worker, its LUT added to the library, then the edit is restored as a reset is (same photo) or pasted with every group (another photo) | none; one export, one import at a time | the target photo is checked again before the edit is applied | error dialog; missing resources are named in a notice |
-| Library jobs (`LibraryJob`, `app/library_adjustments.rs`) | one job waits for earlier sidecar and rating saves, then works on a worker: reads or updates the selected photos' edits (on desktop, on the UI thread), creates virtual copies, renames or deletes media-library photos, creates a folder, unlinks a folder, or clears the thumbnail cache. The UI captures the open edit and applies a transfer to the open photo last; the open photo's unsaved edits are saved before a virtual copy is made of it; an open photo that is renamed, deleted or unlinked closes first | none; a modal holds conflicting input while the job runs | the open photo is checked again on completion | each failed photo is reported alongside the successful count |
+| Library jobs (`LibraryJob`, `app/library_adjustments.rs`) | one job waits for earlier sidecar and rating saves, then works on a worker: reads or updates the selected photos' edits (on desktop, on the UI thread unless a transfer goes to several photos), creates virtual copies, renames or deletes media-library photos, creates a folder, unlinks a folder, or clears the thumbnail cache. The UI captures the open edit and applies a transfer to the open photo last; the open photo's unsaved edits are saved before a virtual copy is made of it; an open photo that is renamed, deleted or unlinked closes first | none; a modal holds conflicting input while the job runs | the open photo is checked again on completion | each failed photo is reported alongside the successful count |
 | Histogram and clipping display | first use starts a worker to build each tool's compute pipeline. The UI polls for it and the clipping composites share one program across sizes | none | the device resources belong to the editor, independent of the selected photo | a disconnected compiler is logged |
 | Developed-thumbnail refresh (`app/sidecar_persistence/developed_thumbnail.rs`) | after each save of the open photo, a `calibraw-developed-thumbnail-check` thread checks the cached developed thumbnail against the sidecar, which on Android reads it through the storage provider, so never on the UI thread; a stale or missing one queues a render from the preview once it is current, read back on a `calibraw-developed-thumbnail` thread | a newer save replaces the check slot, dropping the older result | a check is applied only while its document is open; the render starts only while the job's revision is the saved one | a failed check queues the render; a failed render is logged |
 | Heap purge (Android, Linux glibc) | one `calibraw-heap-purge` thread in `calibraw_core::system_memory`; requests made while a purge is queued or running are served by one more | none; a purge takes up to a few hundred milliseconds | none; it only returns pages the allocator already freed | a thread that cannot start leaves memory with the allocator; an Android without `M_PURGE` changes nothing |
@@ -465,6 +472,9 @@ about 33 ms each (`PREVIEW_CHUNK_TARGET`), an export's for 100 ms.
 | Linked folder AI results | one thread per finished AI job, polled through `AndroidState::companion_publishes` | none | copies to the photo the job finished for | error dialog; the result stays usable until the photo closes |
 | Library thumbnails | shared work queue for a worker pool | `AtomicU64` generation; workers exit when it changes | generation bump on folder change | each item's result, success or error, is sent with its generation; older generations are ignored |
 | Edited thumbnails (`ui/library/thumbnails/developed.rs`) | `calibraw-edited-thumbnail` threads, started once every thumbnail of the folder has loaded: one where memory is constrained, elsewhere up to `MAX_RENDERED_THUMBNAIL_WORKERS` within the worker setting. Each renders the saved edits of one photo whose thumbnail does not show them (`ThumbnailEdits::Rendering`) at the thumbnail's size, without lens correction, on the editor's device with the shared preview programs (`app/saved_edits.rs`), and keeps the result as its developed thumbnail. The progress bar under the library's title in its header counts them once the previews are done | `AtomicBool`, checked before decoding and before rendering; set by a rescan and when the library gives way to another tab | the result is shown only while its generation is current and the tile still waits for it; a sidecar that changed while it rendered sends the photo back to the queue | the tile shows the error on hover; failures are collected and shown in one error dialog once no photo is waiting |
+| Focus crops (`ui/library/focus/`) | up to `MAX_FOCUS_WORKERS` `calibraw-focus-crop` threads within the thumbnail worker setting, one where memory is constrained, started when Focus crops, Quick preview or the Possibly soft filter is first used. The library says each frame which photos it wants (`WantedWorkers::want`): the tiles in view, those around them, then, once the previews have loaded and Quick preview reads nothing, the rest of the folder. Each reads a photo's camera picture and focus point, measures its sharpness and stores the crop and scores in the thumbnail cache (`calibraw_core::focus_cache`) | none; a photo no longer wanted is not started, and opening Develop wants none | a result is used while the photo still has the size and date it was asked for with; another folder's photos are ignored | the tile shows the error on hover and a rescan tries again; a panic of a decoder is that photo's error |
+| Quick preview photos (`ui/library/focus/view.rs`) | `calibraw-quick-preview` threads, `PICTURE_WORKERS` or one where memory is constrained, from when the view is drawn until it closes or Develop opens. They read the photo shown and those before and after it, within a share of the memory, with the EXIF that its details show, and trace their sharp edges. One `calibraw-quick-preview-stand-in` thread reads the small preview of a RAW that holds one, which stands in for the photo shown and the next until they are read; otherwise their thumbnails do, which the view asks for as the grid does. The photo at 100% is uploaded in squares, `TILES_PER_FRAME` a frame | as Focus crops; opening Develop ends the threads and frees the pictures, one still being read as soon as it is | pictures of photos no longer near the one shown are dropped | the view shows the error in the photo's place |
+| Focus overlay (`app/focus_overlay.rs`) | one receiver in `FocusOverlayState`: `source_focus` measures the open photo's samples and traces its sharp edges once the overlay is first shown for it | none; under a second on a desktop | a result of another `document_generation` is not shown, and the open photo is measured after it | logged; the overlay shows nothing |
 
 Job channels are unbounded `std::sync::mpsc` channels: each job sends a
 bounded number of progress events and one result, drained each frame by
@@ -473,6 +483,8 @@ disconnected worker so the app never waits on a dead job. The library
 thumbnail pool is the exception: its request and result channels are bounded
 (`MAX_PENDING_THUMBNAILS`, `MAX_PENDING_THUMBNAIL_RESULTS`), so a large folder
 applies back-pressure to the scanner and workers instead of growing memory.
+The focus workers' results are bounded too: each waits in its worker until the
+ones before it were received.
 GPU readbacks wait on one-slot channels.
 
 ### Memory for AI models
@@ -915,6 +927,19 @@ production `ShaderManager` composes.
     `trash`, `show_fatal_message`, camera-profile search folders.
   - `platform::fake::FakePlatform` (tests) takes any `PlatformCaps` and
     scripted media-library contents and records the services called.
+- The focus point of a photo is the one its camera recorded: in the maker note,
+  where most makes state it, each in its own layout, or in the standard EXIF
+  subject position (`exif_metadata/focus_point.rs` in `calibraw-core`). It is
+  never estimated; a photo that records none shows its middle at 100% and no
+  box. What is sharp is measured from the pixels, alike for every camera:
+  `SharpnessMap` (`pipeline/focus/`) scores small cells, and `SharpEdges` traces
+  the edges that stand out of the noise in the sharp ones. The library measures the
+  camera's picture, before edits (`FocusPicture`), Develop the photo's samples
+  (`source_focus`). Frames of a burst with the same exposure are compared at
+  their focus points (`ui/library/focus/bursts.rs`). The result marks and
+  filters photos; it changes no rating or flag and is saved in no sidecar.
+  `ui/focus_marks.rs` draws the outlines and box in both places; the Focus overlay
+  is painted over the preview and reaches no render or export.
 - Library storage lives in `ui/library/folders/` (folders on disk) and
   `ui/library/media_library/` (the Android library); `ui/library/sources.rs`
   dispatches on `PlatformCaps::storage`.

@@ -23,6 +23,8 @@
 //!   lack, and their sidecar read as a `sidecar` fixture is.
 //!   `edit/*.calibraw` is a bare sidecar, read as an edit file of the photo
 //!   its name names.
+//! - `focus/*.jpg`, `focus/*.dng`: photos that state their focus point as the
+//!   makes do, read as the area of the upright photo, or null for none.
 //!
 //! Full default layouts for sidecars, presets and mask `LocalAdjustments` are
 //! pinned verbatim in `data/formats/_defaults.expected.json`. Each fixture's
@@ -39,6 +41,7 @@
 //! differs between `cargo test -p calibraw-core` and a workspace build.
 
 use base64::Engine as _;
+use calibraw_core::pipeline::focus::FocusPicture;
 use calibraw_core::pipeline::LocalAdjustments;
 use calibraw_core::presets::xmp::read_xmp_preset_file;
 use calibraw_core::presets::Preset;
@@ -54,7 +57,7 @@ use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
-const KINDS: [(&str, &str); 9] = [
+const KINDS: [(&str, &str); 11] = [
     ("sidecar", "json"),
     ("preset", "json"),
     ("xmp", "xmp"),
@@ -64,6 +67,8 @@ const KINDS: [(&str, &str); 9] = [
     ("export", "json"),
     ("edit", "calibraw-edit"),
     ("edit", "calibraw"),
+    ("focus", "jpg"),
+    ("focus", "dng"),
 ];
 const EXPECTED_SUFFIX: &str = ".expected.json";
 const DEFAULTS_EXPECTED: &str = "_defaults.expected.json";
@@ -193,6 +198,7 @@ fn read(kind: &str, path: &Path) -> Value {
         "review" => read_review(path),
         "export" => read_export(path),
         "edit" => read_edit(path),
+        "focus" => read_focus(path),
         _ => unreachable!("KINDS lists every kind"),
     };
     result.unwrap_or_else(|error| json!({ "error": error }))
@@ -275,6 +281,11 @@ fn read_edit(path: &Path) -> Result<Value, String> {
         "missing": package.missing(),
         "sidecar": saved_sidecar(package.into_sidecar())?,
     }))
+}
+
+fn read_focus(path: &Path) -> Result<Value, String> {
+    let picture = FocusPicture::load(path).map_err(|error| error.to_string())?;
+    Ok(json!({ "area": picture.analysis().area }))
 }
 
 fn read_preset(path: &Path) -> Result<Value, String> {

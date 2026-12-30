@@ -274,13 +274,13 @@ impl Preset {
         Some(preset)
     }
 
-    // A quick preview shows the part of a preset that renders without reloading
+    // A hover preview shows the part of a preset that renders without reloading
     // the photo or running AI models: the adjustment groups, plus masks and
     // effects placed by hand. Camera profile, lens correction, geometry, RAW
     // processing, AI denoise, AI masks and the LUT only take effect when the
     // preset is applied.
 
-    /// Applies the preset's adjustment groups to `exposure` for a quick preview.
+    /// Applies the preset's adjustment groups to `exposure` for a hover preview.
     pub fn preview_adjustments_on(&self, exposure: &mut ExposureParams) {
         let ai_denoise_enabled = exposure.ai_denoise_enabled;
         for group in self.selection.adjustment_groups.iter() {
@@ -290,7 +290,7 @@ impl Preset {
     }
 
     /// Applies the preset's hand-placed masks and global effects to `masks` for
-    /// a quick preview, as [`Self::apply_to`] would. Masks with any AI
+    /// a hover preview, as [`Self::apply_to`] would. Masks with any AI
     /// component are left out. The photo keeps its own global effects when the
     /// preset's need a scene depth this photo does not have yet.
     pub fn preview_masks_on(&self, masks: &mut MaskStack) {

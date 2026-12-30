@@ -289,6 +289,18 @@ pub(super) fn paint_final_geometry_overlay_texture(
     paint_projected_texture(ui, texture_id, projection, texture_uv, source_uv, false);
 }
 
+/// Like [`paint_crop_workspace_texture`] without the opaque backdrop, for
+/// textures drawn over the image.
+pub(super) fn paint_crop_workspace_overlay_texture(
+    ui: &Ui,
+    texture_id: egui::TextureId,
+    projection: SourceProjection<'_>,
+    texture_uv: Rect,
+    source_uv: [f32; 4],
+) {
+    paint_projected_texture(ui, texture_id, projection, texture_uv, source_uv, true);
+}
+
 /// Paints on the uncropped crop-editing canvas, using `projection`'s geometry
 /// for perspective, rotation, skew and flips but not its crop.
 pub(super) fn paint_crop_workspace_texture(
