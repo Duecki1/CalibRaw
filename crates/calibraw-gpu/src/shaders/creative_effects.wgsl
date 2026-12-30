@@ -5,6 +5,7 @@
 #import calibraw::scene_source as SceneSource
 #import calibraw::scene_adjustments as SceneAdjustments
 #import calibraw::detail_scale_space as DetailScaleSpace
+#import calibraw::detail_utils as DetailUtils
 #import calibraw::tone_common as ToneCommon
 #import calibraw::tonemap as Tonemap
 #import calibraw::scene::camera as Camera

@@ -15,7 +15,7 @@ compute passes over full-size 16-bit float textures:
 | Stage | What it does | Runs again when |
 | --- | --- | --- |
 | Raw | highlight reconstruction, demosaic, chromatic aberration, colour denoise | white balance, denoise, demosaic, highlight settings change |
-| Tone | tone statistics and guide, full-image maps (haze, image lights, contours) | calibration changes, or Raw ran |
+| Tone | tone statistics and guide, full-image maps (haze, image lights, contours, broad light) | calibration changes, or Raw ran |
 | Output | scene adjustments, effects, display transform | every other edit |
 
 The Output stage has three parts (`output_parts.rs`): Scene (exposure, tone,

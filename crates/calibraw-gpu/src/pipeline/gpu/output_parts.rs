@@ -4,8 +4,8 @@
 //! the part before from a work texture:
 //!
 //! - [`OutputPart::Scene`]: scene preparation, tone, local tone, the detail
-//!   pyramid, the scene effects and the blurs (Lens Blur among them), up to
-//!   the creative input;
+//!   pyramid, the scene effects, Surface and the blurs (Lens Blur among them),
+//!   up to the creative input;
 //! - [`OutputPart::Creative`]: scene emission, the Glow passes and map,
 //!   Pixelate's blocks and the creative pass, up to the view input;
 //! - [`OutputPart::View`]: the view transform and display (`apply_view_node`).
@@ -69,9 +69,10 @@ impl OutputPart {
 
     const fn of_pass(pass: EffectPass) -> Self {
         match pass {
-            EffectPass::CaptureSharpening | EffectPass::SceneEffects | EffectPass::Blur => {
-                Self::Scene
-            }
+            EffectPass::CaptureSharpening
+            | EffectPass::SceneEffects
+            | EffectPass::Surface
+            | EffectPass::Blur => Self::Scene,
             EffectPass::Creative | EffectPass::CreativeLight => Self::Creative,
             EffectPass::DisplayFinish => Self::View,
         }
@@ -167,6 +168,7 @@ struct SceneShape {
     local_tone: bool,
     scene_effects: bool,
     detail_levels: Option<usize>,
+    surface_levels: Option<usize>,
     blur: bool,
     progressive_blur: bool,
     defocus_slots: usize,
@@ -180,6 +182,7 @@ impl SceneShape {
             local_tone: params.needs_local_tone_pass(),
             scene_effects: params.needs_scene_effects_pass(),
             detail_levels: params.detail_pyramid_levels(),
+            surface_levels: params.surface_levels(),
             blur: params.needs_blur_passes(),
             progressive_blur: params.needs_progressive_blur_passes(),
             defocus_slots: params.defocus_slots(),

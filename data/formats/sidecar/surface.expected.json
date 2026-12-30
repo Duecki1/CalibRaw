@@ -1,0 +1,71 @@
+{
+  "edited": true,
+  "migrated": false,
+  "saved": {
+    "edit_fingerprint": "53f85b10bc4df18a",
+    "edits": {
+      "masks": {
+        "global_effects": [
+          {
+            "effect": "Surface",
+            "enabled": true,
+            "settings": {
+              "surface": {
+                "blotches": -20.0,
+                "glow": 30.0,
+                "pores": 0.0,
+                "shine": 45.0
+              }
+            }
+          }
+        ],
+        "masks": [
+          {
+            "adjustments": {},
+            "adjustments_enabled": true,
+            "components": [
+              {
+                "combine": "Add",
+                "enabled": true,
+                "geometry": {
+                  "Radial": {
+                    "center": [0.5,0.5],
+                    "feather": 0.55,
+                    "initialized": false,
+                    "radius": [0.22,0.16],
+                    "rotation": 0.0
+                  }
+                },
+                "invert": false,
+                "kind": "Radial",
+                "name": "Radial gradient"
+              }
+            ],
+            "effect": "Adjustment",
+            "effect_components": [
+              {
+                "effect": "Surface",
+                "enabled": true,
+                "settings": {
+                  "surface": {
+                    "blotches": 0.0,
+                    "glow": -50.0,
+                    "pores": -35.0,
+                    "shine": -60.0
+                  }
+                }
+              }
+            ],
+            "enabled": true,
+            "invert": false,
+            "name": "Mask 1",
+            "opacity": 1.0
+          }
+        ],
+        "selected_component": 0,
+        "selected_mask": 0
+      }
+    },
+    "schema_version": 20
+  }
+}

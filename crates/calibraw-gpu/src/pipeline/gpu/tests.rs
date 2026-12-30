@@ -376,6 +376,12 @@ fn assert_planned_programs(pipeline: &RawGpuPipeline) {
             "raster_highlight_reconstruct",
         ),
         (indices.mask_denoise_start_index, "mask_denoise_step_1"),
+        (indices.surface_start_index, "build_surface_level_0"),
+        (
+            indices.surface_start_index + DETAIL_PYRAMID_LEVELS,
+            "apply_surface_node",
+        ),
+        (indices.broad_light_pass_index, "accumulate_broad_light"),
     ] {
         assert_eq!(entry(index), expected, "pass {index}");
     }

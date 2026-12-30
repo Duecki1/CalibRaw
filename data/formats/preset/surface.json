@@ -1,0 +1,154 @@
+{
+  "$base": "look",
+  "edits": {
+    "exposure": {
+      "blacks_response": "rgb",
+      "contrast": 0.0,
+      "exposure": 0.0,
+      "highlights": 0.0,
+      "hsl_saturation": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+      "profile_tone_curve": "applied",
+      "scene_rendering": "attenuated_primaries",
+      "shadows": 0.0,
+      "sharpen_amount": 30.0,
+      "sharpen_method": "deconvolution",
+      "sharpen_radius": 0.0,
+      "tone_curve": {
+        "len": 2,
+        "points": [[0.0,0.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0]]
+      },
+      "tone_curve_response": "rgb",
+      "vibrance": 0.0,
+      "white_balance": "as_shot"
+    },
+    "masks": {
+      "global_effects": [
+        {
+          "effect": "Surface",
+          "enabled": true,
+          "settings": {
+            "surface": {
+              "blotches": -20.0,
+              "glow": 30.0,
+              "pores": 0.0,
+              "shine": 45.0
+            }
+          }
+        }
+      ],
+      "masks": [
+        {
+          "adjustments": {
+            "blacks": 0.0,
+            "blacks_response": "rgb",
+            "clarity": 0.0,
+            "color_grading": {
+              "balance": 0.0,
+              "blending": 50.0,
+              "global": {
+                "hue": 0.0,
+                "luminance": 0.0,
+                "saturation": 0.0
+              },
+              "highlights": {
+                "hue": 0.0,
+                "luminance": 0.0,
+                "saturation": 0.0
+              },
+              "midtones": {
+                "hue": 0.0,
+                "luminance": 0.0,
+                "saturation": 0.0
+              },
+              "shadows": {
+                "hue": 0.0,
+                "luminance": 0.0,
+                "saturation": 0.0
+              }
+            },
+            "contrast": 0.0,
+            "contrast_response": "rgb",
+            "dehaze": 0.0,
+            "exposure": 0.0,
+            "highlights": 0.0,
+            "hsl_hue": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+            "hsl_luminance": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+            "hsl_saturation": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+            "hue": 0.0,
+            "point_colors": [],
+            "saturation": 0.0,
+            "shadows": 0.0,
+            "temperature": 0.0,
+            "texture": 0.0,
+            "tint": 0.0,
+            "tone_curve": {
+              "len": 2,
+              "points": [[0.0,0.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0]]
+            },
+            "tone_curve_blue": {
+              "len": 2,
+              "points": [[0.0,0.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0]]
+            },
+            "tone_curve_green": {
+              "len": 2,
+              "points": [[0.0,0.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0]]
+            },
+            "tone_curve_red": {
+              "len": 2,
+              "points": [[0.0,0.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0]]
+            },
+            "tone_curve_response": "rgb",
+            "whites": 0.0
+          },
+          "adjustments_enabled": true,
+          "components": [
+            {
+              "combine": "Add",
+              "enabled": true,
+              "geometry": {
+                "Radial": {
+                  "center": [0.5,0.5],
+                  "feather": 0.55,
+                  "initialized": false,
+                  "radius": [0.22,0.16],
+                  "rotation": 0.0
+                }
+              },
+              "invert": false,
+              "kind": "Radial",
+              "name": "Radial gradient"
+            }
+          ],
+          "effect": "Adjustment",
+          "effect_components": [
+            {
+              "effect": "Surface",
+              "enabled": true,
+              "settings": {
+                "surface": {
+                  "blotches": 0.0,
+                  "glow": -50.0,
+                  "pores": -35.0,
+                  "shine": -60.0
+                }
+              }
+            }
+          ],
+          "enabled": true,
+          "invert": false,
+          "name": "Mask 1",
+          "opacity": 1.0
+        }
+      ]
+    }
+  },
+  "group": "User Presets",
+  "name": "Matte",
+  "schema_version": 20,
+  "selection": {
+    "adjustment_groups": [
+      "effects"
+    ],
+    "ai_masks": false
+  }
+}

@@ -74,8 +74,8 @@ use work::{
 use builder::*;
 pub use clipping::{PreviewClippingGpu, PreviewClippingProgram};
 use effect_inputs::{
-    EffectInputs, FullImageMap, InputBindingSources, InputBoundPass, HAZE_PASSES,
-    SCENE_EMISSION_PASSES,
+    EffectInputs, FullImageMap, InputBindingSources, InputBoundPass, BROAD_LIGHT_PASSES,
+    HAZE_PASSES, SCENE_EMISSION_PASSES,
 };
 use effect_programs::{EffectModules, EffectPrograms, EffectSet, Readiness};
 pub(crate) use geometry_resample::{
@@ -532,12 +532,12 @@ impl StageIndices {
 
     /// The output stage up to the scene effects: the noise reduction of masks,
     /// scene preparation and tone into the second work texture, then only the
-    /// passes `params` give work
-    /// to. The mask tone pass moves the image to the first work texture and
-    /// the scene effects pass, which reads it there, back to the second. A
-    /// pass left out would have copied its input unchanged, so the image is
-    /// the same wherever it ends. Returns whether that is the second work
-    /// texture.
+    /// passes `params` give work to. The mask tone pass moves the image to the
+    /// first work texture and the scene effects pass, which reads it there, back
+    /// to the second. Surface then measures the first and moves the image from
+    /// the second to it. A pass left out would have copied its input unchanged,
+    /// so the image is the same wherever it ends. Returns whether that is the
+    /// second work texture.
     fn visit_scene_adjustments(&self, params: &GpuParams, mut visit: impl FnMut(usize)) -> bool {
         self.mask_denoise_passes(params, params.render_tier())
             .for_each(&mut visit);
@@ -547,23 +547,28 @@ impl StageIndices {
             return true;
         }
         let scene_effects = params.needs_scene_effects_pass();
-        if !scene_effects && !params.needs_local_tone_pass() {
-            return true;
-        }
-        // Without mask tone it copies, which the scene effects pass needs:
-        // it and the detail pyramid read the first work texture.
-        visit(self.adjustment_local_tone_pass_index);
-        if !scene_effects {
-            return false;
-        }
-        if let Some(levels) = params.detail_pyramid_levels() {
-            let start = self.detail_pyramid_start_index;
-            for index in start..start + levels {
-                visit(index);
+        if scene_effects || params.needs_local_tone_pass() {
+            // Without mask tone it copies, which the scene effects pass needs:
+            // it and the detail pyramid read the first work texture.
+            visit(self.adjustment_local_tone_pass_index);
+            if !scene_effects {
+                return false;
             }
+            if let Some(levels) = params.detail_pyramid_levels() {
+                let start = self.detail_pyramid_start_index;
+                for index in start..start + levels {
+                    visit(index);
+                }
+            }
+            visit(self.adjustment_effects_pass_index);
         }
-        visit(self.adjustment_effects_pass_index);
-        true
+        let Some(surface_levels) = params.surface_levels() else {
+            return true;
+        };
+        let start = self.surface_start_index;
+        (start..start + surface_levels).for_each(&mut visit);
+        visit(start + DETAIL_PYRAMID_LEVELS);
+        false
     }
 
     /// The passes whose programs a graph leaves out until an edit asks for

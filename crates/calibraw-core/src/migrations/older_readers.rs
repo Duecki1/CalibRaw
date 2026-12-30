@@ -73,6 +73,8 @@
 //! - Readers of schema 18, development builds after v1.6.1, would drop the
 //!   parametric curve, the width of Text's blocks, the crop of Image's images
 //!   and the blend mode of both. Edits with one are written with schema 19.
+//! - Readers before schema 20 cannot decode the Surface effect. Edits with
+//!   one are written with schema 20.
 
 use super::effect_sliders::GlobalSliders;
 use crate::pipeline::graphics::BlendMode;
@@ -126,8 +128,11 @@ pub(crate) const V17_SCHEMA_VERSION: u32 = 17;
 /// Last schema without the parametric curve and without Text's width,
 /// Image's crop and their blend modes.
 pub(crate) const V18_SCHEMA_VERSION: u32 = 18;
-/// The oldest schema with these.
-const V19_SCHEMA_VERSION: u32 = 19;
+/// Last schema without the Surface effect, and the oldest with the parametric
+/// curve, Text's width, Image's crop and their blend modes.
+pub(crate) const V19_SCHEMA_VERSION: u32 = 19;
+/// The oldest schema with the Surface effect.
+const V20_SCHEMA_VERSION: u32 = 20;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
 /// Effects-card sliders at rest.
@@ -201,8 +206,8 @@ pub(crate) fn serialize_color_range<S: Serializer>(
 /// decodes, and a mask's Vibrance and Detail card, which earlier readers drop,
 /// need schema 14, scene depth from the current model schema 15, Depth Range
 /// masks that select by distance schema 16, an image Camera match is fitted to
-/// schema 18, and the parametric curve, Text's width, Image's crop and their
-/// blend modes schema 19.
+/// schema 18, the parametric curve, Text's width, Image's crop and their blend
+/// modes schema 19 and the Surface effect schema 20.
 pub(crate) fn schema_version(edits: &EditState) -> u32 {
     let masks = &edits.masks;
     let uses_effect = |effects: &[MaskEffect]| {
@@ -232,6 +237,9 @@ pub(crate) fn schema_version(edits: &EditState) -> u32 {
         blocks.any(|block| block.width != 0.0 || block.blend != BlendMode::Normal)
             || items.any(|item| item.crop.is_some() || item.blend != BlendMode::Normal)
     });
+    if uses_effect(&[MaskEffect::Surface]) {
+        return V20_SCHEMA_VERSION;
+    }
     if !edits.exposure.parametric_curve.is_default() || blended_or_shaped_graphic {
         return V19_SCHEMA_VERSION;
     }

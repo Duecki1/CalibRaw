@@ -21,23 +21,23 @@ use super::{
     shader_manager::ShaderManager,
     shaders, work_shader_source, CameraUniforms, CfaKind, EffectsUniforms, MaskData,
     PackedPointColor, ProcessingQuality, RemoveCompositeParams, SceneToneUniforms,
-    ViewTransformMode, BROAD_HIGHLIGHTS, CONTOUR_BRIGHTNESS_BINS, CONTOUR_CELL_BYTES,
-    CONTOUR_CONTRAST_BINS, CONTOUR_GRID_LONG, FILM_MODE_MONOCHROME, FILM_MODE_POSITIVE,
-    HAZE_AIRLIGHT_BYTES, HAZE_CELL_BYTES, HAZE_GRID_LONG, IMAGE_LIGHT_BANDS, IMAGE_LIGHT_GRID_LONG,
-    LEGACY_DEHAZE, LEGACY_GRADING_LUMINANCE, LEGACY_HIGHLIGHTS, LEGACY_LUMINANCE_BLACKS,
-    LEGACY_LUMINANCE_CONTRAST, LEGACY_LUMINANCE_TONE_CURVE, LEGACY_MIXER_HUE,
-    LEGACY_MIXER_SATURATION, LEGACY_SHADOWS, LEGACY_WHITES, LIMITED_MIXER_HUE,
-    MASK_EFFECT_ID_SHIFT, MASK_SCENE_BAKE_LIGHT_BITS, MAX_RENDER_MASK_SLOTS, MEDIUM_CELLS,
-    ORDERED_DEHAZE, SCENE_EMISSION_GRID_LONG, SCENE_EMISSION_SURFACE_GRID_LONG,
-    SCENE_SHADOW_LIGHTS, TONE_HISTOGRAM_BIN_COUNT, TONE_STATS_SIZE_BYTES, TREATMENT_MONOCHROME,
-    WIDE_MIXER_HUE,
+    ViewTransformMode, BROAD_HIGHLIGHTS, BROAD_LIGHT_BINS, BROAD_LIGHT_GRID_LONG,
+    CONTOUR_BRIGHTNESS_BINS, CONTOUR_CELL_BYTES, CONTOUR_CONTRAST_BINS, CONTOUR_GRID_LONG,
+    FILM_MODE_MONOCHROME, FILM_MODE_POSITIVE, HAZE_AIRLIGHT_BYTES, HAZE_CELL_BYTES, HAZE_GRID_LONG,
+    IMAGE_LIGHT_BANDS, IMAGE_LIGHT_GRID_LONG, LEGACY_DEHAZE, LEGACY_GRADING_LUMINANCE,
+    LEGACY_HIGHLIGHTS, LEGACY_LUMINANCE_BLACKS, LEGACY_LUMINANCE_CONTRAST,
+    LEGACY_LUMINANCE_TONE_CURVE, LEGACY_MIXER_HUE, LEGACY_MIXER_SATURATION, LEGACY_SHADOWS,
+    LEGACY_WHITES, LIMITED_MIXER_HUE, MASK_EFFECT_ID_SHIFT, MASK_SCENE_BAKE_LIGHT_BITS,
+    MAX_RENDER_MASK_SLOTS, MEDIUM_CELLS, ORDERED_DEHAZE, SCENE_EMISSION_GRID_LONG,
+    SCENE_EMISSION_SURFACE_GRID_LONG, SCENE_SHADOW_LIGHTS, TONE_HISTOGRAM_BIN_COUNT,
+    TONE_STATS_SIZE_BYTES, TREATMENT_MONOCHROME, WIDE_MIXER_HUE,
 };
 use super::{
     DETAIL_PYRAMID_LEVELS, DETAIL_PYRAMID_TEXTURE_LEVELS, MASK_DENOISE_ENTRIES,
     MASK_DENOISE_LEVELS, MASK_DENOISE_OCTAVES, RCD_CHROMA_FROM_GREEN_REACH, RCD_DIRECTIONAL_REACH,
     RCD_GREEN_FROM_DIRECTIONAL_REACH, RCD_OUTPUT_FREQ_CHROMA_REACH, RCD_OUTPUT_GUARD_REACH,
     RCD_REFERENCE_FROM_CHROMA_REACH, SENSOR_DENOISE_REACH_BALANCED, SENSOR_DENOISE_REACH_FAST,
-    SENSOR_DENOISE_REACH_HIGH,
+    SENSOR_DENOISE_REACH_HIGH, SURFACE_WIDEST_SIGMA,
 };
 use crate::pipeline::{effect_lanes::options, MaskEffect, ReachGroup, OPTION_COUNT};
 use calibraw_core::pipeline::{
@@ -46,7 +46,7 @@ use calibraw_core::pipeline::{
     CAPTURE_SMALL_KERNEL_SIGMA, CA_WINDOW_RADIUS, COLOR_DENOISE_SCALE_REACH,
     DETAIL_CLARITY_SUPPORT, DETAIL_TEXTURE_SUPPORT, HAZE_BOX_SUPPORT, HAZE_GUIDE_SUPPORT,
     MASK_DENOISE_LEVEL_REACH, MASK_DENOISE_SUPPORT, MAX_LATERAL_SHIFT, MAX_RESOLUTION_SCALE,
-    TONE_GUIDE_RADIUS_CELLS,
+    SURFACE_SUPPORT, TONE_GUIDE_RADIUS_CELLS,
 };
 use naga::proc::Layouter;
 use rayon::prelude::*;
@@ -693,6 +693,9 @@ fn shared_constants_and_effect_ids_match_rust() {
     assert_eq!(constant("IMAGE_LIGHT_BANDS"), IMAGE_LIGHT_BANDS);
     // So are the haze grid's.
     assert_eq!(constant("HAZE_GRID_LONG"), HAZE_GRID_LONG);
+    // The broad light grid buffer and texture are sized from these.
+    assert_eq!(constant("BROAD_LIGHT_GRID_LONG"), BROAD_LIGHT_GRID_LONG);
+    assert_eq!(constant("BROAD_LIGHT_BINS"), BROAD_LIGHT_BINS);
     // The contour grid buffer and the scene emission textures are sized from these.
     assert_eq!(constant("CONTOUR_GRID_LONG"), CONTOUR_GRID_LONG);
     assert_eq!(constant("CONTOUR_CONTRAST_BINS"), CONTOUR_CONTRAST_BINS);
@@ -784,6 +787,20 @@ fn detail_pyramid_levels_and_tile_support_match_the_shader() {
     let footprint = |levels: u32| radius * ((1 << levels) - 1);
     assert_eq!(footprint(levels), DETAIL_CLARITY_SUPPORT);
     assert_eq!(footprint(texture_levels), DETAIL_TEXTURE_SUPPORT);
+    // Surface's cascade has the same levels, and its widest base fits theirs.
+    // The kernel that smooths its gains has the same taps.
+    assert_eq!(
+        footprint(levels) + radius * constant("SURFACE_GAIN_MAX_STEP"),
+        SURFACE_SUPPORT
+    );
+    assert_eq!(
+        modules
+            .iter()
+            .find_map(|(_, module)| f32_constant(module, "SURFACE_WIDEST_SIGMA")),
+        Some(SURFACE_WIDEST_SIGMA)
+    );
+    let widest = SURFACE_WIDEST_SIGMA * MAX_RESOLUTION_SCALE as f32;
+    assert!(widest * widest <= ((1 << (2 * levels)) - 1) as f32 / 3.0);
 }
 
 /// Chromatic aberration reads no farther past a tile core than the export halo

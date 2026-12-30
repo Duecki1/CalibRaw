@@ -36,6 +36,12 @@ pub trait EffectSettings: Clone + Default + PartialEq {
         false
     }
 
+    /// Whether an active effect with these settings reads as far around a pixel
+    /// as its registry row says; otherwise it reads only the pixel.
+    fn reads_around(&self) -> bool {
+        true
+    }
+
     /// How many slots the settings fill: one per instance of an effect with
     /// several in one card (Relight's lights, Light Rays' sources; see
     /// `instances.rs`), else one.

@@ -46,9 +46,10 @@ pub const PRESET_SUFFIX: &str = ".calibraw-preset";
 /// (`migrations::depth_range_scale`).
 /// Schema 19 adds the parametric curve, Text's width, Image's crop and their
 /// blend modes; schemas 17 and 18 changed sidecars alone.
+/// Schema 20 adds the Surface effect.
 /// Presets use the oldest schema that holds them
 /// (`migrations::older_readers`).
-pub const PRESET_SCHEMA_VERSION: u32 = 19;
+pub const PRESET_SCHEMA_VERSION: u32 = 20;
 pub const DEFAULT_PRESET_GROUP: &str = "User Presets";
 pub const MAX_PRESET_NAME_CHARS: usize = 64;
 /// Largest preset read or written, including any embedded overlay images.
@@ -382,6 +383,7 @@ impl Preset {
             | migrations::older_readers::V16_SCHEMA_VERSION
             | migrations::older_readers::V17_SCHEMA_VERSION
             | migrations::older_readers::V18_SCHEMA_VERSION
+            | migrations::older_readers::V19_SCHEMA_VERSION
             | PRESET_SCHEMA_VERSION => {
                 serde_json::from_slice::<PresetDocument>(bytes).map_err(|error| {
                     PresetError::Invalid(format!("invalid preset JSON: {error}"))

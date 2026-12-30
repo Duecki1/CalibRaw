@@ -47,6 +47,9 @@ pub(in crate::pipeline::gpu) struct BindGroupLayouts {
     /// The haze passes, in pass order (`HAZE_PASSES`).
     pub(in crate::pipeline::gpu) bgl_haze: [wgpu::BindGroupLayout; HAZE_PASSES],
     pub(in crate::pipeline::gpu) bgl_contour_accumulate: wgpu::BindGroupLayout,
+    /// The broad light passes, in pass order (`BROAD_LIGHT_PASSES`).
+    pub(in crate::pipeline::gpu) bgl_broad_light: [wgpu::BindGroupLayout; BROAD_LIGHT_PASSES],
+    pub(in crate::pipeline::gpu) bgl_surface: wgpu::BindGroupLayout,
     /// The scene emission passes, in pass order (`SCENE_EMISSION_PASSES`).
     pub(in crate::pipeline::gpu) bgl_scene_emission: [wgpu::BindGroupLayout; SCENE_EMISSION_PASSES],
     pub(in crate::pipeline::gpu) bgl_scene_bake_accumulation: wgpu::BindGroupLayout,
@@ -701,7 +704,7 @@ pub(in crate::pipeline::gpu) fn create_bind_group_layouts(
             sampler_entry(28),
             storage_texture_entry(29, work_format, wgpu::StorageTextureAccess::WriteOnly),
             storage_buffer_entry(33, true),
-            texture_3d_entry(61),
+            texture_3d_entry(61, false),
             // The graphics atlas, read with textureLoad (graphics.wgsl).
             texture_entry(62, wgpu::TextureSampleType::Float { filterable: false }),
         ],
@@ -843,6 +846,49 @@ pub(in crate::pipeline::gpu) fn create_bind_group_layouts(
             )
         });
 
+    let broad_light_entries: [&[wgpu::BindGroupLayoutEntry]; BROAD_LIGHT_PASSES] = [
+        &[
+            buffer_entry(0),
+            texture_entry(11, wgpu::TextureSampleType::Float { filterable: false }),
+            storage_buffer_entry(20, true),
+            storage_buffer_entry(141, false),
+        ],
+        &[
+            buffer_entry(0),
+            storage_buffer_entry(141, false),
+            storage_texture_3d_entry(142, BROAD_LIGHT_FORMAT),
+        ],
+    ];
+    let broad_light_labels: [&str; BROAD_LIGHT_PASSES] =
+        ["bgl broad light accumulation", "bgl broad light resolve"];
+    let bgl_broad_light = std::array::from_fn(|index| {
+        reused_layout(plan.broad_light_pass_index + index).unwrap_or_else(|| {
+            create_bind_group_layout(
+                device,
+                broad_light_labels[index],
+                broad_light_entries[index],
+            )
+        })
+    });
+    let bgl_surface = reused_layout(plan.surface_start_index + DETAIL_PYRAMID_LEVELS)
+        .unwrap_or_else(|| {
+            create_bind_group_layout(
+                device,
+                "bgl Surface",
+                &[
+                    buffer_entry(0),
+                    texture_entry(17, wgpu::TextureSampleType::Float { filterable: false }),
+                    texture_entry(22, wgpu::TextureSampleType::Float { filterable: false }),
+                    storage_texture_entry(23, work_format, wgpu::StorageTextureAccess::WriteOnly),
+                    texture_array_entry(27, wgpu::TextureSampleType::Float { filterable: true }),
+                    sampler_entry(28),
+                    storage_buffer_entry(33, true),
+                    texture_entry(50, wgpu::TextureSampleType::Float { filterable: false }),
+                    texture_3d_entry(143, true),
+                ],
+            )
+        });
+
     let emission_write = |binding| {
         storage_texture_entry(
             binding,
@@ -976,6 +1022,8 @@ pub(in crate::pipeline::gpu) fn create_bind_group_layouts(
         bgl_image_light_blur_vertical,
         bgl_haze,
         bgl_contour_accumulate,
+        bgl_broad_light,
+        bgl_surface,
         bgl_scene_emission,
         bgl_scene_bake_accumulation,
     }

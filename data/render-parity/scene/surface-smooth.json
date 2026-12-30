@@ -1,0 +1,18 @@
+{
+  "edits": {
+    "masks": {
+      "global_effects": [
+        {
+          "effect": "Surface",
+          "settings": {
+            "surface": {
+              "blotches": -100.0,
+              "pores": -100.0,
+              "shine": -100.0
+            }
+          }
+        }
+      ]
+    }
+  }
+}
