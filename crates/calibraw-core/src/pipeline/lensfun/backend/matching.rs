@@ -83,8 +83,8 @@ struct LensQuery<'a> {
     make: &'a str,
     model: &'a str,
     focal_length: f32,
-    /// The lens maker when a Nikon lens ID names the lens
-    /// ([`nikon_id_lens`]): a profile that is not the name itself then has to
+    /// The lens maker when a Nikon or Canon lens ID names the lens
+    /// ([`nikon_id_lens`], [`canon_id_lens`]): a profile that is not the name itself then has to
     /// agree with it ([`ProfileNames::agrees_with_table`]).
     table_make: Option<&'a str>,
 }
@@ -129,7 +129,8 @@ pub(super) fn find_auto_lens(
             make: "",
             model: makernote,
             focal_length: raw.focal_length,
-            table_make,
+            table_make: table_make
+                .or_else(|| canon_id_lens(raw).map(|lens| lens.lens_make.as_str())),
         };
         if let Some(found) = find_named_lens(database, camera, &query, catalog, scope) {
             return Some(found);
@@ -157,6 +158,19 @@ fn nikon_id_lens(raw: &LoadedRaw) -> Option<&'static LensDescription> {
     get_lenses().iter().find(|lens| {
         lens.identifiers.nikon_id.is_some() && lens.lens_name == raw.makernote_lens_model
     })
+}
+
+/// The entry of Rawler's table for the EF-mount lens a Canon body's maker note
+/// identifies. It only names a lens the EXIF data gives by its focal range, so
+/// its maker and optics have to agree with the profile: the search otherwise
+/// takes a Canon EF 28mm f/1.8 for `Sigma 28mm f/1.8`.
+fn canon_id_lens(raw: &LoadedRaw) -> Option<&'static LensDescription> {
+    if !raw.camera_make.to_ascii_lowercase().contains("canon") {
+        return None;
+    }
+    get_lenses()
+        .iter()
+        .find(|lens| lens.mount == "ef-mount" && lens.lens_name == raw.makernote_lens_model)
 }
 
 /// Whether `camera` is the RAW's body rather than a loose match to another of
