@@ -1630,9 +1630,8 @@ impl GpuParams {
         self.mask_slots().iter().any(neon_lights_scene)
     }
 
-    /// Whether a Surface slot changes the broad light, which it measures
-    /// against the surroundings.
-    fn needs_surroundings(&self) -> bool {
+    /// Whether a Surface slot changes the broad light.
+    fn needs_broad_light(&self) -> bool {
         self.mask_slots()
             .iter()
             .any(|mask| mask.applies(MaskEffect::Surface) && mask.lane(surface::GLOW) != 0.0)
@@ -1645,7 +1644,7 @@ impl GpuParams {
             FullImageMap::ImageLights => self.needs_image_lights(),
             FullImageMap::Haze => self.needs_haze(),
             FullImageMap::Contours => self.needs_contours(),
-            FullImageMap::Surroundings => self.needs_surroundings(),
+            FullImageMap::BroadLight => self.needs_broad_light(),
         }
     }
 

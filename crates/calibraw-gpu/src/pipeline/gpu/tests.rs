@@ -381,7 +381,7 @@ fn assert_planned_programs(pipeline: &RawGpuPipeline) {
             indices.surface_start_index + DETAIL_PYRAMID_LEVELS,
             "apply_surface_node",
         ),
-        (indices.surroundings_pass_index, "accumulate_surroundings"),
+        (indices.broad_light_pass_index, "accumulate_broad_light"),
     ] {
         assert_eq!(entry(index), expected, "pass {index}");
     }

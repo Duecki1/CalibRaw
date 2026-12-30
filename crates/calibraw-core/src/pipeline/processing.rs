@@ -84,7 +84,7 @@ pub fn keeps_tone_statistics(before: &ExposureParams, after: &ExposureParams) ->
 
 /// Whether rendering `exposure` with `masks` may read a map made from the whole
 /// photo: the haze map of Dehaze, or what an effect takes from the lights,
-/// contours or depth of the scene. These depend on the size of the frame they
+/// contours, broad light or depth of the scene. These depend on the size of the frame they
 /// are made from, and on its noise.
 pub fn reads_full_image_maps(exposure: &ExposureParams, masks: &MaskStack) -> bool {
     exposure.dehaze != 0.0 || masks.reads_full_image_maps()

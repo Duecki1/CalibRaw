@@ -228,7 +228,7 @@ const IMAGE_LIGHT_BAND_MIN_EV: f32 = -6.0;
 // A light is at least this far above the scene's median ...
 const IMAGE_LIGHT_ABOVE_MEDIAN_EV: f32 = 2.5;
 // ... and this far above the median of the surrounding cells.
-const IMAGE_LIGHT_ABOVE_SURROUNDINGS_EV: f32 = 3.0;
+const IMAGE_LIGHT_ABOVE_BROAD_LIGHT_EV: f32 = 3.0;
 // Surrounding cells on each side of a cell.
 const IMAGE_LIGHT_SURROUNDINGS: i32 = 3;
 // Width of the ramp from no light to full light, in stops.
@@ -330,7 +330,7 @@ fn resolve_image_lights(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) 
     let surroundings = image_light_surroundings_ev(vec2<i32>(gid.xy), vec2<i32>(grid));
     let threshold = max(
         median + IMAGE_LIGHT_ABOVE_MEDIAN_EV,
-        surroundings + IMAGE_LIGHT_ABOVE_SURROUNDINGS_EV,
+        surroundings + IMAGE_LIGHT_ABOVE_BROAD_LIGHT_EV,
     );
     let offset = image_light_band_offset(gid.xy);
     var light = vec3<f32>(0.0);
@@ -540,63 +540,111 @@ fn accumulate_contours(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
         f32(r) / Common::resolution_scale(0.55, 3.0);
 }
 
-// Surroundings (Common::surroundings_grid): the base that Surface's Glow measures
-// broad light against, too wide for an export tile's halo. Every tile adds the
-// samples of its core as the tone guide measures them, in unexposed stops from
-// scene middle grey, and the resolve blurs them with the edge stop of a guided
-// filter (He, Sun and Tang, "Guided Image Filtering", IEEE TPAMI 35(6), 2013,
-// doi:10.1109/TPAMI.2012.213): where the surroundings vary by more than
-// SURROUNDINGS_EPSILON, a brighter area is an object of its own rather than a
-// sheen on one, and less of its difference counts.
+// Broad light (Common::broad_light_grid): what Surface's Glow changes, the light
+// of areas too wide for an export tile's halo. It is the difference of two means
+// of the unexposed photo, both only of light about as bright as the pixel, so that
+// what lies beyond an outline does not count: one over the pixel's cell, about as
+// wide as the widest detail of Surface's cascade, and one over the cells around it.
+// The grid is a bilateral grid (Chen, Paris and Durand, "Real-time Edge-Aware Image
+// Processing with the Bilateral Grid", ACM Transactions on Graphics 26(3), 2007,
+// doi:10.1145/1276377.1276506): a histogram for each cell of the photo.
+//
+// The three widths are those whose band agrees best with the change in the photos
+// published with Surface's source (surface.rs in calibraw-core) among the ones that
+// neither brighten the lighter side of a strong outline nor count Shine's
+// highlights again.
 
-// Standard deviation of the blur in cells, about 6% of the longer edge.
-const SURROUNDINGS_SIGMA: f32 = 2.0;
-const SURROUNDINGS_REACH: i32 = 5;
-// Variance in stops² at which half of a difference counts.
-const SURROUNDINGS_EPSILON: f32 = 0.2;
+// Standard deviation of the wide mean in cells, about 9% of the longer edge.
+const BROAD_LIGHT_SIGMA: f32 = 3.0;
+const BROAD_LIGHT_REACH: i32 = 7;
+// Standard deviations in stops of what counts as light of the same brightness in
+// the cell and around it.
+const BROAD_LIGHT_NEAR_EV: f32 = 0.6;
+const BROAD_LIGHT_WIDE_EV: f32 = 1.0;
 
-// Each cell's sum in stops (x) and sample count (y).
-@group(0) @binding(141) var<storage, read_write> surroundings_cells: array<vec2<f32>>;
-// The mean in stops (x) and the share of a difference from it that counts (y).
-@group(0) @binding(142) var surroundings_out: texture_storage_2d<rgba16float, write>;
+// Each brightness's sum in stops (x) and sample count (y), cell after cell.
+@group(0) @binding(141) var<storage, read_write> broad_light_cells: array<vec2<f32>>;
+// The mean of the cell (xy) and of the cells around it (zw) for a pixel of the
+// layer's brightness: the weighted sum of the stops above that brightness, and the
+// sum of the weights, which readers interpolate before they divide.
+@group(0) @binding(142) var broad_light_out: texture_storage_3d<rgba16float, write>;
 
-@compute @workgroup_size(8, 8, 1)
-fn accumulate_surroundings(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
-    let gid = Common::dispatch_id(dispatch_gid);
-    let grid = Common::surroundings_grid();
-    if gid.x >= grid.x || gid.y >= grid.y { return; }
-    let samples = tile_cell_samples(gid.xy, grid);
-    var sum = vec2<f32>(0.0);
-    for (var y = samples.first.y; y < samples.end.y; y = y + samples.step.y) {
-        for (var x = samples.first.x; x < samples.end.x; x = x + samples.step.x) {
-            sum = sum + vec2<f32>(tone_ev_at(vec2<i32>(x, y) - Common::tile_origin()), 1.0);
-        }
-    }
-    // Tiles are dispatched one after another, so each cell has one writer.
-    surroundings_cells[gid.y * Common::SURROUNDINGS_GRID_LONG + gid.x] += sum;
+fn broad_light_cell(cell: vec2<u32>) -> u32 {
+    return (cell.y * Common::BROAD_LIGHT_GRID_LONG + cell.x) * Common::BROAD_LIGHT_BINS;
 }
 
 @compute @workgroup_size(8, 8, 1)
-fn resolve_surroundings(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+fn accumulate_broad_light(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     let gid = Common::dispatch_id(dispatch_gid);
-    let grid = Common::surroundings_grid();
+    let grid = Common::broad_light_grid();
     if gid.x >= grid.x || gid.y >= grid.y { return; }
-    let cell = vec2<i32>(gid.xy);
-    // Weighted sums of the cells' means and squared means, and the weights.
-    var sums = vec3<f32>(0.0);
-    for (var dy = -SURROUNDINGS_REACH; dy <= SURROUNDINGS_REACH; dy = dy + 1) {
-        for (var dx = -SURROUNDINGS_REACH; dx <= SURROUNDINGS_REACH; dx = dx + 1) {
-            let tap = cell + vec2<i32>(dx, dy);
-            if any(tap < vec2<i32>(0)) || any(tap >= vec2<i32>(grid)) { continue; }
-            let data = surroundings_cells[u32(tap.y) * Common::SURROUNDINGS_GRID_LONG + u32(tap.x)];
-            if data.y <= 0.0 { continue; }
-            let mean = data.x / data.y;
-            let distance = f32(dx * dx + dy * dy) / (SURROUNDINGS_SIGMA * SURROUNDINGS_SIGMA);
-            sums = sums + exp(-0.5 * distance) * vec3<f32>(mean, mean * mean, 1.0);
+    let samples = tile_cell_samples(gid.xy, grid);
+    if any(samples.end <= samples.first) { return; }
+    var sums: array<vec2<f32>, Common::BROAD_LIGHT_BINS>;
+    for (var y = samples.first.y; y < samples.end.y; y = y + samples.step.y) {
+        for (var x = samples.first.x; x < samples.end.x; x = x + samples.step.x) {
+            let ev = tone_ev_at(vec2<i32>(x, y) - Common::tile_origin());
+            let share = (ev - ToneCommon::TONE_EV_MIN) / ToneCommon::TONE_EV_RANGE;
+            let bin = min(u32(share * f32(Common::BROAD_LIGHT_BINS)), Common::BROAD_LIGHT_BINS - 1u);
+            sums[bin] = sums[bin] + vec2<f32>(ev, 1.0);
         }
     }
-    let mean = sums.x / max(sums.z, 1e-6);
-    let variance = max(sums.y / max(sums.z, 1e-6) - mean * mean, 0.0);
-    let share = SURROUNDINGS_EPSILON / (variance + SURROUNDINGS_EPSILON);
-    textureStore(surroundings_out, cell, vec4<f32>(mean, share, 0.0, 1.0));
+    // Tiles are dispatched one after another, so each cell has one writer.
+    let first = broad_light_cell(gid.xy);
+    for (var bin = 0u; bin < Common::BROAD_LIGHT_BINS; bin = bin + 1u) {
+        broad_light_cells[first + bin] += sums[bin];
+    }
+}
+
+// A brightness's part in a mean around `ev`: its samples' stops above `ev`,
+// weighted, and their weight.
+fn broad_light_weighted(sample: vec2<f32>, ev: f32, sigma: f32) -> vec2<f32> {
+    if sample.y <= 0.0 { return vec2<f32>(0.0); }
+    let above = sample.x / sample.y - ev;
+    return sample.y * exp(-0.5 * above * above / (sigma * sigma)) * vec2<f32>(above, 1.0);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn resolve_broad_light(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
+    let grid = Common::broad_light_grid();
+    if gid.x >= grid.x || gid.y >= grid.y { return; }
+    let cell = vec2<i32>(gid.xy);
+
+    // The histogram of the cells around this one.
+    var around: array<vec2<f32>, Common::BROAD_LIGHT_BINS>;
+    var around_count = 0.0;
+    for (var dy = -BROAD_LIGHT_REACH; dy <= BROAD_LIGHT_REACH; dy = dy + 1) {
+        for (var dx = -BROAD_LIGHT_REACH; dx <= BROAD_LIGHT_REACH; dx = dx + 1) {
+            let tap = cell + vec2<i32>(dx, dy);
+            if any(tap < vec2<i32>(0)) || any(tap >= vec2<i32>(grid)) { continue; }
+            let distance = f32(dx * dx + dy * dy) / (BROAD_LIGHT_SIGMA * BROAD_LIGHT_SIGMA);
+            let weight = exp(-0.5 * distance);
+            let first = broad_light_cell(vec2<u32>(tap));
+            for (var bin = 0u; bin < Common::BROAD_LIGHT_BINS; bin = bin + 1u) {
+                let sample = weight * broad_light_cells[first + bin];
+                around[bin] = around[bin] + sample;
+                around_count = around_count + sample.y;
+            }
+        }
+    }
+
+    let first = broad_light_cell(gid.xy);
+    var count = 0.0;
+    for (var bin = 0u; bin < Common::BROAD_LIGHT_BINS; bin = bin + 1u) {
+        count = count + broad_light_cells[first + bin].y;
+    }
+    for (var layer = 0u; layer < Common::BROAD_LIGHT_BINS; layer = layer + 1u) {
+        let ev = ToneCommon::TONE_EV_MIN + (f32(layer) + 0.5)
+            * (ToneCommon::TONE_EV_RANGE / f32(Common::BROAD_LIGHT_BINS));
+        var near = vec2<f32>(0.0);
+        var wide = vec2<f32>(0.0);
+        for (var bin = 0u; bin < Common::BROAD_LIGHT_BINS; bin = bin + 1u) {
+            near = near
+                + broad_light_weighted(broad_light_cells[first + bin], ev, BROAD_LIGHT_NEAR_EV);
+            wide = wide + broad_light_weighted(around[bin], ev, BROAD_LIGHT_WIDE_EV);
+        }
+        let means = vec4<f32>(near / max(count, 1.0), wide / max(around_count, 1e-6));
+        textureStore(broad_light_out, vec3<i32>(cell, i32(layer)), means);
+    }
 }

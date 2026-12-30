@@ -74,8 +74,8 @@ use work::{
 use builder::*;
 pub use clipping::{PreviewClippingGpu, PreviewClippingProgram};
 use effect_inputs::{
-    EffectInputs, FullImageMap, InputBindingSources, InputBoundPass, HAZE_PASSES,
-    SCENE_EMISSION_PASSES, SURROUNDINGS_PASSES,
+    EffectInputs, FullImageMap, InputBindingSources, InputBoundPass, BROAD_LIGHT_PASSES,
+    HAZE_PASSES, SCENE_EMISSION_PASSES,
 };
 use effect_programs::{EffectModules, EffectPrograms, EffectSet, Readiness};
 pub(crate) use geometry_resample::{

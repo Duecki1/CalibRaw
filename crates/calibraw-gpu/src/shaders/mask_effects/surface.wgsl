@@ -15,6 +15,8 @@
 //     photo is, and its transition is wider;
 //   - the gains are smoothed once for all sizes instead of size by size, and
 //     limited, and fade out in the darkest shadows;
+//   - Glow is one size from a bilateral grid instead of the wider half of the
+//     paper's sizes, so that strong outlines keep no halo of it;
 //   - Pores & Lines and Blotches scale the light, which keeps its colour, where
 //     the paper changes Lab's L alone.
 //
@@ -28,10 +30,9 @@
 //   z: the strong bright detail so far;
 //   w: the strong dark detail so far.
 //
-// Glow is wider than the cascade and an export tile's halo. It is the
-// difference of the tone guide, the photo blurred up to its edges, from a map of
-// the whole photo's surroundings (tone_analysis.wgsl), both measured on the photo
-// before its exposure.
+// Glow continues the split where the cascade ends, in one size wider than an
+// export tile's halo. It comes from a map of the whole photo before its exposure
+// (tone_analysis.wgsl), read at the pixel's brightness in the tone guide.
 //
 // Everything is read at `detail_pyramid_tap_pos`, so the halo that an export
 // tile has beyond the photo holds the edge pixels' result, as the preview's
@@ -63,8 +64,9 @@ const SURFACE_GAIN_MAX_STEP: i32 = 3;
 // at 100: as much change as the authors' published photos of objects have at the
 // strength where the paper's viewers were split between natural and unnatural
 // (Table I, whose strengths count the steps of section 4.1). Photos of faces
-// have that much at 44 to 50, and at about 90 for Glow.
-const SURFACE_GAINS: vec4<f32> = vec4<f32>(2.3, 4.0, 2.2, 3.4);
+// have that much at 44 to 50. For Glow the limit was the strongest change the
+// viewers were shown, on faces the one before it, at 85.
+const SURFACE_GAINS: vec4<f32> = vec4<f32>(2.3, 2.0, 2.2, 3.4);
 // Most stops a control adds, which keeps a glint that already stands several
 // stops above its surroundings from gaining several times as many.
 const SURFACE_MAX_GAIN_EV: f32 = 2.5;
@@ -79,9 +81,13 @@ const SURFACE_FULL_GAIN_EV: f32 = -4.0;
 // about the saturation of the paper's results, which hold Lab's a and b.
 const SURFACE_NEUTRAL_SHINE: f32 = 1.0 / 3.0;
 
-// The photo's surroundings: their mean in stops (x) and the share of a
-// difference from it that counts (y).
-@group(0) @binding(143) var surroundings_tex: texture_2d<f32>;
+// Share of light as bright as a pixel's below which its mean fades to the pixel's
+// own, as the few samples taken of each cell may have missed it.
+const SURFACE_LEAST_BROAD_LIGHT: f32 = 1e-4;
+
+// The mean light in and around each cell of the photo by brightness
+// (`broad_light_out` in tone_analysis.wgsl).
+@group(0) @binding(143) var broad_light_tex: texture_3d<f32>;
 
 // Target variance in pixels² of a base of `sigma` pixels per reference scale.
 fn surface_variance(sigma: f32) -> f32 {
@@ -222,32 +228,44 @@ fn surface_detail(pos: vec2<i32>) -> vec3<f32> {
     return vec3<f32>(strong, detail.x + detail.y - strong.x - strong.y);
 }
 
-// The broad light at `pos`: how many stops it is brighter than its surroundings.
+// The broad light at `pos`: how many stops the light around it is brighter than
+// that of its wider surroundings.
 fn surface_glow(pos: vec2<i32>) -> f32 {
-    let grid = vec2<f32>(Common::surroundings_grid());
+    let grid = vec2<f32>(Common::broad_light_grid());
     let cell = clamp(full_image_uv(pos) * grid, vec2<f32>(0.5), grid - vec2<f32>(0.5));
-    let surroundings = textureSampleLevel(
-        surroundings_tex,
-        SceneAdjustments::local_mask_sampler,
-        cell / f32(Common::SURROUNDINGS_GRID_LONG),
-        0.0,
-    ).xy;
     let guide_ev = Tonemap::sample_tone_guide_ev(pos) - Tonemap::adaptive_tone_user_exposure_ev();
-    return max(guide_ev - surroundings.x, 0.0) * surroundings.y;
+    let layer = (guide_ev - ToneCommon::TONE_EV_MIN) / ToneCommon::TONE_EV_RANGE;
+    let means = textureSampleLevel(
+        broad_light_tex,
+        SceneAdjustments::local_mask_sampler,
+        vec3<f32>(cell / f32(Common::BROAD_LIGHT_GRID_LONG), layer),
+        0.0,
+    );
+    let above = means.xz / (means.yw + vec2<f32>(SURFACE_LEAST_BROAD_LIGHT));
+    return max(above.x - above.y, 0.0);
 }
 
-// The change in stops that `amounts` make to `parts`: each at -1 removes its
-// part, and at 1 adds `gains` times it.
-fn surface_change(amounts: vec4<f32>, parts: vec4<f32>, gains: vec4<f32>) -> vec4<f32> {
-    let added = SURFACE_MAX_GAIN_EV * tanh(amounts * gains * parts / SURFACE_MAX_GAIN_EV);
+// The change in stops that `amounts` make to `parts` of a pixel of luminance
+// `luma`: each at -1 removes its part, and at 1 adds `gains` times it. Glow adds
+// no light above diffuse white, so that light walls and clothes keep their colour,
+// while a highlight that Shine raises may be brighter.
+fn surface_change(
+    amounts: vec4<f32>,
+    parts: vec4<f32>,
+    gains: vec4<f32>,
+    luma: f32,
+) -> vec4<f32> {
+    var limits = vec4<f32>(SURFACE_MAX_GAIN_EV);
+    limits.y = clamp(-log2(luma), 1e-3, SURFACE_MAX_GAIN_EV);
+    let added = limits * tanh(amounts * gains * parts / limits);
     return select(added, amounts * parts, amounts <= vec4<f32>(0.0));
 }
 
-// Changes the luminance of `rgb` by `shine_ev` stops of partly neutral light.
-fn surface_shine(rgb: vec3<f32>, shine_ev: f32) -> vec3<f32> {
+// Changes the luminance of `rgb` by `light_ev` stops of partly neutral light.
+fn surface_light(rgb: vec3<f32>, light_ev: f32) -> vec3<f32> {
     let luma = Common::safe_luma(rgb);
-    let scaled = rgb * exp2(shine_ev);
-    let light = luma * (exp2(shine_ev) - 1.0);
+    let scaled = rgb * exp2(light_ev);
+    let light = luma * (exp2(light_ev) - 1.0);
     // Taking more than half of the smallest channel would leave a colour far
     // stronger than the surface's.
     let removable = 0.5 * max(min(scaled.r, min(scaled.g, scaled.b)), 0.0);
@@ -284,20 +302,21 @@ fn apply_surface_node(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     var rgb = SceneAdjustments::adjustment_base_at(pos);
     let amounts = surface_amounts(pos);
     if any(amounts != vec4<f32>(0.0)) {
-        // The cascade and the surroundings are built only for the controls set.
+        // The cascade and the broad light are built only for the controls set.
         var parts = vec4<f32>(0.0);
         if amounts.y != 0.0 { parts.y = surface_glow(pos); }
         if any(amounts.xzw != vec3<f32>(0.0)) {
             let detail = surface_detail(pos);
             parts = vec4<f32>(detail.x, parts.y, detail.yz);
         }
+        let luma = Common::safe_luma(rgb);
         let gains = SURFACE_GAINS * smoothstep(
             SURFACE_DARKEST_GAIN_EV,
             SURFACE_FULL_GAIN_EV,
-            Common::log_luminance(rgb) - log2(ToneCommon::SCENE_MIDDLE_GREY),
+            log2(luma / ToneCommon::SCENE_MIDDLE_GREY),
         );
-        let change = surface_change(amounts, parts, gains);
-        rgb = surface_shine(rgb * exp2(change.z + change.w), change.x + change.y);
+        let change = surface_change(amounts, parts, gains, luma);
+        rgb = surface_light(rgb * exp2(change.z + change.w), change.x + change.y);
     }
     textureStore(
         SceneAdjustments::local_effects_out,

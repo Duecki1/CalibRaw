@@ -191,10 +191,10 @@ pub(in crate::pipeline::gpu) struct StageIndices {
     /// the scene effects and the blurs but come last so that adding them kept
     /// earlier positions.
     pub(in crate::pipeline::gpu) surface_start_index: usize,
-    /// Accumulation into the surroundings grid, which runs with the tone stage,
+    /// Accumulation into the broad light grid, which runs with the tone stage,
     /// then its resolve. They come last so that adding them kept earlier
     /// positions.
-    pub(in crate::pipeline::gpu) surroundings_pass_index: usize,
+    pub(in crate::pipeline::gpu) broad_light_pass_index: usize,
     pub(in crate::pipeline::gpu) pass_count: usize,
 }
 
@@ -259,7 +259,7 @@ impl StageIndices {
         let capture_deconvolution_start_index = take(CAPTURE_DECONVOLUTION_ENTRIES.len());
         let mask_denoise_start_index = take(MASK_DENOISE_ENTRIES.len());
         let surface_start_index = take(DETAIL_PYRAMID_LEVELS + 1);
-        let surroundings_pass_index = take(SURROUNDINGS_PASSES);
+        let broad_light_pass_index = take(BROAD_LIGHT_PASSES);
         let pass_count = next;
         Self {
             highlight_pass_index,
@@ -307,7 +307,7 @@ impl StageIndices {
             capture_deconvolution_start_index,
             mask_denoise_start_index,
             surface_start_index,
-            surroundings_pass_index,
+            broad_light_pass_index,
             pass_count,
         }
     }
@@ -329,10 +329,10 @@ impl StageIndices {
                 accumulate: self.contour_accumulate_pass_index,
                 resolve: self.scene_emission_pass_index..self.scene_emission_pass_index,
             },
-            FullImageMap::Surroundings => FullImageMapPasses {
-                accumulate: self.surroundings_pass_index,
-                resolve: self.surroundings_pass_index + 1
-                    ..self.surroundings_pass_index + SURROUNDINGS_PASSES,
+            FullImageMap::BroadLight => FullImageMapPasses {
+                accumulate: self.broad_light_pass_index,
+                resolve: self.broad_light_pass_index + 1
+                    ..self.broad_light_pass_index + BROAD_LIGHT_PASSES,
             },
         }
     }
@@ -1035,19 +1035,19 @@ pub(in crate::pipeline::gpu) fn assemble_passes(
         image_workgroups,
     ));
 
-    ensure_planned(&passes, indices.surroundings_pass_index, "surroundings")?;
-    for (index, entry) in ["accumulate_surroundings", "resolve_surroundings"]
+    ensure_planned(&passes, indices.broad_light_pass_index, "broad light")?;
+    for (index, entry) in ["accumulate_broad_light", "resolve_broad_light"]
         .into_iter()
         .enumerate()
     {
         passes.push(assembler.make_pass(
             shaders.tone_analysis_module.as_ref(),
             entry,
-            &layouts.bgl_surroundings[index],
-            InputBoundPass::Surroundings(index),
+            &layouts.bgl_broad_light[index],
+            InputBoundPass::BroadLight(index),
             [
-                SURROUNDINGS_GRID_LONG.div_ceil(WORKGROUP_EDGE),
-                SURROUNDINGS_GRID_LONG.div_ceil(WORKGROUP_EDGE),
+                BROAD_LIGHT_GRID_LONG.div_ceil(WORKGROUP_EDGE),
+                BROAD_LIGHT_GRID_LONG.div_ceil(WORKGROUP_EDGE),
                 1,
             ],
         ));

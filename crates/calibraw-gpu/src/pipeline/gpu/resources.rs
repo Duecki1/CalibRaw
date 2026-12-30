@@ -14,10 +14,12 @@ pub(super) const IMAGE_LIGHT_BANDS: u32 = 16;
 pub(super) const IMAGE_LIGHT_CELL_BYTES: u64 = IMAGE_LIGHT_BANDS as u64 * 16;
 pub(super) const IMAGE_LIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
-/// Surroundings (tone_analysis.wgsl): grid cells along the full image's longer
-/// edge. The texture and the cell buffer are sized for a square grid.
-pub(super) const SURROUNDINGS_GRID_LONG: u32 = 32;
-pub(super) const SURROUNDINGS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Broad light (tone_analysis.wgsl): grid cells along the full image's longer
+/// edge, and the brightnesses each is split into. The texture and the cell
+/// buffer are sized for a square grid.
+pub(super) const BROAD_LIGHT_GRID_LONG: u32 = 32;
+pub(super) const BROAD_LIGHT_BINS: u32 = 56;
+pub(super) const BROAD_LIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// Contours (tone_analysis.wgsl, `ContourCell` in common.wgsl): grid cells
 /// along the full image's longer edge and the bins each cell counts. The cell
@@ -68,9 +70,10 @@ pub(super) const fn image_light_cells_bytes(edge: u32) -> u64 {
     edge as u64 * edge as u64 * IMAGE_LIGHT_CELL_BYTES
 }
 
-/// Bytes of a surroundings grid of `edge` × `edge` cells: a sum and a count.
-pub(super) const fn surroundings_cells_bytes(edge: u32) -> u64 {
-    edge as u64 * edge as u64 * 8
+/// Bytes of a broad light grid of `edge` × `edge` cells with `bins` brightnesses:
+/// a sum and a count for each.
+pub(super) const fn broad_light_cells_bytes(edge: u32, bins: u32) -> u64 {
+    edge as u64 * edge as u64 * bins as u64 * 8
 }
 
 /// Bytes of a contour grid of `edge` × `edge` cells.
@@ -576,20 +579,23 @@ pub(super) fn build_gpu_resource_plan(input: GpuResourcePlanInput) -> Result<Gpu
     );
     push_entry(
         &mut entries,
-        "surroundings grid buffer",
+        "broad light grid buffer",
         GpuResourceResidency::OnDemand,
-        aligned_buffer_bytes(surroundings_cells_bytes(SURROUNDINGS_GRID_LONG))?,
+        aligned_buffer_bytes(broad_light_cells_bytes(
+            BROAD_LIGHT_GRID_LONG,
+            BROAD_LIGHT_BINS,
+        ))?,
     );
     push_entry(
         &mut entries,
-        "surroundings texture",
+        "broad light texture",
         GpuResourceResidency::OnDemand,
         texture_allocation_bytes(
-            SURROUNDINGS_GRID_LONG,
-            SURROUNDINGS_GRID_LONG,
+            BROAD_LIGHT_GRID_LONG,
+            BROAD_LIGHT_GRID_LONG,
+            BROAD_LIGHT_BINS,
             1,
-            1,
-            SURROUNDINGS_FORMAT,
+            BROAD_LIGHT_FORMAT,
         )?,
     );
     push_entry(
@@ -1594,6 +1600,23 @@ pub(super) fn storage_texture_entry(
     }
 }
 
+/// A 3D texture that a shader only writes.
+pub(super) fn storage_texture_3d_entry(
+    binding: u32,
+    format: wgpu::TextureFormat,
+) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::StorageTexture {
+            access: wgpu::StorageTextureAccess::WriteOnly,
+            format,
+            view_dimension: wgpu::TextureViewDimension::D3,
+        },
+        count: None,
+    }
+}
+
 pub(super) fn validate_raw(raw: &LoadedRaw) -> Result<()> {
     let pixels = crate::pipeline::raw_loader::validate_raw_dimensions(raw.width, raw.height)?;
     if let Some(binned) = &raw.binned_sensor {
@@ -1770,13 +1793,13 @@ pub(super) fn texture_entry(
     }
 }
 
-/// An unfiltered 3D float texture, read with `textureLoad`.
-pub(super) fn texture_3d_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+/// A 3D float texture; one that is not `filterable` is read with `textureLoad`.
+pub(super) fn texture_3d_entry(binding: u32, filterable: bool) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::COMPUTE,
         ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            sample_type: wgpu::TextureSampleType::Float { filterable },
             view_dimension: wgpu::TextureViewDimension::D3,
             multisampled: false,
         },

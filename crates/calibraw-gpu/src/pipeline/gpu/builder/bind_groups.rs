@@ -866,7 +866,7 @@ pub(in crate::pipeline::gpu) fn input_binding_sources(
         ],
         haze_layouts: layouts.bgl_haze.clone(),
         contour_layout: layouts.bgl_contour_accumulate.clone(),
-        surroundings_layouts: layouts.bgl_surroundings.clone(),
+        broad_light_layouts: layouts.bgl_broad_light.clone(),
         surface_layout: layouts.bgl_surface.clone(),
         scene_emission_layouts: layouts.bgl_scene_emission.clone(),
         scene_bake_accumulation_layout: layouts.bgl_scene_bake_accumulation.clone(),
