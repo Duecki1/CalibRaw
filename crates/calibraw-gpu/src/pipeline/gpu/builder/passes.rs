@@ -401,7 +401,11 @@ impl PassAssembler<'_> {
                 layouts,
                 work: match PassWork::for_entry(self.device, entry) {
                     // Pixels outside the masks return early.
-                    work if MASK_DENOISE_ENTRIES.contains(&entry) => work.uneven(),
+                    work if MASK_DENOISE_ENTRIES.contains(&entry)
+                        || entry == "apply_surface_node" =>
+                    {
+                        work.uneven()
+                    }
                     work => work,
                 },
                 entry: entry.to_owned(),
