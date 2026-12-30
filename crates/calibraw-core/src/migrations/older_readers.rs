@@ -120,6 +120,9 @@ pub(crate) const V17_SCHEMA_VERSION: u32 = 17;
 /// Last schema without the Surface effect, and the oldest whose Camera match
 /// can be fitted to an image the user chose.
 pub(crate) const V18_SCHEMA_VERSION: u32 = 18;
+/// Written by builds with changes that are not merged here, which this one
+/// would drop, so no reader accepts it.
+pub(crate) const RESERVED_SCHEMA_VERSION: u32 = 19;
 /// The oldest schema with the Surface effect.
 const V20_SCHEMA_VERSION: u32 = 20;
 

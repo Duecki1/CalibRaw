@@ -344,7 +344,8 @@ pub fn decode_sidecar_metadata(bytes: &[u8]) -> Result<SidecarMetadata, SidecarE
     let header: MetadataHeader =
         serde_json::from_slice(bytes).map_err(|error| SidecarError::Invalid(error.to_string()))?;
     let readable = (crate::migrations::older_readers::V1_SCHEMA_VERSION..=SIDECAR_SCHEMA_VERSION)
-        .contains(&header.schema_version);
+        .contains(&header.schema_version)
+        && header.schema_version != crate::migrations::older_readers::RESERVED_SCHEMA_VERSION;
     if header.format != SIDECAR_FORMAT || !readable {
         return Err(SidecarError::Unsupported(
             "unsupported review sidecar".to_owned(),

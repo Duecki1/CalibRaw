@@ -69,7 +69,7 @@ pub use virtual_copy::{
 // Schema 16 adds the scale of Depth Range masks (`migrations::depth_range_scale`).
 // Schema 17 adds the snapshots (`snapshots`).
 // Schema 18 adds the image a Camera match look is fitted to in place of the embedded preview.
-// Schema 19 is reserved: builds with changes that are not merged here wrote it.
+// Schema 19 is reserved (`migrations::older_readers::RESERVED_SCHEMA_VERSION`).
 // Schema 20 adds the Surface effect.
 // A sidecar uses the oldest schema that holds its edits, and at least 17 with snapshots
 // (`migrations::older_readers`).
