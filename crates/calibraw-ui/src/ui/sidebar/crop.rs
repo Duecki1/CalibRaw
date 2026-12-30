@@ -2,6 +2,7 @@ use super::*;
 use crate::app::{AutoGeometry, CropOverlay, CropTool, ShortcutAction};
 use crate::i18n::tr;
 use crate::pipeline::{CropAspectRatio, GeometryTransform, PerspectiveCorrection};
+use crate::ui::photo_details::pixel_size;
 use egui_phosphor::bold;
 use moduwu_design::MenuItem;
 
@@ -312,7 +313,7 @@ impl Sidebar {
     fn show_aspect_heading(ui: &mut Ui, app: &CalibRawApp) {
         let size = app.source_dimensions().map(|(width, height)| {
             let (width, height) = app.develop.geometry.crop_pixel_dimensions(width, height);
-            super::export::pixel_size(width, height)
+            pixel_size(width, height)
         });
         let height = moduwu_design::section_heading_height(moduwu_design::Metrics::of(ui.ctx()));
         ui.allocate_ui_with_layout(

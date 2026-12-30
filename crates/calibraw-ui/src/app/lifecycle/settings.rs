@@ -565,9 +565,9 @@ impl CalibRawApp {
         }
     }
 
-    /// Shows the library's active photo in Focus view.
-    pub(crate) fn open_focus_view(&mut self) {
-        self.library.open_focus_view(&self.egui_ctx);
+    /// Shows the library's active photo in Quick preview.
+    pub(crate) fn open_quick_preview(&mut self) {
+        self.library.open_quick_preview(&self.egui_ctx);
     }
 
     pub(crate) fn set_library_sort_order(

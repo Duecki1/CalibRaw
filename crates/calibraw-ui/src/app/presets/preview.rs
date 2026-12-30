@@ -1,4 +1,4 @@
-//! Quick preview of a preset while the pointer rests on it in the Presets
+//! Hover preview of a preset while the pointer rests on it in the Presets
 //! panel. Only the Develop preview reads it, through the projection in
 //! `preview_visibility`; saved edits, history and export never contain it.
 use super::*;

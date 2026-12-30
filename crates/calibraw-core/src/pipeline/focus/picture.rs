@@ -1,9 +1,11 @@
-//! The camera's picture of a photo, as Focus crops and Focus view show it.
+//! The camera's picture of a photo, as Focus crops and Quick preview show it.
 
 use super::sharpness::LumaPlane;
 use super::{FocusAnalysis, SharpEdges, SharpnessMap};
 use crate::pipeline::exif_metadata::ExifSummary;
-use crate::pipeline::raw_loader::{load_camera_picture, PreviewLimits, RawThumbnail};
+use crate::pipeline::raw_loader::{
+    load_camera_picture, CaptureMetadata, PreviewLimits, RawDisplayMetadata, RawThumbnail,
+};
 use anyhow::Result;
 use image::RgbImage;
 use rayon::prelude::*;
@@ -22,10 +24,14 @@ const MIN_PICTURE_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_PICTURE_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// The photo as its file shows it, before edits: upright 8-bit sRGB at the
-/// largest size the file holds, with what is known of its focus.
+/// largest size the file holds, with what is known of its focus and what else
+/// the EXIF read for it says.
 pub struct FocusPicture {
     image: RgbImage,
     analysis: FocusAnalysis,
+    settings: RawDisplayMetadata,
+    capture: CaptureMetadata,
+    focus_distance: f32,
 }
 
 impl FocusPicture {
@@ -43,10 +49,9 @@ impl FocusPicture {
         let shown_dimensions = picture.shown_dimensions();
         let image = picture.image;
         let map = SharpnessMap::measure(&luma_of(&image));
-        let area = crate::serialized_reads::run(|| {
-            let point = ExifSummary::read_or_default(path).capture.focus?;
-            point.upright(shown_dimensions)
-        });
+        let exif = crate::serialized_reads::run(|| ExifSummary::read_or_default(path));
+        let point = exif.capture.focus;
+        let area = point.and_then(|point| point.upright(shown_dimensions));
         Ok(Self {
             image,
             analysis: FocusAnalysis {
@@ -54,6 +59,9 @@ impl FocusPicture {
                 area,
                 judgeable,
             },
+            settings: exif.display_metadata(shown_dimensions),
+            capture: exif.capture,
+            focus_distance: exif.focus_distance,
         })
     }
 
@@ -63,6 +71,23 @@ impl FocusPicture {
 
     pub fn analysis(&self) -> &FocusAnalysis {
         &self.analysis
+    }
+
+    /// The settings in the file's EXIF, wherever in the file it is. What only a
+    /// RAW decoder finds, as in a maker note, is missing here and in
+    /// [`Self::capture`].
+    pub fn settings(&self) -> &RawDisplayMetadata {
+        &self.settings
+    }
+
+    /// What else the file's EXIF says of the capture.
+    pub fn capture(&self) -> &CaptureMetadata {
+        &self.capture
+    }
+
+    /// The distance to the subject in metres; 0 when the file has none.
+    pub fn focus_distance(&self) -> f32 {
+        self.focus_distance
     }
 
     /// Its sharp edges for drawing over it, in sizes up to `maximum_edge`

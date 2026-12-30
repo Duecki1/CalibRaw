@@ -1,5 +1,5 @@
 //! Focus in the library: Focus crops, which show each photo of the grid at
-//! 100% where the camera focused, Focus view ([`view`]) and the comparison of the
+//! 100% where the camera focused, Quick preview ([`view`]) and the comparison of the
 //! frames of a burst ([`bursts`]).
 //!
 //! What is known of a photo's focus is read on workers of their own
@@ -17,7 +17,7 @@ mod view;
 mod workers;
 
 pub(super) use bursts::{paint_verdict_badge, FocusVerdict, SOFT_ICON};
-pub(super) use view::show_focus_view;
+pub(super) use view::show_quick_preview;
 use workers::WantedWorkers;
 
 /// Stands for the focus in menus, buttons and badges.
@@ -123,7 +123,7 @@ pub(super) struct LibraryFocus {
     shown: Vec<usize>,
     preloaded: Vec<usize>,
     bursts: bursts::BurstComparison,
-    view: Option<view::FocusView>,
+    view: Option<view::QuickPreview>,
     /// The first photo in the grid's view while the active one is out of it.
     first_in_grid: Option<LibraryAssetId>,
 }
@@ -238,12 +238,12 @@ impl LibraryState {
         !entry.focus.is_settled() && !self.hides_raw_companion(&entry.asset.id)
     }
 
-    /// Whether Focus view still reads a photo it shows or is about to.
-    pub(crate) fn focus_view_reading(&self) -> bool {
+    /// Whether Quick preview still reads a photo it shows or is about to.
+    pub(crate) fn quick_preview_reading(&self) -> bool {
         self.focus
             .view
             .as_ref()
-            .is_some_and(view::FocusView::is_reading)
+            .is_some_and(view::QuickPreview::is_reading)
     }
 
     /// How far the folder has been read for the photos' focus; `None` while it
@@ -364,8 +364,8 @@ impl LibraryState {
         if self.focus.crops.is_none() {
             self.start_focus_workers(context);
         }
-        // Focus view's photos go before the folder, as do the previews.
-        if !self.focus_view_reading()
+        // Quick preview's photos go before the folder, as do the previews.
+        if !self.quick_preview_reading()
             && !self.scanning
             && self.catalog_ready
             && self.thumbnail_progress.is_complete()
@@ -469,7 +469,7 @@ impl LibraryState {
 /// Why a photo's focus cannot be shown or judged, if it cannot.
 fn focus_problem(analysis: &FocusAnalysis) -> Option<&'static str> {
     if !analysis.judgeable {
-        Some(tr("Preview too small to judge focus"))
+        Some(tr("Embedded preview too small to judge focus"))
     } else if analysis.area.is_none() {
         Some(tr("No focus point recorded"))
     } else {

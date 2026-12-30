@@ -64,7 +64,7 @@ use deferred_metadata::*;
 use dialogs::*;
 use export::*;
 use filter::*;
-use focus::{paint_verdict_badge, show_focus_view, EntryFocus, LibraryFocus, FOCUS_ICON};
+use focus::{paint_verdict_badge, show_quick_preview, EntryFocus, LibraryFocus, FOCUS_ICON};
 use folders::catalog::*;
 use folders::files::*;
 use keys::*;
@@ -397,8 +397,8 @@ pub(crate) struct LibraryAssetMetadata {
     pub(crate) bytes: u64,
     pub(crate) dimensions_hint: Option<[u32; 2]>,
     /// Capture settings, zero until they have been read or when the file does
-    /// not record them. The media library filters by them but does not show
-    /// them ([`LibraryAsset::shows_capture_settings`]).
+    /// not record them. The media library filters by them and shows them in
+    /// Quick preview, not in its grid ([`LibraryAsset::shows_capture_settings`]).
     pub(crate) iso_speed: f32,
     pub(crate) shutter_seconds: f32,
     pub(crate) focal_length: f32,
@@ -490,9 +490,9 @@ impl LibraryAsset {
         }
     }
 
-    /// Whether the library shows the photo's capture settings and sorts it by
-    /// the date it was taken. Media-library photos show none and stay on their
-    /// file date.
+    /// Whether the grid shows the photo's capture settings and sorts it by the
+    /// date it was taken. Media-library photos show none there and stay on
+    /// their file date.
     fn shows_capture_settings(&self) -> bool {
         match self.locator {
             SidecarTarget::Desktop(_) => true,
@@ -1110,7 +1110,7 @@ pub(crate) struct LibraryState {
     thumbnail_progress: ThumbnailBackgroundProgress,
     /// Renders the saved edits of photos whose thumbnail does not show them.
     developed: DevelopedRenders,
-    /// Focus crops, Focus view and the comparison of bursts.
+    /// Focus crops, Quick preview and the comparison of bursts.
     focus: LibraryFocus,
     /// The editor's GPU device for those renders, once the app has one.
     saved_edits_gpu: Option<crate::app::SavedEditsGpu>,

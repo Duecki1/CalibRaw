@@ -505,7 +505,7 @@ impl LibraryState {
         self.entries.clear();
         self.entry_indices.clear();
         self.reset_selection();
-        self.close_focus_view();
+        self.close_quick_preview();
         self.catalog_ready = false;
     }
 

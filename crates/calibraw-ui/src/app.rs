@@ -301,13 +301,13 @@ impl CalibRawApp {
     }
 
     /// Whether the app consumes system back presses: outside the library, or
-    /// while a tutorial shows or the library is selecting or has Focus view or
+    /// while a tutorial shows or the library is selecting or has Quick preview or
     /// an open folder sidebar to dismiss.
     pub(crate) fn handles_back_navigation(&self) -> bool {
         self.ui.active_tab != AppTab::Library
             || self.ui.guide.tour_open()
             || self.library.is_selecting()
-            || self.library.focus_view_open()
+            || self.library.quick_preview_open()
             || self.folders_page_open()
             || self.library.transient_dialog_open()
             || self.adjusting_photos()

@@ -19,8 +19,8 @@ pub(super) enum GridKey {
     SelectAll,
     /// Shows or hides Focus crops.
     FocusCrops,
-    /// Opens the active photo in Focus view.
-    FocusView,
+    /// Opens the active photo in Quick preview.
+    QuickPreview,
     Review(ReviewKey),
     Photo(PhotoKey),
 }
@@ -50,7 +50,7 @@ const MOVES: [(egui::Key, GridStep); 8] = [
 const PHOTO_SHORTCUTS: [(ShortcutAction, GridKey); 8] = [
     (ShortcutAction::SelectAll, GridKey::SelectAll),
     (ShortcutAction::FocusCrops, GridKey::FocusCrops),
-    (ShortcutAction::FocusView, GridKey::FocusView),
+    (ShortcutAction::QuickPreview, GridKey::QuickPreview),
     (
         ShortcutAction::CopyAdjustments,
         GridKey::Photo(PhotoKey::CopyAdjustments),
@@ -167,7 +167,7 @@ pub(super) fn apply_grid_key(
             view.focus_crops = !view.focus_crops;
             app.set_library_view(view);
         }
-        GridKey::FocusView => app.open_focus_view(),
+        GridKey::QuickPreview => app.open_quick_preview(),
         GridKey::Review(key) => {
             let position = app
                 .library

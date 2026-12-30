@@ -172,7 +172,7 @@ pub(crate) enum ShortcutAction {
     BrushMoreFeather,
     SearchFilenames,
     FocusCrops,
-    FocusView,
+    QuickPreview,
     SelectAll,
     CopyAdjustments,
     ChooseAdjustmentsToCopy,
@@ -239,7 +239,7 @@ impl ShortcutAction {
         Self::BrushMoreFeather,
         Self::SearchFilenames,
         Self::FocusCrops,
-        Self::FocusView,
+        Self::QuickPreview,
         Self::SelectAll,
         Self::CopyAdjustments,
         Self::ChooseAdjustmentsToCopy,
@@ -338,7 +338,7 @@ impl ShortcutAction {
             Self::BrushMoreFeather => tr("Increase the brush feather"),
             Self::SearchFilenames => tr("Search filenames"),
             Self::FocusCrops => tr("Focus crops"),
-            Self::FocusView => tr("Focus view"),
+            Self::QuickPreview => tr("Quick preview"),
             Self::SelectAll => tr("Select all"),
             Self::CopyAdjustments => tr("Copy edits"),
             Self::ChooseAdjustmentsToCopy => tr("Copy some edits…"),
@@ -402,7 +402,7 @@ impl ShortcutAction {
             | Self::BrushMoreFeather => ShortcutGroup::Brush,
             Self::SearchFilenames
             | Self::FocusCrops
-            | Self::FocusView
+            | Self::QuickPreview
             | Self::SelectAll
             | Self::CopyAdjustments
             | Self::ChooseAdjustmentsToCopy
@@ -510,7 +510,7 @@ impl ShortcutAction {
             // the Library's grid.
             Self::FocusOverlay | Self::FocusCrops => &const { [KeyBinding::plain(Key::K)] },
             // Lightroom's key for its zoomed view.
-            Self::FocusView => &const { [KeyBinding::plain(Key::Z)] },
+            Self::QuickPreview => &const { [KeyBinding::plain(Key::Z)] },
             Self::NextPreviewBackground => &const { [KeyBinding::plain(Key::B)] },
             // Lightroom's before/after key.
             Self::Compare => &const { [KeyBinding::plain(Key::Backslash)] },
@@ -678,7 +678,7 @@ impl ShortcutAction {
             Self::BrushMoreFeather => "brush_more_feather",
             Self::SearchFilenames => "search_filenames",
             Self::FocusCrops => "focus_crops",
-            Self::FocusView => "focus_view",
+            Self::QuickPreview => "quick_preview",
             Self::SelectAll => "select_all",
             Self::CopyAdjustments => "copy_adjustments",
             Self::ChooseAdjustmentsToCopy => "choose_adjustments_to_copy",

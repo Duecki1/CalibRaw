@@ -1,8 +1,6 @@
 use crate::app::{AppAction, AppTab, CalibRawApp, SaveStatus};
 use crate::i18n::{tr, tr_fmt};
-use crate::ui::capture_format::{
-    format_aperture, format_iso, format_shutter_speed, FIELD_SEPARATOR,
-};
+use crate::ui::capture_format::{CaptureDetail, FIELD_SEPARATOR};
 use crate::ui::components::adjustment_slider::AdjustmentSlider;
 use crate::ui::guide::{anchors, Anchor};
 use crate::ui::photo_contents;
@@ -433,7 +431,7 @@ impl TopBar {
             tr("More actions"),
         );
         moduwu_design::dropdown_menu(&response, |ui| {
-            if app.develop.loaded_raw.is_some() || app.develop.original_raw.is_some() {
+            if app.develop.photo_raw().is_some() {
                 moduwu_design::menu_title(ui, &Sidebar::open_photo_name(app));
             }
             crate::ui::library::show_current_photo_review_row(ui, app);
@@ -601,30 +599,25 @@ impl TopBar {
         }
     }
 
-    /// How the open photo was taken, within `room` points: the exposure
-    /// settings, then the lens and camera dimmed. A narrow room drops fields
-    /// from the end, down to the focal length alone where only one field
-    /// fits; a photo that records none, or a room too narrow, has none.
+    /// The open photo's aperture, shutter speed and ISO, within `room` points.
+    /// A narrow room drops fields from the end, down to the first alone; a
+    /// photo that records none, or a room too narrow, has none.
     fn capture_summary_galley(
         ui: &Ui,
         app: &CalibRawApp,
         room: f32,
     ) -> Option<std::sync::Arc<egui::Galley>> {
-        let raw = app
-            .develop
-            .original_raw
-            .as_deref()
-            .or(app.develop.loaded_raw.as_deref())?;
+        let raw = app.develop.photo_raw()?;
         // The exposure in weak text; Info holds the focal length and the
         // lens and camera.
         let dimmed_color = ui.visuals().weak_text_color();
         let fields: Vec<(String, Color32)> = [
-            format_aperture(raw.aperture),
-            format_shutter_speed(raw.capture_metadata.shutter_seconds),
-            format_iso(raw.capture_metadata.iso_speed),
+            CaptureDetail::Aperture,
+            CaptureDetail::ShutterSpeed,
+            CaptureDetail::Iso,
         ]
         .into_iter()
-        .flatten()
+        .filter_map(|detail| detail.value(raw))
         .map(|field| (field, dimmed_color))
         .collect();
         let single_field = fields.first().cloned();
@@ -658,7 +651,7 @@ impl TopBar {
     /// ellipsizes down to [`PHOTO_NAME_MIN_WIDTH`], then capture fields drop
     /// from the end. A click opens Info in a popover below them.
     fn show_photo_title(ui: &mut Ui, app: &mut CalibRawApp) {
-        if app.develop.loaded_raw.is_none() && app.develop.original_raw.is_none() {
+        if app.develop.photo_raw().is_none() {
             return;
         }
         let name = crate::ui::sidebar::Sidebar::open_photo_name(app);

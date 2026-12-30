@@ -16,11 +16,11 @@ pub(crate) enum Anchor {
     LibraryGrid,
     /// Search, Size and Sort & filter.
     LibraryFind,
-    /// The button that opens Focus view.
-    LibraryFocusView,
-    /// The menu that opens Focus view where the header has no room for its
+    /// The button that opens Quick preview.
+    LibraryQuickPreview,
+    /// The menu that opens Quick preview where the header has no room for its
     /// button.
-    LibraryFocusViewMenu,
+    LibraryQuickPreviewMenu,
     /// The top bar's Library and Develop switch.
     AppTabs,
     /// The photo on the Develop canvas.

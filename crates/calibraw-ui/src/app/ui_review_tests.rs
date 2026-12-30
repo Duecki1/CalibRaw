@@ -251,8 +251,8 @@ enum Setup {
     LibraryExporting,
     /// The populated library's tiles showing Focus crops.
     LibraryFocusCrops,
-    /// The populated library's first photo in Focus view.
-    LibraryFocusView,
+    /// The populated library's first photo in Quick preview.
+    LibraryQuickPreview,
     SettingsPage(SettingsPage),
     SettingsSearch,
     Adjustment(AdjustmentSection),
@@ -706,9 +706,9 @@ const CASES: [Case; 111] = [
         )
     },
     Case {
-        setup: Setup::LibraryFocusView,
+        setup: Setup::LibraryQuickPreview,
         ..case(
-            "library-focus-view",
+            "library-quick-preview",
             AppTab::Library,
             SidebarTab::Adjustments,
         )
@@ -976,7 +976,7 @@ impl Case {
                 Setup::LibraryFilter => true,
                 Setup::LibraryPhotoMenu => true,
                 Setup::LibrarySelecting | Setup::LibraryExporting => caps.has_media_library(),
-                Setup::LibraryFocusCrops | Setup::LibraryFocusView => true,
+                Setup::LibraryFocusCrops | Setup::LibraryQuickPreview => true,
                 Setup::FocusOverlay => true,
                 Setup::SettingsPage(SettingsPage::Keyboard) => caps.is_desktop(),
                 Setup::SettingsPage(_) | Setup::SettingsSearch => true,
@@ -1487,7 +1487,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 } else {
                     MaskOverlayTint::Auto
                 };
-                app.library.close_focus_view();
+                app.library.close_quick_preview();
                 app.set_library_view(LibraryView {
                     focus_crops: false,
                     ..app.library.view()
@@ -1707,7 +1707,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     | Setup::LibrarySelecting
                     | Setup::LibraryExporting
                     | Setup::LibraryFocusCrops
-                    | Setup::LibraryFocusView => {
+                    | Setup::LibraryQuickPreview => {
                         let open_photo = &library_photos[OPEN_LIBRARY_PHOTO];
                         app.develop.current_path = Some(open_photo.clone());
                         app.persistence.sidecar_target =
@@ -1803,12 +1803,12 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         if case.setup == Setup::LibraryExporting {
                             show_review_export(&mut app, &context);
                         }
-                        if case.setup == Setup::LibraryFocusView {
-                            app.open_focus_view();
+                        if case.setup == Setup::LibraryQuickPreview {
+                            app.open_quick_preview();
                         }
                         if matches!(
                             case.setup,
-                            Setup::LibraryFocusCrops | Setup::LibraryFocusView
+                            Setup::LibraryFocusCrops | Setup::LibraryQuickPreview
                         ) {
                             app.set_library_view(LibraryView {
                                 focus_crops: case.setup == Setup::LibraryFocusCrops,
@@ -1818,7 +1818,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             // The first frame asks for the photos.
                             run_frame(&mut app);
                             while app.library.thumbnail_background_progress().is_some()
-                                || app.library.focus_view_reading()
+                                || app.library.quick_preview_reading()
                             {
                                 assert!(
                                     started.elapsed() < LIBRARY_TIMEOUT,

@@ -143,17 +143,17 @@ impl Tour {
                 // The library shows one of the two.
                 vec![
                     spot(
-                        Anchor::LibraryFocusView,
-                        tr("Focus view"),
+                        Anchor::LibraryQuickPreview,
+                        tr("Quick preview"),
                         pick(
-                            tr("Check sharpness one photo at a time: a box marks where the camera focused. Click the photo to see it at 100%."),
-                            tr("Check sharpness one photo at a time: a box marks where the camera focused. Tap the photo to see it at 100%, and swipe for the next one."),
+                            tr("See one photo at a time with its details, and check its sharpness: a box marks where the camera focused. Click the photo to see it at 100%."),
+                            tr("See one photo at a time with its details, and check its sharpness: a box marks where the camera focused. Swipe for the next photo, or tap one to see it at 100%."),
                         ),
                     ),
                     spot(
-                        Anchor::LibraryFocusViewMenu,
-                        tr("Focus view"),
-                        tr("Pick Focus view in this menu to check sharpness one photo at a time: a box marks where the camera focused. Tap the photo to see it at 100%, and swipe for the next one."),
+                        Anchor::LibraryQuickPreviewMenu,
+                        tr("Quick preview"),
+                        tr("Pick Quick preview in this menu to see one photo at a time with its details, and check its sharpness: a box marks where the camera focused. Swipe for the next photo, or tap one to see it at 100%."),
                     ),
                 ],
             ],

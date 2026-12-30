@@ -137,10 +137,10 @@ pub use raw_loader::{
     load_raw_file_with_profile_selection, load_raw_small_preview, load_raw_thumbnail,
     load_raw_thumbnail_with_display_metadata, reflect_index, refused_format, AiDenoisedImage,
     BinnedClipping, BinnedSensor, CameraColorModel, CameraProfileCandidate, CameraProfileChoice,
-    CameraProfileMode, CameraWhiteBalanceModel, CfaKind, CompactPixelMap, DngColorEndpoint,
-    HighlightModel, LinearSampleFormat, LoadedRaw, PixelLayout, ProfileColor, ProfileColorSource,
-    RasterClipping, RawDisplayMetadata, RawThumbnail, RefusedFormat, SensorSamples,
-    SensorSaturation, WhiteBalanceRanges, SUPPORTED_RAW_EXTENSIONS,
+    CameraProfileMode, CameraWhiteBalanceModel, CaptureMetadata, CfaKind, CompactPixelMap,
+    DngColorEndpoint, HighlightModel, LinearSampleFormat, LoadedRaw, PixelLayout, ProfileColor,
+    ProfileColorSource, RasterClipping, RawDisplayMetadata, RawThumbnail, RefusedFormat,
+    SensorSamples, SensorSaturation, WhiteBalanceRanges, SUPPORTED_RAW_EXTENSIONS,
 };
 pub use raw_loader::{
     invalidate_dcp_profile_index, prewarm_dcp_profile_index, profiles_share_style,

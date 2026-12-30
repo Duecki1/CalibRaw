@@ -131,11 +131,11 @@ impl Library {
         let mut opened_tile = None;
         let mut library_action = None;
 
-        if app.library.focus_view_open() {
+        if app.library.quick_preview_open() {
             app.library
                 .follow_document(super::review::shown_document_id(app));
             let visible = app.library.visible_entry_indices();
-            show_focus_view(ui, app, visible, &mut open_asset, &mut library_action);
+            show_quick_preview(ui, app, visible, &mut open_asset, &mut library_action);
             app.library.request_focus_work(ui.ctx());
             if let Some(action) = library_action {
                 apply_library_action(ui, app, frame, action);
@@ -506,7 +506,7 @@ impl Library {
     }
 
     /// The library's controls at the end of the desktop shell's top bar, a
-    /// right-to-left row, rightmost first: Refresh, Select, Focus view, then
+    /// right-to-left row, rightmost first: Refresh, Select, Quick preview, then
     /// the Sort & filter and Size menus and search where the bar is `toolbar_width`
     /// wide enough ([`NARROW_LIBRARY_TOOLBAR_WIDTH`]). `title_room` is what
     /// the row keeps free for the tabs before the title.
@@ -563,8 +563,8 @@ fn show_folder_sidebar_toggle(ui: &mut Ui, app: &mut CalibRawApp, size: egui::Ve
     }
 }
 
-/// Select and Focus view, unless it is `focus_view_in_more`
-/// ([`focus_view_in_more`]), then search and the View and Sort & filter menus
+/// Select and Quick preview, unless it is `quick_preview_in_more`
+/// ([`quick_preview_in_more`]), then search and the View and Sort & filter menus
 /// unless the header is `narrow`, in a right-to-left row whose start keeps
 /// `title_room` free. Buttons without a label are `toolbar_size`.
 fn show_header_controls(
@@ -572,17 +572,17 @@ fn show_header_controls(
     app: &mut CalibRawApp,
     toolbar_size: egui::Vec2,
     narrow: bool,
-    focus_view_in_more: bool,
+    quick_preview_in_more: bool,
     title_room: f32,
 ) {
     let has_location = app.library.location.is_some();
     let mobile = app.caps().is_mobile();
     if has_location {
         let selecting = app.library.is_selecting();
-        let focus_view = app.library.focus_view_open();
-        // Focus view has no tiles to select.
+        let quick_preview = app.library.quick_preview_open();
+        // Quick preview has no tiles to select.
         if ui
-            .add_enabled_ui(!app.library.entries.is_empty() && !focus_view, |ui| {
+            .add_enabled_ui(!app.library.entries.is_empty() && !quick_preview, |ui| {
                 if mobile {
                     // Beside Size and Sort & filter it is as large as
                     // they are; a narrow header holds icons only.
@@ -621,46 +621,46 @@ fn show_header_controls(
                 app.library.begin_selection();
             }
         }
-        if !focus_view_in_more {
+        if !quick_preview_in_more {
             let enabled = !app.library.entries.is_empty();
             let open = ui
                 .add_enabled_ui(enabled, |ui| {
                     if mobile {
                         moduwu_design::large_labelled_icon_button(
                             ui,
-                            if focus_view {
+                            if quick_preview {
                                 ButtonKind::Selected
                             } else {
                                 ButtonKind::Ghost
                             },
-                            Some(Icon::FocusStack),
-                            tr("Focus view"),
+                            Some(Icon::Eye),
+                            tr("Quick preview"),
                             None,
                         )
                     } else {
-                        let name = tr("Focus view");
+                        let name = tr("Quick preview");
                         let shortcut = app
                             .preferences
                             .shortcuts
-                            .label(crate::app::ShortcutAction::FocusView);
+                            .label(crate::app::ShortcutAction::QuickPreview);
                         let tip = shortcut
                             .map_or_else(|| name.to_owned(), |keys| format!("{name} ({keys})"));
                         moduwu_design::ghost_icon_toggle_button(
                             ui,
-                            FOCUS_ICON,
-                            focus_view,
+                            Icon::Eye,
+                            quick_preview,
                             toolbar_size,
                             &tip,
                         )
                     }
                 })
                 .inner;
-            anchors::mark(ui, Anchor::LibraryFocusView, open.rect);
+            anchors::mark(ui, Anchor::LibraryQuickPreview, open.rect);
             if open.clicked() {
-                if focus_view {
-                    app.library.close_focus_view();
+                if quick_preview {
+                    app.library.close_quick_preview();
                 } else {
-                    app.open_focus_view();
+                    app.open_quick_preview();
                 }
             }
         }
@@ -690,8 +690,8 @@ fn show_header_controls(
 }
 
 /// The library's header on a phone, where it stands in for the desktop
-/// shell's top bar: the folder sidebar toggle, the title, Focus view where it
-/// fits ([`focus_view_in_more`]), Select and More, then search and the View and
+/// shell's top bar: the folder sidebar toggle, the title, Quick preview where it
+/// fits ([`quick_preview_in_more`]), Select and More, then search and the View and
 /// Sort & filter menus where the library is wide enough. A `narrow` library
 /// puts search and Sort & filter in a second row, or leaves them to the
 /// `bottom_bar`. The desktop shell has these in its top bar and shows only the
@@ -719,22 +719,22 @@ fn show_grid_header(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool, bottom_bar
     }
 }
 
-/// Narrowest phone header, in points, that holds the labelled Focus view
-/// button beside search and the other menus in every language: Romanian has
+/// Narrowest phone header, in points, that holds the labelled Quick preview
+/// button beside search and the other menus in every language: Ukrainian has
 /// the longest labels, and at this width still leaves the title its ellipsis.
-const FOCUS_VIEW_HEADER_WIDTH: f32 = 860.0;
+const QUICK_PREVIEW_HEADER_WIDTH: f32 = 860.0;
 
-/// Whether a phone's header `width` points wide has no room for the Focus
-/// view button, so More has it. Only touch screens label the button.
-fn focus_view_in_more(app: &CalibRawApp, width: f32, narrow: bool) -> bool {
-    narrow || (app.caps().is_mobile() && width < FOCUS_VIEW_HEADER_WIDTH)
+/// Whether a phone's header `width` points wide has no room for the Quick
+/// preview button, so More has it. Only touch screens label the button.
+fn quick_preview_in_more(app: &CalibRawApp, width: f32, narrow: bool) -> bool {
+    narrow || (app.caps().is_mobile() && width < QUICK_PREVIEW_HEADER_WIDTH)
 }
 
 /// The first row of a phone's library header, with background tasks, and
 /// Settings in More.
 fn show_phone_header_row(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool) {
     let title = library_header_title(app);
-    let focus_view_in_more = focus_view_in_more(app, ui.available_width(), narrow);
+    let quick_preview_in_more = quick_preview_in_more(app, ui.available_width(), narrow);
     let toolbar_size = egui::Vec2::splat(if app.caps().is_mobile() {
         48.0
     } else {
@@ -746,8 +746,8 @@ fn show_phone_header_row(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool) {
             app.show_background_tasks(ui);
             let more =
                 moduwu_design::ghost_icon_button(ui, Icon::More, toolbar_size, tr("More actions"));
-            if focus_view_in_more {
-                anchors::mark(ui, Anchor::LibraryFocusViewMenu, more.rect);
+            if quick_preview_in_more {
+                anchors::mark(ui, Anchor::LibraryQuickPreviewMenu, more.rect);
             }
             moduwu_design::dropdown_menu(&more, |ui| {
                 use egui_phosphor::bold;
@@ -763,15 +763,15 @@ fn show_phone_header_row(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool) {
                     app.library.refresh(ui.ctx());
                     ui.close();
                 }
-                if focus_view_in_more
+                if quick_preview_in_more
                     && ui
                         .add_enabled(
                             !app.library.entries.is_empty(),
-                            MenuItem::new(tr("Focus view")).icon(FOCUS_ICON),
+                            MenuItem::new(tr("Quick preview")).icon(Icon::Eye),
                         )
                         .clicked()
                 {
-                    app.open_focus_view();
+                    app.open_quick_preview();
                     ui.close();
                 }
                 if ui
@@ -782,7 +782,7 @@ fn show_phone_header_row(ui: &mut Ui, app: &mut CalibRawApp, narrow: bool) {
                     ui.close();
                 }
             });
-            show_header_controls(ui, app, toolbar_size, narrow, focus_view_in_more, 0.0);
+            show_header_controls(ui, app, toolbar_size, narrow, quick_preview_in_more, 0.0);
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let text = egui::RichText::new(&title)
                     .strong()

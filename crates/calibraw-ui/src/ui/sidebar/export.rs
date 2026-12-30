@@ -1,6 +1,7 @@
 use super::*;
 use crate::app::ExportFileSize;
 use crate::i18n::{tr, tr_fmt};
+use crate::ui::photo_details::pixel_size;
 
 pub(super) fn enforce_export_bit_depth(
     format: ExportFormat,
@@ -126,11 +127,6 @@ pub(super) fn export_group<R>(
     body: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
     group(ui, title, help, switch, None, body)
-}
-
-/// An image's width and height, as the Export and Crop panels show them.
-pub(super) fn pixel_size(width: u32, height: u32) -> String {
-    format!("{width} × {height} px")
 }
 
 /// A value at the end of a section's title row, such as a size, in the

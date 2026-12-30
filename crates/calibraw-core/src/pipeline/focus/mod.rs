@@ -1,4 +1,4 @@
-//! Where the camera focused and what is sharp, for Focus crops and Focus view in
+//! Where the camera focused and what is sharp, for Focus crops and Quick preview in
 //! the library and the Focus overlay in Develop.
 //!
 //! The focus point is the one the camera recorded in the file ([`FocusArea`],

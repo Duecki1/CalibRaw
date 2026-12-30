@@ -1,5 +1,5 @@
 //! The marks over a photo that show its focus: outlines on its sharp edges and a
-//! box around the focus point. Focus view in the library and the
+//! box around the focus point. Quick preview in the library and the
 //! Focus overlay in Develop draw the same ones.
 
 use calibraw_core::pipeline::focus::SharpEdges;

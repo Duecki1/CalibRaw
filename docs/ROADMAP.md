@@ -68,7 +68,7 @@ Checked items are done. Order within a section is not a priority.
 - [X]  Virtual copies
 - [X]  Snapshots of an edit, saved with the photo
 - [ ]  Culling tools
-- [X]  Focus crops, Focus view, sharpest frame of a burst and a filter for soft photos
+- [X]  Focus crops, Quick preview, sharpest frame of a burst and a filter for soft photos
 - [ ]  Collections
 - [X]  Tiff thumbnails
 - [X]  Stale thumbnail re-rendering

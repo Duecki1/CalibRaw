@@ -164,11 +164,11 @@ impl CalibRawApp {
             } else if self.ui.active_tab == AppTab::Library && self.folders_page_open() {
                 self.set_library_folder_sidebar_open(false);
             } else if self.ui.active_tab == AppTab::Library
-                && self.library.focus_view_open()
+                && self.library.quick_preview_open()
                 // Not behind a dialog that stays.
                 && !self.library.transient_dialog_open()
             {
-                self.library.close_focus_view();
+                self.library.close_quick_preview();
             } else if self.ui.active_tab == AppTab::Library && self.library.is_selecting() {
                 self.library.clear_selection();
             } else if self.ui.active_tab == AppTab::Settings {

@@ -1,22 +1,30 @@
-//! Focus view: one photo in place of the grid, with its focus point marked and
+//! Quick preview: one photo in place of the grid, with its focus point marked and
 //! shown at 100% beside it, to go through a folder photo by photo.
 //!
 //! It shows the picture the camera stored, before edits, at full size. The
 //! photos before and after are read ahead, so stepping to them does not wait.
 //! Until a photo is read, its small preview or its thumbnail stands in.
 //!
+//! Its details stand beside it, or its exposure, camera and lens alone below
+//! it. They come from the folder's listing and from the EXIF read with the
+//! picture; no RAW is developed for them.
+//!
 //! The photo shown is the library's active one: the grid's keys, ratings and
 //! photo actions apply to it, and the grid returns to it.
 
 use super::*;
+use crate::ui::capture_format::{equipment_name, FIELD_SEPARATOR};
 use crate::ui::components::loading_wave::paint_loading_wave;
 use crate::ui::focus_marks::{self, Outlines};
 use crate::ui::library::keys::{photo_action, review_from_keyboard, take_grid_key, GridKey};
 use crate::ui::library::review::{compact_review_editor, full_review_editor};
+use crate::ui::photo_details::{
+    dimension_rows, file_rows, metadata_row, show_capture, show_description, Detail, Exif,
+};
 use crate::ui::swipe::{self, SwipeRule};
 use calibraw_core::pipeline::load_raw_small_preview;
 use egui::emath::GuiRounding as _;
-use moduwu_design::{ButtonKind, Icon, Metrics};
+use moduwu_design::{ButtonKind, Icon, Metrics, ScrollFade as _};
 
 /// Which photos are read, the most wanted first, as steps from the one shown.
 const READ_AHEAD: [isize; 5] = [0, 1, -1, 2, 3];
@@ -58,6 +66,14 @@ const MIN_CANVAS_FOR_INSET: f32 = 260.0;
 /// Below this width the controls take a row above and one below the photo.
 const NARROW_WIDTH: f32 = 860.0;
 
+/// The width of the photo's details, and the least canvas width they leave.
+/// Where there is less, a summary of them shows below the photo.
+const DETAILS_WIDTH: f32 = 236.0;
+const MIN_CANVAS_BESIDE_DETAILS: f32 = 680.0;
+/// From this width on the summary takes one line, which leaves the photo more
+/// of the height of a phone held sideways.
+const ONE_LINE_SUMMARY_WIDTH: f32 = 600.0;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Zoom {
     /// The whole photo.
@@ -76,7 +92,7 @@ impl Zoom {
     }
 }
 
-pub(in crate::ui::library) struct FocusView {
+pub(in crate::ui::library) struct QuickPreview {
     zoom: Zoom,
     /// Whether the outlines and the box show.
     marks: bool,
@@ -121,7 +137,7 @@ impl Readers {
         let preview_gate = Arc::clone(&library.decode_gate);
         Self {
             pictures: WantedWorkers::start(
-                "calibraw-focus-view",
+                "calibraw-quick-preview",
                 count,
                 context,
                 move |job: &PictureJob| {
@@ -139,7 +155,7 @@ impl Readers {
                 },
             ),
             previews: WantedWorkers::start(
-                "calibraw-focus-preview",
+                "calibraw-quick-preview-stand-in",
                 1,
                 context,
                 move |photo: &PhotoVersion| {
@@ -179,7 +195,7 @@ impl Picture {
     }
 }
 
-impl FocusView {
+impl QuickPreview {
     /// Whether a photo is being read that is shown now or next.
     pub(super) fn is_reading(&self) -> bool {
         self.readers
@@ -202,8 +218,9 @@ impl FocusView {
         let Some(readers) = &self.readers else {
             return;
         };
-        let upload =
-            |image| context.load_texture("focus-view-photo", image, egui::TextureOptions::LINEAR);
+        let upload = |image| {
+            context.load_texture("quick-preview-photo", image, egui::TextureOptions::LINEAR)
+        };
         if let Some((photo, preview)) = readers.previews.receive() {
             context.request_repaint();
             // Without one, the photo's thumbnail stands in.
@@ -216,7 +233,7 @@ impl FocusView {
         context.request_repaint();
         let picture = result.map(|loaded| Picture {
             fitted: upload(loaded.fitted),
-            outlines: Outlines::upload(context, "focus-view-outlines", loaded.outlines),
+            outlines: Outlines::upload(context, "quick-preview-outlines", loaded.outlines),
             picture: loaded.picture,
         });
         self.pictures.retain(|(photo, _)| photo.id != job.photo.id);
@@ -309,6 +326,45 @@ impl FocusView {
         self.largest_picture = 0;
     }
 
+    /// What reading `asset` gave; `None` until it has been read.
+    fn read_result(&self, asset: &LibraryAsset) -> Option<Result<&FocusPicture, &String>> {
+        self.pictures
+            .iter()
+            .find(|(photo, _)| photo.is_current(asset))
+            .map(|(_, picture)| picture.as_ref().map(|picture| &picture.picture))
+    }
+
+    /// What is known of the settings of `asset`; `None` until something of it
+    /// has been read. What the folder's listing lacks comes from the EXIF read
+    /// with the picture: the listing reads a TIFF's only near the start of the
+    /// file, and is not read again before the next scan when it fails.
+    fn known_settings(&self, asset: &LibraryAsset) -> Option<LibraryAssetMetadata> {
+        let read = self.read_result(asset);
+        if read.is_none() && asset.metadata.dimensions_hint.is_none() {
+            return None;
+        }
+        let mut settings = asset.metadata.clone();
+        if let Some(Ok(picture)) = read {
+            let exif = picture.settings();
+            for (listed, read) in [
+                (&mut settings.iso_speed, exif.iso_speed),
+                (&mut settings.shutter_seconds, exif.shutter_seconds),
+                (&mut settings.focal_length, exif.focal_length),
+                (&mut settings.aperture, exif.aperture),
+            ] {
+                if *listed <= 0.0 {
+                    *listed = read;
+                }
+            }
+            let camera = || equipment_name(&exif.camera_make, &exif.camera_model);
+            let lens = || equipment_name(&exif.lens_make, &exif.lens_model);
+            settings.camera = settings.camera.or_else(camera);
+            settings.lens = settings.lens.or_else(lens);
+            settings.dimensions_hint = settings.dimensions_hint.or(Some(exif.dimensions));
+        }
+        Some(settings)
+    }
+
     /// Notes the size of the picture shown of `asset`.
     fn note_size(&mut self, asset: &LibraryAsset, size: [u32; 2]) {
         let known = self.last_read.as_ref().is_some_and(|(read, known)| {
@@ -347,22 +403,22 @@ impl FocusView {
 }
 
 impl LibraryState {
-    pub(crate) fn focus_view_open(&self) -> bool {
+    pub(crate) fn quick_preview_open(&self) -> bool {
         self.focus.view.is_some()
     }
 
     /// Notes the first photo in the grid's view, and whether the active one is
-    /// in view too, for where Focus view starts.
+    /// in view too, for where Quick preview starts.
     pub(in crate::ui::library) fn note_grid_view(&mut self, first: Option<usize>, active: bool) {
         self.focus.first_in_grid = first
             .filter(|_| !active)
             .map(|index| self.entries[index].asset.id.clone());
     }
 
-    /// Shows the active photo, or else the first, in Focus view. On touch
+    /// Shows the active photo, or else the first, in Quick preview. On touch
     /// screens, where scrolling is how a photo is looked for, one out of the
     /// grid's view gives way to the first in it.
-    pub(crate) fn open_focus_view(&mut self, context: &egui::Context) {
+    pub(crate) fn open_quick_preview(&mut self, context: &egui::Context) {
         if self.focus.view.is_some() {
             return;
         }
@@ -389,7 +445,7 @@ impl LibraryState {
             )
         });
         let largest_edge = focus_marks::maximum_edge(constrained, texture_limit);
-        self.focus.view = Some(FocusView {
+        self.focus.view = Some(QuickPreview {
             zoom: Zoom::Fit,
             marks: true,
             shown: None,
@@ -409,7 +465,7 @@ impl LibraryState {
     }
 
     /// Returns to the grid, at the photo shown.
-    pub(crate) fn close_focus_view(&mut self) {
+    pub(crate) fn close_quick_preview(&mut self) {
         if self.focus.view.take().is_some() {
             if let Some(active) = self.active_asset_id().cloned() {
                 self.activate_id(active);
@@ -430,8 +486,8 @@ enum ViewAction {
     Review(ReviewChange),
 }
 
-/// Draws Focus view over the `visible` photos of the grid.
-pub(in crate::ui::library) fn show_focus_view(
+/// Draws Quick preview over the `visible` photos of the grid.
+pub(in crate::ui::library) fn show_quick_preview(
     ui: &mut Ui,
     app: &mut CalibRawApp,
     mut visible: Vec<usize>,
@@ -464,7 +520,7 @@ pub(in crate::ui::library) fn show_focus_view(
                 GridKey::Move { step, .. } => target = step_target(step, position, last),
                 GridKey::ToggleActive => view.toggle_zoom(),
                 GridKey::Open => *open_asset = Some(shown),
-                GridKey::StopSelecting | GridKey::FocusView => open = false,
+                GridKey::StopSelecting | GridKey::QuickPreview => open = false,
                 GridKey::FocusCrops => view.marks = !view.marks,
                 GridKey::SelectAll => {}
                 GridKey::Review(key) => {
@@ -516,7 +572,7 @@ pub(in crate::ui::library) fn show_focus_view(
     }
     app.library.focus.view = Some(view);
     if !open {
-        app.library.close_focus_view();
+        app.library.close_quick_preview();
     }
 }
 
@@ -535,7 +591,7 @@ fn step_target(step: GridStep, position: usize, last: usize) -> usize {
 fn show_view(
     ui: &mut Ui,
     app: &CalibRawApp,
-    view: &mut FocusView,
+    view: &mut QuickPreview,
     index: usize,
     [position, last]: [usize; 2],
 ) -> Option<ViewAction> {
@@ -558,14 +614,14 @@ fn show_view(
             } else {
                 full_review_editor
             };
-            let review = editor(ui, "focus-view-review", entry.review());
+            let review = editor(ui, "quick-preview-review", entry.review());
             action = action.or(review.map(ViewAction::Review));
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let close = moduwu_design::ghost_icon_button(
                     ui,
                     Icon::Close,
                     icon_size(ui),
-                    tr("Close Focus view"),
+                    tr("Close Quick preview"),
                 );
                 if close.clicked() {
                     action = Some(ViewAction::Close);
@@ -589,9 +645,31 @@ fn show_view(
         0.0
     };
     let available = ui.available_rect_before_wrap();
-    let canvas = available.with_max_y((available.bottom() - bottom_row).max(available.top() + 1.0));
+    let room = available.with_max_y((available.bottom() - bottom_row).max(available.top() + 1.0));
+    let beside = DETAILS_WIDTH + moduwu_design::SPACE_LG;
+    let has_details = room.width() >= MIN_CANVAS_BESIDE_DETAILS + beside;
+    let lines = summary_lines(room.width());
+    let (canvas, details) = if has_details {
+        (
+            room.with_max_x(room.right() - beside),
+            room.with_min_x(room.right() - DETAILS_WIDTH),
+        )
+    } else {
+        let summary = lines
+            .iter()
+            .map(|style| ui.text_style_height(style))
+            .sum::<f32>()
+            + 2.0 * moduwu_design::SPACE_XS;
+        room.split_top_bottom_at_y((room.bottom() - summary).max(room.top() + 1.0))
+    };
     action = show_canvas(ui, app, view, entry, canvas).or(action);
-    ui.advance_cursor_after_rect(canvas);
+    let details = &mut ui.new_child(egui::UiBuilder::new().max_rect(details));
+    if has_details {
+        show_details(details, &app.library, view, entry);
+    } else {
+        show_summary(details, view, entry, lines);
+    }
+    ui.advance_cursor_after_rect(room);
     if narrow {
         action = action.or(bottom_controls(ui, view, position, last));
     }
@@ -616,7 +694,7 @@ fn step_button(ui: &mut Ui, step: ViewAction, enabled: bool) -> Option<ViewActio
 }
 
 /// Develop, 100% and Focus, in the order of `ui`'s layout.
-fn view_buttons(ui: &mut Ui, view: &FocusView) -> Option<ViewAction> {
+fn view_buttons(ui: &mut Ui, view: &QuickPreview) -> Option<ViewAction> {
     let toggle = |selected: bool| {
         if selected {
             ButtonKind::Selected
@@ -657,7 +735,7 @@ fn view_buttons(ui: &mut Ui, view: &FocusView) -> Option<ViewAction> {
 /// before and after at its ends, Focus, 100% and Develop sharing the middle.
 fn bottom_controls(
     ui: &mut Ui,
-    view: &FocusView,
+    view: &QuickPreview,
     position: usize,
     last: usize,
 ) -> Option<ViewAction> {
@@ -721,14 +799,98 @@ fn show_title(ui: &mut Ui, entry: &LibraryEntry, narrow: bool) {
         .on_hover_text(name);
 }
 
+/// All that is known of the photo without developing it. What only its EXIF
+/// says arrives with its picture.
+fn show_details(ui: &mut Ui, library: &LibraryState, view: &QuickPreview, entry: &LibraryEntry) {
+    let asset = &entry.asset;
+    let settings = view.known_settings(asset);
+    let setting = |detail| {
+        let settings = settings.as_ref();
+        settings.map_or(Detail::Unread, |settings| settings.setting(detail).into())
+    };
+    // The listing's date is off by the time zone for some RAWs, so the
+    // camera's own text is shown, as in Info.
+    let exif = match view.read_result(asset) {
+        Some(Ok(picture)) => Exif::Read {
+            capture: picture.capture(),
+            focus_distance: picture.focus_distance(),
+        },
+        Some(Err(_)) => Exif::Unreadable,
+        None => Exif::Unread,
+    };
+
+    ui.spacing_mut().scroll = moduwu_design::solid_scroll_style(ui);
+    egui::ScrollArea::vertical()
+        .id_salt("quick-preview-details")
+        .auto_shrink([false, false])
+        .show_faded(ui, |ui| {
+            moduwu_design::titled_section(ui, tr("File"), |ui| {
+                metadata_row(ui, "Name", &crate::photo_label::photo_name(&asset.locator));
+                let format = format_field(asset, library.stacked_formats(&asset.id));
+                metadata_row(ui, "Format", &format);
+                // Storage on Android may not say how large a file is.
+                let bytes = Some(asset.metadata.bytes).filter(|bytes| *bytes > 0);
+                file_rows(ui, asset.desktop_path().and_then(Path::parent), bytes);
+            });
+            show_capture(ui, setting, &exif);
+            if let Some(dimensions) = settings
+                .as_ref()
+                .and_then(|settings| settings.dimensions_hint)
+            {
+                moduwu_design::titled_section(ui, tr("Image"), |ui| {
+                    dimension_rows(ui, dimensions);
+                });
+            }
+            if let Exif::Read { capture, .. } = exif {
+                show_description(ui, capture);
+            }
+        });
+}
+
+/// The lines of the summary below a photo that has `width`: the exposure, then
+/// the camera and lens, or all in one.
+fn summary_lines(width: f32) -> &'static [egui::TextStyle] {
+    if width < ONE_LINE_SUMMARY_WIDTH {
+        &[egui::TextStyle::Body, egui::TextStyle::Small]
+    } else {
+        &[egui::TextStyle::Body]
+    }
+}
+
+/// The photo's most telling settings in `lines`, where there is no room for its
+/// details. Each line keeps its place from photo to photo.
+fn show_summary(ui: &mut Ui, view: &QuickPreview, entry: &LibraryEntry, lines: &[egui::TextStyle]) {
+    let Some(settings) = view.known_settings(&entry.asset) else {
+        return;
+    };
+    let exposure = capture_fields(&settings);
+    let equipment = [settings.camera, settings.lens].into_iter().flatten();
+    let mut texts = if lines.len() > 1 {
+        vec![exposure, equipment.collect()]
+    } else {
+        vec![exposure.into_iter().chain(equipment).collect()]
+    };
+    if texts.iter().all(Vec::is_empty) {
+        texts[0].push(tr("Not recorded").to_owned());
+    }
+    ui.spacing_mut().item_spacing.y = 0.0;
+    ui.vertical_centered(|ui| {
+        ui.add_space(moduwu_design::SPACE_XS);
+        for (fields, style) in texts.iter().zip(lines) {
+            let text = egui::RichText::new(fields.join(FIELD_SEPARATOR));
+            ui.add(egui::Label::new(text.text_style(style.clone()).weak()).truncate());
+        }
+    });
+}
+
 fn show_canvas(
     ui: &mut Ui,
     app: &CalibRawApp,
-    view: &mut FocusView,
+    view: &mut QuickPreview,
     entry: &LibraryEntry,
     canvas: egui::Rect,
 ) -> Option<ViewAction> {
-    let id = egui::Id::new("library-focus-view-canvas");
+    let id = egui::Id::new("library-quick-preview-canvas");
     crate::ui::keyboard_focus::surface(
         ui,
         crate::ui::keyboard_focus::FocusRegion::Content,
@@ -840,8 +1002,7 @@ fn show_canvas(
         Zoom::Fit => fitted,
         Zoom::Full { chosen } => at_full_size(canvas, chosen.unwrap_or(focus_place)),
     };
-    let whole = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
-    painter.image(picture.fitted.id(), photo_rect, whole, Color32::WHITE);
+    paint_texture(&painter, picture.fitted.id(), photo_rect);
     let mut squares = Squares {
         tiles: &mut view.tiles,
         picture: &picture.picture,
@@ -853,7 +1014,7 @@ fn show_canvas(
     } else if view.marks {
         let width = photo_rect.width() * pixels_per_point;
         if let Some(outlines) = picture.outlines.for_width(width) {
-            painter.image(outlines, photo_rect, whole, Color32::WHITE);
+            paint_texture(&painter, outlines, photo_rect);
         }
     }
     if let Some(focus) = focus.filter(|_| view.marks) {
@@ -889,7 +1050,7 @@ fn show_canvas(
 
 /// Shows the photo whole again after a click at 100%: all that a click does
 /// while there is no picture to choose a place on.
-fn leave_full_size(view: &mut FocusView, response: &egui::Response) {
+fn leave_full_size(view: &mut QuickPreview, response: &egui::Response) {
     if response.clicked() && view.zoom.is_full() {
         view.zoom = Zoom::Fit;
         response.ctx.request_repaint();
@@ -906,7 +1067,7 @@ fn read_preview(path: &Path) -> Result<Option<egui::ColorImage>, String> {
 /// The photo's preview, or else its thumbnail, until its picture is read. The
 /// loading wave runs in the inset only, which leaves the photo clear. The focus
 /// point may not be known yet, and is taken to be the middle then.
-fn paint_stand_in(ui: &Ui, view: &FocusView, entry: &LibraryEntry, canvas: egui::Rect) {
+fn paint_stand_in(ui: &Ui, view: &QuickPreview, entry: &LibraryEntry, canvas: egui::Rect) {
     let preview = view
         .previews
         .iter()
@@ -947,8 +1108,7 @@ fn paint_stand_in(ui: &Ui, view: &FocusView, entry: &LibraryEntry, canvas: egui:
     let shown = rect.intersect(canvas);
     let painter = ui.painter_at(canvas);
     if let Some(texture) = texture {
-        let whole = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
-        painter.image(texture.id(), rect, whole, Color32::WHITE);
+        paint_texture(&painter, texture.id(), rect);
     } else {
         paint_loading_wave(ui, shown, 0.0);
     }
@@ -1004,8 +1164,7 @@ fn paint_inset(
 ) {
     let painter = ui.painter_at(inset);
     painter.rect_filled(inset, 0.0, Color32::BLACK);
-    let whole = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
-    painter.image(picture.fitted.id(), photo_rect, whole, Color32::WHITE);
+    paint_texture(&painter, picture.fitted.id(), photo_rect);
     squares.paint(ui.ctx(), &painter, photo_rect, inset);
     paint_caption(&painter, inset, caption);
     paint_inset_frame(&painter, inset);
@@ -1061,7 +1220,7 @@ impl Squares<'_> {
                     self.uploads_left -= 1;
                     let pixels = self.picture.region(origin, [TILE_EDGE; 2]);
                     let texture = context.load_texture(
-                        "focus-view-square",
+                        "quick-preview-square",
                         color_image(&pixels),
                         egui::TextureOptions::LINEAR,
                     );
@@ -1075,11 +1234,16 @@ impl Squares<'_> {
                     photo_rect.min + origin * point,
                     texture.size_vec2() * point,
                 );
-                let whole = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
-                painter.image(texture.id(), rect, whole, Color32::WHITE);
+                paint_texture(painter, texture.id(), rect);
             }
         }
     }
+}
+
+/// Draws all of `texture` at `rect`.
+fn paint_texture(painter: &egui::Painter, texture: egui::TextureId, rect: egui::Rect) {
+    let whole = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+    painter.image(texture, rect, whole, Color32::WHITE);
 }
 
 /// `size` scaled to fit in `frame`, in its middle.
