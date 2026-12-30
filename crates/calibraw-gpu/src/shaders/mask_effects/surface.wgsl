@@ -16,7 +16,9 @@
 //   - the gains are smoothed once for all sizes instead of size by size, and
 //     limited, and fade out in the darkest shadows;
 //   - Glow is one size from a bilateral grid instead of the wider half of the
-//     paper's sizes, so that strong outlines keep no halo of it;
+//     paper's sizes, so that outlines of three stops and more keep next to no
+//     halo of it, and takes only light brighter than its surroundings, where the
+//     paper changes both signs;
 //   - Pores & Lines and Blotches scale the light, which keeps its colour, where
 //     the paper changes Lab's L alone.
 //
@@ -65,8 +67,8 @@ const SURFACE_GAIN_MAX_STEP: i32 = 3;
 // strength where the paper's viewers were split between natural and unnatural
 // (Table I, whose strengths count the steps of section 4.1). Photos of faces
 // have that much at 44 to 50. For Glow the limit was the strongest change the
-// viewers were shown, on faces the one before it, at 85.
-const SURFACE_GAINS: vec4<f32> = vec4<f32>(2.3, 2.0, 2.2, 3.4);
+// viewers were shown, on faces the one before it, at about 70.
+const SURFACE_GAINS: vec4<f32> = vec4<f32>(2.3, 2.6, 2.2, 3.4);
 // Most stops a control adds, which keeps a glint that already stands several
 // stops above its surroundings from gaining several times as many.
 const SURFACE_MAX_GAIN_EV: f32 = 2.5;
@@ -81,9 +83,11 @@ const SURFACE_FULL_GAIN_EV: f32 = -4.0;
 // about the saturation of the paper's results, which hold Lab's a and b.
 const SURFACE_NEUTRAL_SHINE: f32 = 1.0 / 3.0;
 
-// Share of light as bright as a pixel's below which its mean fades to the pixel's
-// own, as the few samples taken of each cell may have missed it.
-const SURFACE_LEAST_BROAD_LIGHT: f32 = 1e-4;
+// Share of a cell with light about as bright as the pixel's from which that light
+// counts as broad in full. Along an outline a pixel passes through brightnesses
+// that hardly anything around it has, which would draw it as a thin bright line.
+// Of the shares tried, this one agrees best with the photos of Surface's source.
+const SURFACE_BROAD_SHARE: f32 = 0.8;
 
 // The mean light in and around each cell of the photo by brightness
 // (`broad_light_out` in tone_analysis.wgsl).
@@ -241,8 +245,8 @@ fn surface_glow(pos: vec2<i32>) -> f32 {
         vec3<f32>(cell / f32(Common::BROAD_LIGHT_GRID_LONG), layer),
         0.0,
     );
-    let above = means.xz / (means.yw + vec2<f32>(SURFACE_LEAST_BROAD_LIGHT));
-    return max(above.x - above.y, 0.0);
+    let above = means.xz / max(means.yw, vec2<f32>(1e-4));
+    return smoothstep(0.0, SURFACE_BROAD_SHARE, means.y) * max(above.x - above.y, 0.0);
 }
 
 // The change in stops that `amounts` make to `parts` of a pixel of luminance

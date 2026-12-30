@@ -551,8 +551,9 @@ fn accumulate_contours(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
 //
 // The three widths are those whose band agrees best with the change in the photos
 // published with Surface's source (surface.rs in calibraw-core) among the ones that
-// neither brighten the lighter side of a strong outline nor count Shine's
-// highlights again.
+// hardly brighten the lighter side of an outline of three stops and more, and do not
+// count Shine's highlights again. At one or two stops an outline looks like a sheen
+// of that strength, and its lighter side is brightened as one.
 
 // Standard deviation of the wide mean in cells, about 9% of the longer edge.
 const BROAD_LIGHT_SIGMA: f32 = 3.0;
