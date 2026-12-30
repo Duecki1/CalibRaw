@@ -566,9 +566,11 @@ const BROAD_LIGHT_WIDE_EV: f32 = 1.0;
 
 // Each brightness's sum in stops (x) and sample count (y), cell after cell.
 @group(0) @binding(141) var<storage, read_write> broad_light_cells: array<vec2<f32>>;
-// The mean of the cell (xy) and of the cells around it (zw) for a pixel of the
-// layer's brightness: the weighted sum of the stops above that brightness, and the
-// sum of the weights, which readers interpolate before they divide.
+// For a pixel of the layer's brightness, in shares of the cell's samples: the
+// weighted sum of the stops above that brightness (x), the sum of the weights (y),
+// and that sum with all brighter light counted in full (w), which readers
+// interpolate before they divide; and the mean of the cells around in stops above
+// that brightness (z).
 @group(0) @binding(142) var broad_light_out: texture_storage_3d<rgba16float, write>;
 
 fn broad_light_cell(cell: vec2<u32>) -> u32 {
@@ -599,11 +601,12 @@ fn accumulate_broad_light(@builtin(global_invocation_id) dispatch_gid: vec3<u32>
 }
 
 // A brightness's part in a mean around `ev`: its samples' stops above `ev`,
-// weighted, and their weight.
-fn broad_light_weighted(sample: vec2<f32>, ev: f32, sigma: f32) -> vec2<f32> {
-    if sample.y <= 0.0 { return vec2<f32>(0.0); }
+// weighted, their weight, and their weight if brighter light counts in full.
+fn broad_light_weighted(sample: vec2<f32>, ev: f32, sigma: f32) -> vec3<f32> {
+    if sample.y <= 0.0 { return vec3<f32>(0.0); }
     let above = sample.x / sample.y - ev;
-    return sample.y * exp(-0.5 * above * above / (sigma * sigma)) * vec2<f32>(above, 1.0);
+    let weight = exp(-0.5 * above * above / (sigma * sigma));
+    return sample.y * vec3<f32>(weight * above, weight, select(weight, 1.0, above > 0.0));
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -615,7 +618,6 @@ fn resolve_broad_light(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
 
     // The histogram of the cells around this one.
     var around: array<vec2<f32>, Common::BROAD_LIGHT_BINS>;
-    var around_count = 0.0;
     for (var dy = -BROAD_LIGHT_REACH; dy <= BROAD_LIGHT_REACH; dy = dy + 1) {
         for (var dx = -BROAD_LIGHT_REACH; dx <= BROAD_LIGHT_REACH; dx = dx + 1) {
             let tap = cell + vec2<i32>(dx, dy);
@@ -624,9 +626,7 @@ fn resolve_broad_light(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
             let weight = exp(-0.5 * distance);
             let first = broad_light_cell(vec2<u32>(tap));
             for (var bin = 0u; bin < Common::BROAD_LIGHT_BINS; bin = bin + 1u) {
-                let sample = weight * broad_light_cells[first + bin];
-                around[bin] = around[bin] + sample;
-                around_count = around_count + sample.y;
+                around[bin] = around[bin] + weight * broad_light_cells[first + bin];
             }
         }
     }
@@ -639,14 +639,18 @@ fn resolve_broad_light(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     for (var layer = 0u; layer < Common::BROAD_LIGHT_BINS; layer = layer + 1u) {
         let ev = ToneCommon::TONE_EV_MIN + (f32(layer) + 0.5)
             * (ToneCommon::TONE_EV_RANGE / f32(Common::BROAD_LIGHT_BINS));
-        var near = vec2<f32>(0.0);
-        var wide = vec2<f32>(0.0);
+        var near = vec3<f32>(0.0);
+        var wide = vec3<f32>(0.0);
         for (var bin = 0u; bin < Common::BROAD_LIGHT_BINS; bin = bin + 1u) {
             near = near
                 + broad_light_weighted(broad_light_cells[first + bin], ev, BROAD_LIGHT_NEAR_EV);
             wide = wide + broad_light_weighted(around[bin], ev, BROAD_LIGHT_WIDE_EV);
         }
-        let means = vec4<f32>(near / max(count, 1.0), wide / max(around_count, 1e-6));
-        textureStore(broad_light_out, vec3<i32>(cell, i32(layer)), means);
+        near = near / max(count, 1.0);
+        textureStore(
+            broad_light_out,
+            vec3<i32>(cell, i32(layer)),
+            vec4<f32>(near.xy, wide.x / max(wide.y, 1e-30), near.z),
+        );
     }
 }
