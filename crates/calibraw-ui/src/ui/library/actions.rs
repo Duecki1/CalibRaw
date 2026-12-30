@@ -24,6 +24,8 @@ pub(crate) enum LibraryAction {
     ImportEdit(LibraryAsset),
     ApplyPreset(Vec<LibraryAsset>, PathBuf),
     SetFilm(Vec<LibraryAsset>, FilmSource),
+    /// Opens the dialog that chooses what to change on the photos.
+    BatchEdit(Vec<LibraryAsset>),
     Copy(Vec<LibraryAsset>),
     Cut(Vec<LibraryAsset>),
     PasteIntoAssetFolder(LibraryAsset),
@@ -119,6 +121,14 @@ pub(crate) fn photo_actions_menu(
     let edits = ui.add_enabled_ui(enabled, |ui| {
         moduwu_design::submenu(ui, MenuItem::new(tr("Edits")).icon(bold::COPY), |ui| {
             let mut chosen = None;
+            if assets.len() >= 2 {
+                let item =
+                    MenuItem::new(tr("Batch edit…")).icon(BarAction::BatchEdit.icon().glyph());
+                if menu_row(ui, enabled, item).clicked() {
+                    chosen = Some(LibraryAction::BatchEdit(assets.to_vec()));
+                }
+                ui.separator();
+            }
             if let Some(adjustment_action) = adjustment_actions_menu(ui, app, assets, enabled) {
                 chosen = Some(adjustment_action);
             }
@@ -415,6 +425,7 @@ pub(crate) fn apply_library_action(
             | LibraryAction::ApplyPreset(..)
             | LibraryAction::ResetAdjustments(..)
             | LibraryAction::SetFilm(..)
+            | LibraryAction::BatchEdit(..)
             | LibraryAction::CreateVirtualCopy(..)
             | LibraryAction::Rename(..)
             | LibraryAction::Delete(..)
@@ -461,6 +472,9 @@ pub(crate) fn apply_library_action(
         LibraryAction::SetFilm(assets, film) => {
             start_transfer(app, assets, LibraryTransfer::Film(film), frame);
         }
+        LibraryAction::BatchEdit(assets) => app
+            .library
+            .open_batch_edit_dialog(assets, crate::sidecar::BatchEdit::default()),
         LibraryAction::Copy(assets) => {
             set_library_clipboard(app, ImageClipboardMode::Copy, assets);
         }
@@ -808,6 +822,7 @@ fn set_library_clipboard(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BarAction {
     Export,
+    BatchEdit,
     Merge(super::MergeKind),
     CopyAdjustments,
     PasteAdjustments,
@@ -821,6 +836,7 @@ impl BarAction {
         let mut actions = vec![Self::Export];
         if count >= 2 {
             actions.extend([
+                Self::BatchEdit,
                 Self::Merge(super::MergeKind::Hdr),
                 Self::Merge(super::MergeKind::FocusStack),
                 Self::Merge(super::MergeKind::Panorama),
@@ -846,7 +862,7 @@ impl BarAction {
             Self::Merge(super::MergeKind::Hdr) => Icon::Layers,
             Self::Merge(super::MergeKind::FocusStack) => Icon::FocusStack,
             Self::Merge(super::MergeKind::Panorama) => Icon::Panorama,
-            Self::CopyAdjustments => Icon::Sliders,
+            Self::BatchEdit | Self::CopyAdjustments => Icon::Sliders,
             Self::PasteAdjustments => Icon::Paste,
             Self::Copy => Icon::Copy,
         }
@@ -855,6 +871,7 @@ impl BarAction {
     fn label(self) -> &'static str {
         match self {
             Self::Export => tr("Export"),
+            Self::BatchEdit => tr("Batch edit"),
             Self::Merge(kind) => kind.title(),
             Self::CopyAdjustments => tr("Copy edits"),
             Self::PasteAdjustments => tr("Paste edits"),
@@ -865,6 +882,7 @@ impl BarAction {
     fn action(self, assets: &[LibraryAsset]) -> Option<LibraryAction> {
         Some(match self {
             Self::Export => LibraryAction::Export(assets.to_vec()),
+            Self::BatchEdit => LibraryAction::BatchEdit(assets.to_vec()),
             Self::Merge(kind) => LibraryAction::Merge(kind, assets.to_vec()),
             Self::CopyAdjustments => LibraryAction::CopyAdjustments(assets.first()?.clone()),
             Self::PasteAdjustments => LibraryAction::PasteAdjustments(assets.to_vec()),
@@ -1224,12 +1242,33 @@ pub(crate) fn show_library_action_overlays(
         }
     }
 
+    let lens_corrections = app.preferences.automatic_lens_correction.corrections;
+    let batch_choice = app
+        .library
+        .batch_edit_dialog
+        .as_mut()
+        .map(|dialog| show_batch_edit_dialog(ui, dialog, lens_corrections));
+    match batch_choice {
+        Some(moduwu_design::DialogAction::Confirm) => {
+            if let Some(LibraryBatchEditDialog { assets, edit }) =
+                app.library.batch_edit_dialog.take()
+            {
+                start_transfer(app, assets, LibraryTransfer::Batch(edit), frame);
+            }
+        }
+        Some(moduwu_design::DialogAction::Cancel) => app.library.batch_edit_dialog = None,
+        Some(moduwu_design::DialogAction::None) | None => {}
+    }
+
     let can_regenerate = app.can_start_library_ai_mask_refresh();
     let refresh_choice = app
         .library
         .ai_mask_refresh_prompt
         .as_ref()
         .and_then(|prompt| {
+            if prompt.requested {
+                return can_regenerate.then_some(AiMaskRefreshChoice::Regenerate);
+            }
             show_ai_mask_refresh_choice(
                 ui,
                 "library-ai-mask-refresh-prompt",

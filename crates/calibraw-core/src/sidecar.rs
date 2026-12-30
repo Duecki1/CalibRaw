@@ -804,9 +804,13 @@ impl From<std::io::Error> for SidecarError {
     }
 }
 
+mod batch_edit;
 mod desktop;
 mod transfer;
 
+pub use batch_edit::{
+    BatchAiDenoise, BatchEdit, BatchLens, BatchNoiseReduction, BatchRotation, ToneShift,
+};
 pub(crate) use transfer::is_manual_mask_kind;
 pub use transfer::{
     adjustment_group_is_edited, transfer_edits, AdjustmentCopySettings, AdjustmentPasteMode,

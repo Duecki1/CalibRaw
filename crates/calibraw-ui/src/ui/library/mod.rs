@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 mod actions;
 mod adjustments;
 mod badges;
+mod batch_edit;
 mod catalog;
 mod clipboard;
 mod companions;
@@ -56,6 +57,7 @@ pub(crate) use state::ReviewSave;
 use actions::*;
 use adjustments::*;
 use badges::*;
+use batch_edit::{show_batch_edit_dialog, LibraryBatchEditDialog};
 use catalog::*;
 use clipboard::*;
 use companions::*;
@@ -869,6 +871,9 @@ struct LibraryPermanentDeleteConfirmation {
 #[derive(Clone)]
 struct LibraryAiMaskRefreshPrompt {
     assets: Vec<LibraryAsset>,
+    /// The results were asked for, by turning on AI denoise in Batch edit, so
+    /// they are generated without the question.
+    requested: bool,
 }
 
 struct RawImportResult {
@@ -1143,6 +1148,7 @@ pub(crate) struct LibraryState {
     export_dialog: Option<LibraryExportDialog>,
     adjustment_copy_dialog: Option<LibraryAdjustmentCopyDialog>,
     adjustment_paste_dialog: Option<LibraryAdjustmentPasteDialog>,
+    batch_edit_dialog: Option<LibraryBatchEditDialog>,
     ai_mask_refresh_prompt: Option<LibraryAiMaskRefreshPrompt>,
 }
 

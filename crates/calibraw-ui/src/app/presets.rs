@@ -489,12 +489,18 @@ impl CalibRawApp {
         Some(self.presets.folder().ok()?.join(file))
     }
 
-    pub(crate) fn apply_new_photo_preset(&mut self, frame: &eframe::Frame) {
-        let Some(path) = self.new_photo_preset_path() else {
-            return;
-        };
-        let Some(preset) = self.presets.get(&path).cloned() else {
+    /// The preset applied to photos opened for the first time.
+    pub(in crate::app) fn new_photo_preset(&self) -> Option<&Preset> {
+        let path = self.new_photo_preset_path()?;
+        let preset = self.presets.get(&path);
+        if preset.is_none() {
             log::warn!("the preset for new photos is missing: {}", path.display());
+        }
+        preset
+    }
+
+    pub(crate) fn apply_new_photo_preset(&mut self, frame: &eframe::Frame) {
+        let Some(preset) = self.new_photo_preset().cloned() else {
             return;
         };
         let result = self.apply_edit_transfer_to_current(
