@@ -1,8 +1,8 @@
 //! GPU inputs that only some effects read, allocated the first time one of
 //! them renders: scene depth and the scene map that every depth-reading effect
 //! shares, the scene shadow map, the image-light map that Fog and Smoke
-//! scatter, the contours and the light that Glow and Neon emit into the scene,
-//! the haze map Dehaze applies, the LUT the view pass applies, the scene
+//! scatter, the surroundings Surface measures broad light against, the contours
+//! and the light that Glow and Neon emit into the scene, the haze map Dehaze applies, the LUT the view pass applies, the scene
 //! bake (`scene`), whose working image a pass of this pipeline accumulates,
 //! the Glow's pyramids (`styled_glow`) and Lens Blur's textures (`defocus`).
 //!
@@ -41,6 +41,8 @@ pub(super) const IMAGE_LIGHT_PASSES: usize = 4;
 /// The haze passes (haze_analysis.wgsl): accumulate, airlight, transmission
 /// and the guided filter's two window passes.
 pub(super) const HAZE_PASSES: usize = 5;
+/// The surroundings passes (tone_analysis.wgsl): accumulate and resolve.
+pub(super) const SURROUNDINGS_PASSES: usize = 2;
 /// The scene emission passes (scene_emission.wgsl): the emitter grid, then the
 /// light on surfaces and in the volume.
 pub(super) const SCENE_EMISSION_PASSES: usize = 3;
@@ -58,10 +60,18 @@ pub(super) enum FullImageMap {
     /// How much of the photo lies on its contours, for Neon's scene light
     /// (tone_analysis.wgsl). Views copy the grid itself; it has no resolve.
     Contours,
+    /// How bright the photo is around each cell, for Surface's Glow
+    /// (tone_analysis.wgsl).
+    Surroundings,
 }
 
 impl FullImageMap {
-    pub(super) const ALL: [Self; 3] = [Self::ImageLights, Self::Haze, Self::Contours];
+    pub(super) const ALL: [Self; 4] = [
+        Self::ImageLights,
+        Self::Haze,
+        Self::Contours,
+        Self::Surroundings,
+    ];
 }
 
 /// The resources of an allocated [`FullImageMap`].
@@ -95,6 +105,10 @@ pub(super) enum InputBoundPass {
     Haze(usize),
     /// Accumulation into the contour grid.
     Contours,
+    /// Accumulation into the surroundings grid, then its resolve.
+    Surroundings(usize),
+    /// `apply_surface_node`, which reads the surroundings.
+    Surface,
     /// One of the scene emission passes, in pass order.
     SceneEmission(usize),
     /// Accumulation into the scene bake's working image.
@@ -118,6 +132,8 @@ struct InputBindGroups {
     image_lights: [wgpu::BindGroup; IMAGE_LIGHT_PASSES],
     haze: [wgpu::BindGroup; HAZE_PASSES],
     contours: wgpu::BindGroup,
+    surroundings: [wgpu::BindGroup; SURROUNDINGS_PASSES],
+    surface: wgpu::BindGroup,
     scene_emission: [wgpu::BindGroup; SCENE_EMISSION_PASSES],
     scene_bake_accumulation: wgpu::BindGroup,
     styled_glow: StyledGlowBindGroups,
@@ -136,6 +152,8 @@ impl InputBindGroups {
             InputBoundPass::ImageLights(index) => &self.image_lights[index],
             InputBoundPass::Haze(index) => &self.haze[index],
             InputBoundPass::Contours => &self.contours,
+            InputBoundPass::Surroundings(index) => &self.surroundings[index],
+            InputBoundPass::Surface => &self.surface,
             InputBoundPass::SceneEmission(index) => &self.scene_emission[index],
             InputBoundPass::SceneBakeAccumulation => &self.scene_bake_accumulation,
             InputBoundPass::StyledGlow(program) => self.styled_glow.first(program),
@@ -153,6 +171,8 @@ pub(super) struct InputBindingSources {
     pub(super) image_light_layouts: [wgpu::BindGroupLayout; IMAGE_LIGHT_PASSES],
     pub(super) haze_layouts: [wgpu::BindGroupLayout; HAZE_PASSES],
     pub(super) contour_layout: wgpu::BindGroupLayout,
+    pub(super) surroundings_layouts: [wgpu::BindGroupLayout; SURROUNDINGS_PASSES],
+    pub(super) surface_layout: wgpu::BindGroupLayout,
     pub(super) scene_emission_layouts: [wgpu::BindGroupLayout; SCENE_EMISSION_PASSES],
     pub(super) scene_bake_accumulation_layout: wgpu::BindGroupLayout,
     pub(super) styled_glow_layouts: [wgpu::BindGroupLayout; STYLED_GLOW_PASSES],
@@ -177,6 +197,8 @@ pub(super) struct InputBindingSources {
     pub(super) mask_sampler: wgpu::Sampler,
     pub(super) full_image_mask: wgpu::TextureView,
     pub(super) pixelate_blocks: wgpu::TextureView,
+    /// Where the last level of the detail pyramid and of Surface's cascade lies.
+    pub(super) detail_pyramid: wgpu::TextureView,
 }
 
 /// The image-light grid and its maps (tone_analysis.wgsl).
@@ -243,6 +265,41 @@ impl ContourInputs {
                     | wgpu::BufferUsages::COPY_SRC
                     | wgpu::BufferUsages::COPY_DST,
             ),
+        }
+    }
+}
+
+/// The surroundings grid and its map (tone_analysis.wgsl).
+struct SurroundingsInputs {
+    cells: wgpu::Buffer,
+    /// The blurred grid Surface samples; cropped and zoomed views copy it from
+    /// the full frame.
+    map: wgpu::Texture,
+    map_view: wgpu::TextureView,
+}
+
+impl SurroundingsInputs {
+    /// Inputs for a grid of `edge` × `edge` cells.
+    fn new(device: &wgpu::Device, edge: u32) -> Self {
+        let map = create_processing_texture(
+            device,
+            texture_size(edge, edge),
+            SURROUNDINGS_FORMAT,
+            wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            "calibraw full-image surroundings map",
+        );
+        Self {
+            cells: create_gpu_buffer(
+                device,
+                "calibraw surroundings grid",
+                surroundings_cells_bytes(edge),
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            ),
+            map_view: default_texture_view(&map),
+            map,
         }
     }
 }
@@ -426,6 +483,7 @@ struct BoundInputs<'a> {
     image_lights: &'a ImageLightInputs,
     haze: &'a HazeInputs,
     contours: &'a ContourInputs,
+    surroundings: &'a SurroundingsInputs,
     scene_emission: &'a SceneEmissionInputs,
     look_lut: &'a LookLutInputs,
     graphics: &'a GraphicsAtlasTexture,
@@ -868,6 +926,46 @@ impl InputBindingSources {
                 buffer_binding(78, &inputs.contours.cells),
             ],
         );
+        let [accumulate, resolve] = &self.surroundings_layouts;
+        let surroundings = [
+            create_bind_group(
+                device,
+                "bg surroundings accumulation",
+                accumulate,
+                &[
+                    buffer_binding(0, &self.camera_uniforms),
+                    texture_binding(11, &self.scene),
+                    buffer_binding(20, &self.profile),
+                    buffer_binding(141, &inputs.surroundings.cells),
+                ],
+            ),
+            create_bind_group(
+                device,
+                "bg surroundings resolve",
+                resolve,
+                &[
+                    buffer_binding(0, &self.camera_uniforms),
+                    buffer_binding(141, &inputs.surroundings.cells),
+                    texture_binding(142, &inputs.surroundings.map_view),
+                ],
+            ),
+        ];
+        let surface = create_bind_group(
+            device,
+            "bg Surface",
+            &self.surface_layout,
+            &[
+                buffer_binding(0, &self.camera_uniforms),
+                texture_binding(17, &self.tone_guide),
+                texture_binding(22, &self.tex2),
+                texture_binding(23, &self.tex1),
+                texture_binding(27, &self.mask),
+                sampler_binding(28, &self.mask_sampler),
+                buffer_binding(33, &self.mask_data),
+                texture_binding(50, &self.detail_pyramid),
+                texture_binding(143, &inputs.surroundings.map_view),
+            ],
+        );
         let emission = inputs.scene_emission;
         let [emitters, surfaces, volume] = &self.scene_emission_layouts;
         let scene_emission = [
@@ -925,6 +1023,8 @@ impl InputBindingSources {
             image_lights,
             haze: haze_groups,
             contours,
+            surroundings,
+            surface,
             scene_emission,
             scene_bake_accumulation: create_bind_group(
                 device,
@@ -959,6 +1059,7 @@ struct Allocated {
     image_lights: Option<ImageLightInputs>,
     haze: Option<HazeInputs>,
     contours: Option<ContourInputs>,
+    surroundings: Option<SurroundingsInputs>,
     scene_emission: Option<SceneEmissionInputs>,
     look_lut: Option<LookLutInputs>,
     /// The LUT that last failed to upload and why, so it is not retried for
@@ -988,6 +1089,7 @@ pub(super) struct EffectInputs {
     placeholder_image_lights: ImageLightInputs,
     placeholder_haze: HazeInputs,
     placeholder_contours: ContourInputs,
+    placeholder_surroundings: SurroundingsInputs,
     placeholder_scene_emission: SceneEmissionInputs,
     placeholder_look_lut: LookLutInputs,
     placeholder_graphics: GraphicsAtlasTexture,
@@ -1012,6 +1114,8 @@ impl EffectInputs {
         let placeholder_image_lights = ImageLightInputs::new(device, 1);
         let placeholder_haze = HazeInputs::new(device, 1);
         let placeholder_contours = ContourInputs::new(device, 1);
+        // Never read: Surface skips it unless its Glow is set.
+        let placeholder_surroundings = SurroundingsInputs::new(device, 1);
         // Never read: receivers skip the light unless an effect emits it.
         let placeholder_scene_emission = SceneEmissionInputs::new(device, 1, 1, 1);
         // Never read: the view pass skips the LUT unless one was uploaded.
@@ -1028,6 +1132,7 @@ impl EffectInputs {
                 image_lights: &placeholder_image_lights,
                 haze: &placeholder_haze,
                 contours: &placeholder_contours,
+                surroundings: &placeholder_surroundings,
                 scene_emission: &placeholder_scene_emission,
                 look_lut: &placeholder_look_lut,
                 graphics: &placeholder_graphics,
@@ -1044,6 +1149,7 @@ impl EffectInputs {
             placeholder_image_lights,
             placeholder_haze,
             placeholder_contours,
+            placeholder_surroundings,
             placeholder_scene_emission,
             placeholder_look_lut,
             placeholder_graphics,
@@ -1055,6 +1161,7 @@ impl EffectInputs {
                 image_lights: None,
                 haze: None,
                 contours: None,
+                surroundings: None,
                 scene_emission: None,
                 look_lut: None,
                 look_lut_failure: None,
@@ -1129,6 +1236,15 @@ impl EffectInputs {
                     return;
                 }
                 allocated.contours = Some(ContourInputs::new(&self.device, CONTOUR_GRID_LONG));
+            }
+            FullImageMap::Surroundings => {
+                if allocated.surroundings.is_some() {
+                    return;
+                }
+                allocated.surroundings = Some(SurroundingsInputs::new(
+                    &self.device,
+                    SURROUNDINGS_GRID_LONG,
+                ));
             }
         }
         self.rebind(&mut allocated);
@@ -1227,6 +1343,10 @@ impl EffectInputs {
                     .contours
                     .as_ref()
                     .unwrap_or(&self.placeholder_contours),
+                surroundings: allocated
+                    .surroundings
+                    .as_ref()
+                    .unwrap_or(&self.placeholder_surroundings),
                 scene_emission: allocated
                     .scene_emission
                     .as_ref()
@@ -1563,6 +1683,16 @@ impl EffectInputs {
                         cells: contours.cells.clone(),
                         textures: Vec::new(),
                         buffers: vec![contours.cells.clone()],
+                    })
+            }
+            FullImageMap::Surroundings => {
+                allocated
+                    .surroundings
+                    .as_ref()
+                    .map(|surroundings| FullImageMapResources {
+                        cells: surroundings.cells.clone(),
+                        textures: vec![surroundings.map.clone()],
+                        buffers: Vec::new(),
                     })
             }
         }

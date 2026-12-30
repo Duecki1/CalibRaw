@@ -75,7 +75,7 @@ use builder::*;
 pub use clipping::{PreviewClippingGpu, PreviewClippingProgram};
 use effect_inputs::{
     EffectInputs, FullImageMap, InputBindingSources, InputBoundPass, HAZE_PASSES,
-    SCENE_EMISSION_PASSES,
+    SCENE_EMISSION_PASSES, SURROUNDINGS_PASSES,
 };
 use effect_programs::{EffectModules, EffectPrograms, EffectSet, Readiness};
 pub(crate) use geometry_resample::{
@@ -563,10 +563,9 @@ impl StageIndices {
             }
         }
         visit(self.adjustment_effects_pass_index);
-        let surface_levels = params.surface_levels();
-        if surface_levels == 0 {
+        let Some(surface_levels) = params.surface_levels() else {
             return true;
-        }
+        };
         let start = self.surface_start_index;
         (start..start + surface_levels).for_each(&mut visit);
         visit(start + DETAIL_PYRAMID_LEVELS);

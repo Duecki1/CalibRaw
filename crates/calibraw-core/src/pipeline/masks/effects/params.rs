@@ -887,6 +887,7 @@ pub mod surface {
     use super::*;
 
     float_param!(SHINE, "Shine", -100.0, 100.0, 0.0, 1.0, 0, None);
+    float_param!(GLOW, "Glow", -100.0, 100.0, 0.0, 1.0, 0, None);
     float_param!(PORES, "Pores & Lines", -100.0, 100.0, 0.0, 1.0, 0, None);
     float_param!(BLOTCHES, "Blotches", -100.0, 100.0, 0.0, 1.0, 0, None);
 }

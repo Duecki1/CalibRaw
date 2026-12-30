@@ -567,6 +567,17 @@ fn image_light_grid() -> vec2<u32> {
     return full_image_grid(IMAGE_LIGHT_GRID_LONG);
 }
 
+// Surroundings (tone_analysis.wgsl): how bright the photo is around each cell of
+// a coarse full-image grid with SURROUNDINGS_GRID_LONG cells along its longer
+// edge, stored in a texture and a buffer sized for a square grid. Matches
+// SURROUNDINGS_GRID_LONG in Rust.
+const SURROUNDINGS_GRID_LONG: u32 = 32u;
+
+// Cells of the surroundings grid across and down the full image.
+fn surroundings_grid() -> vec2<u32> {
+    return full_image_grid(SURROUNDINGS_GRID_LONG);
+}
+
 // Contours (tone_analysis.wgsl `accumulate_contours`): how much of each cell of a
 // coarse full-image grid lies on the photo's contours, for effects that emit light
 // along them (Neon, scene_emission.wgsl). A cell counts its sampled pixels by the

@@ -14,6 +14,11 @@ pub(super) const IMAGE_LIGHT_BANDS: u32 = 16;
 pub(super) const IMAGE_LIGHT_CELL_BYTES: u64 = IMAGE_LIGHT_BANDS as u64 * 16;
 pub(super) const IMAGE_LIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
+/// Surroundings (tone_analysis.wgsl): grid cells along the full image's longer
+/// edge. The texture and the cell buffer are sized for a square grid.
+pub(super) const SURROUNDINGS_GRID_LONG: u32 = 32;
+pub(super) const SURROUNDINGS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
 /// Contours (tone_analysis.wgsl, `ContourCell` in common.wgsl): grid cells
 /// along the full image's longer edge and the bins each cell counts. The cell
 /// buffer is sized for a square grid.
@@ -61,6 +66,11 @@ pub(super) const HAZE_MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb
 /// Bytes of an image-light grid of `edge` × `edge` cells.
 pub(super) const fn image_light_cells_bytes(edge: u32) -> u64 {
     edge as u64 * edge as u64 * IMAGE_LIGHT_CELL_BYTES
+}
+
+/// Bytes of a surroundings grid of `edge` × `edge` cells: a sum and a count.
+pub(super) const fn surroundings_cells_bytes(edge: u32) -> u64 {
+    edge as u64 * edge as u64 * 8
 }
 
 /// Bytes of a contour grid of `edge` × `edge` cells.
@@ -562,6 +572,24 @@ pub(super) fn build_gpu_resource_plan(input: GpuResourcePlanInput) -> Result<Gpu
             1,
             1,
             IMAGE_LIGHT_FORMAT,
+        )?,
+    );
+    push_entry(
+        &mut entries,
+        "surroundings grid buffer",
+        GpuResourceResidency::OnDemand,
+        aligned_buffer_bytes(surroundings_cells_bytes(SURROUNDINGS_GRID_LONG))?,
+    );
+    push_entry(
+        &mut entries,
+        "surroundings texture",
+        GpuResourceResidency::OnDemand,
+        texture_allocation_bytes(
+            SURROUNDINGS_GRID_LONG,
+            SURROUNDINGS_GRID_LONG,
+            1,
+            1,
+            SURROUNDINGS_FORMAT,
         )?,
     );
     push_entry(

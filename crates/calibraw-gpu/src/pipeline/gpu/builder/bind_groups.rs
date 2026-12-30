@@ -866,6 +866,8 @@ pub(in crate::pipeline::gpu) fn input_binding_sources(
         ],
         haze_layouts: layouts.bgl_haze.clone(),
         contour_layout: layouts.bgl_contour_accumulate.clone(),
+        surroundings_layouts: layouts.bgl_surroundings.clone(),
+        surface_layout: layouts.bgl_surface.clone(),
         scene_emission_layouts: layouts.bgl_scene_emission.clone(),
         scene_bake_accumulation_layout: layouts.bgl_scene_bake_accumulation.clone(),
         styled_glow_layouts: layouts.bgl_styled_glow.clone(),
@@ -888,5 +890,6 @@ pub(in crate::pipeline::gpu) fn input_binding_sources(
         mask_sampler: surfaces.mask_sampler.clone(),
         full_image_mask: surfaces.full_image_mask_view.clone(),
         pixelate_blocks: output_scratch(surfaces).clone(),
+        detail_pyramid: output_scratch(surfaces).clone(),
     }
 }

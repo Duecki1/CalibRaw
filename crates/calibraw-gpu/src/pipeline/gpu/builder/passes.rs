@@ -191,6 +191,10 @@ pub(in crate::pipeline::gpu) struct StageIndices {
     /// the scene effects and the blurs but come last so that adding them kept
     /// earlier positions.
     pub(in crate::pipeline::gpu) surface_start_index: usize,
+    /// Accumulation into the surroundings grid, which runs with the tone stage,
+    /// then its resolve. They come last so that adding them kept earlier
+    /// positions.
+    pub(in crate::pipeline::gpu) surroundings_pass_index: usize,
     pub(in crate::pipeline::gpu) pass_count: usize,
 }
 
@@ -255,6 +259,7 @@ impl StageIndices {
         let capture_deconvolution_start_index = take(CAPTURE_DECONVOLUTION_ENTRIES.len());
         let mask_denoise_start_index = take(MASK_DENOISE_ENTRIES.len());
         let surface_start_index = take(DETAIL_PYRAMID_LEVELS + 1);
+        let surroundings_pass_index = take(SURROUNDINGS_PASSES);
         let pass_count = next;
         Self {
             highlight_pass_index,
@@ -302,6 +307,7 @@ impl StageIndices {
             capture_deconvolution_start_index,
             mask_denoise_start_index,
             surface_start_index,
+            surroundings_pass_index,
             pass_count,
         }
     }
@@ -322,6 +328,11 @@ impl StageIndices {
             FullImageMap::Contours => FullImageMapPasses {
                 accumulate: self.contour_accumulate_pass_index,
                 resolve: self.scene_emission_pass_index..self.scene_emission_pass_index,
+            },
+            FullImageMap::Surroundings => FullImageMapPasses {
+                accumulate: self.surroundings_pass_index,
+                resolve: self.surroundings_pass_index + 1
+                    ..self.surroundings_pass_index + SURROUNDINGS_PASSES,
             },
         }
     }
@@ -1019,10 +1030,28 @@ pub(in crate::pipeline::gpu) fn assemble_passes(
     passes.push(assembler.make_pass(
         shaders.creative_effects_module.as_ref(),
         "apply_surface_node",
-        &layouts.bgl_adjust_effects,
-        groups.bg_adjust_effects_copy.clone(),
+        &layouts.bgl_surface,
+        InputBoundPass::Surface,
         image_workgroups,
     ));
+
+    ensure_planned(&passes, indices.surroundings_pass_index, "surroundings")?;
+    for (index, entry) in ["accumulate_surroundings", "resolve_surroundings"]
+        .into_iter()
+        .enumerate()
+    {
+        passes.push(assembler.make_pass(
+            shaders.tone_analysis_module.as_ref(),
+            entry,
+            &layouts.bgl_surroundings[index],
+            InputBoundPass::Surroundings(index),
+            [
+                SURROUNDINGS_GRID_LONG.div_ceil(WORKGROUP_EDGE),
+                SURROUNDINGS_GRID_LONG.div_ceil(WORKGROUP_EDGE),
+                1,
+            ],
+        ));
+    }
 
     // Scale 8 reads `tex1` (not `scene`), so Balanced quality can write its
     // output straight back to `scene` using scale 32's bind group (`tex1 -> scene`)

@@ -168,7 +168,7 @@ struct SceneShape {
     local_tone: bool,
     scene_effects: bool,
     detail_levels: Option<usize>,
-    surface_levels: usize,
+    surface_levels: Option<usize>,
     blur: bool,
     progressive_blur: bool,
     defocus_slots: usize,

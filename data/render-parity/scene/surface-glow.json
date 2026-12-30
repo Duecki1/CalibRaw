@@ -1,0 +1,19 @@
+{
+  "edits": {
+    "exposure": {
+      "exposure": 0.5
+    },
+    "masks": {
+      "global_effects": [
+        {
+          "effect": "Surface",
+          "settings": {
+            "surface": {
+              "glow": 100.0
+            }
+          }
+        }
+      ]
+    }
+  }
+}

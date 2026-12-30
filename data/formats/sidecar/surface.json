@@ -38,6 +38,7 @@
           "settings": {
             "surface": {
               "blotches": -20.0,
+              "glow": 30.0,
               "pores": 0.0,
               "shine": 45.0
             }
@@ -135,6 +136,7 @@
               "settings": {
                 "surface": {
                   "blotches": 0.0,
+                  "glow": -50.0,
                   "pores": -35.0,
                   "shine": -60.0
                 }

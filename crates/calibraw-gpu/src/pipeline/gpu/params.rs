@@ -9,7 +9,7 @@ use super::styled_glow::{
 };
 use super::*;
 use crate::pipeline::effect_lanes::{
-    glow, light_rays, light_shafts, neon, options, pixelate, relight, styled_glow,
+    glow, light_rays, light_shafts, neon, options, pixelate, relight, styled_glow, surface,
 };
 use crate::pipeline::{
     CaptureDeconvolution, EffectOption, EffectPass, Lane, SceneNeeds, SceneRendering, ToneGuide,
@@ -1310,17 +1310,23 @@ impl GpuParams {
             })
     }
 
-    /// How many levels of Surface's cascade (surface.wgsl) run: none without
-    /// the effect, and in a reduced preview only those up to the widest base.
-    /// Always odd, so the last level lands in the output scratch, which
-    /// `apply_surface_node` then reads.
-    pub(super) fn surface_levels(&self) -> usize {
-        if !self
+    /// How many levels of Surface's cascade (surface.wgsl) run, `None` without
+    /// the effect: none for Glow alone, and in a reduced preview only those up
+    /// to the widest base. Otherwise odd, so the last level lands in the output
+    /// scratch, which `apply_surface_node` then reads.
+    pub(super) fn surface_levels(&self) -> Option<usize> {
+        let mut slots = self
             .mask_slots()
             .iter()
-            .any(|mask| mask.runs_in(EffectPass::Surface))
-        {
-            return 0;
+            .filter(|mask| mask.runs_in(EffectPass::Surface))
+            .peekable();
+        slots.peek()?;
+        if !slots.any(|mask| {
+            [surface::SHINE, surface::PORES, surface::BLOTCHES]
+                .iter()
+                .any(|&lane| mask.lane(lane) != 0.0)
+        }) {
+            return Some(0);
         }
         // `resolution_scale` in common.wgsl.
         let short_edge = self.camera.full_width.min(self.camera.full_height).max(1) as f32;
@@ -1334,7 +1340,7 @@ impl GpuParams {
         // The level count whose variance (`detail_level_variance`) is sigma²,
         // with a margin for the shader's rounding.
         let levels = 0.5 * (3.0 * sigma * sigma + 1.0).log2() + 1e-3;
-        (levels.ceil() as usize | 1).min(DETAIL_PYRAMID_LEVELS)
+        Some((levels.ceil() as usize | 1).min(DETAIL_PYRAMID_LEVELS))
     }
 
     /// Whether the creative pass (`apply_creative_effects`) changes the image:
@@ -1624,6 +1630,14 @@ impl GpuParams {
         self.mask_slots().iter().any(neon_lights_scene)
     }
 
+    /// Whether a Surface slot changes the broad light, which it measures
+    /// against the surroundings.
+    fn needs_surroundings(&self) -> bool {
+        self.mask_slots()
+            .iter()
+            .any(|mask| mask.applies(MaskEffect::Surface) && mask.lane(surface::GLOW) != 0.0)
+    }
+
     /// Whether an effect reads `map`, which the tone stage, or the export tone
     /// prepass, must then build.
     pub(super) fn needs_full_image_map(&self, map: FullImageMap) -> bool {
@@ -1631,6 +1645,7 @@ impl GpuParams {
             FullImageMap::ImageLights => self.needs_image_lights(),
             FullImageMap::Haze => self.needs_haze(),
             FullImageMap::Contours => self.needs_contours(),
+            FullImageMap::Surroundings => self.needs_surroundings(),
         }
     }
 

@@ -17,6 +17,15 @@ fn tone_unexposed_working_at(pos: vec2<i32>) -> vec3<f32> {
     return Color::map_negative_gamut(SceneSource::profiled_scene_at(pos));
 }
 
+// The photo at `pos` in stops from scene middle grey, before exposure.
+fn tone_ev_at(pos: vec2<i32>) -> f32 {
+    return clamp(
+        log2(Common::safe_luma(tone_unexposed_working_at(pos)) / ToneCommon::SCENE_MIDDLE_GREY),
+        ToneCommon::TONE_EV_MIN,
+        ToneCommon::TONE_EV_MAX,
+    );
+}
+
 fn tone_guide_cell_size() -> i32 {
     return max(i32(round(Common::camera_uniforms.tone_analysis_scale)), 1);
 }
@@ -54,12 +63,7 @@ fn tone_guide_prepare(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
         loop {
             if x >= cell_max.x { break; }
             let local_pos = vec2<i32>(x, y);
-            let rgb = tone_unexposed_working_at(local_pos);
-            let ev = clamp(
-                log2(Common::safe_luma(rgb) / ToneCommon::SCENE_MIDDLE_GREY),
-                ToneCommon::TONE_EV_MIN,
-                ToneCommon::TONE_EV_MAX,
-            );
+            let ev = tone_ev_at(local_pos);
             log_sum = log_sum + ev;
             if ev > brightest.x {
                 brightest = vec4<f32>(ev, brightest.x, brightest.y, brightest.z);
@@ -534,4 +538,65 @@ fn accumulate_contours(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     // at another resolution scales the lines' width correctly.
     contour_cells[index].bins[Common::CONTOUR_CELL_VECTORS - 1u].y =
         f32(r) / Common::resolution_scale(0.55, 3.0);
+}
+
+// Surroundings (Common::surroundings_grid): the base that Surface's Glow measures
+// broad light against, too wide for an export tile's halo. Every tile adds the
+// samples of its core as the tone guide measures them, in unexposed stops from
+// scene middle grey, and the resolve blurs them with the edge stop of a guided
+// filter (He, Sun and Tang, "Guided Image Filtering", IEEE TPAMI 35(6), 2013,
+// doi:10.1109/TPAMI.2012.213): where the surroundings vary by more than
+// SURROUNDINGS_EPSILON, a brighter area is an object of its own rather than a
+// sheen on one, and less of its difference counts.
+
+// Standard deviation of the blur in cells, about 6% of the longer edge.
+const SURROUNDINGS_SIGMA: f32 = 2.0;
+const SURROUNDINGS_REACH: i32 = 5;
+// Variance in stops² at which half of a difference counts.
+const SURROUNDINGS_EPSILON: f32 = 0.2;
+
+// Each cell's sum in stops (x) and sample count (y).
+@group(0) @binding(141) var<storage, read_write> surroundings_cells: array<vec2<f32>>;
+// The mean in stops (x) and the share of a difference from it that counts (y).
+@group(0) @binding(142) var surroundings_out: texture_storage_2d<rgba16float, write>;
+
+@compute @workgroup_size(8, 8, 1)
+fn accumulate_surroundings(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
+    let grid = Common::surroundings_grid();
+    if gid.x >= grid.x || gid.y >= grid.y { return; }
+    let samples = tile_cell_samples(gid.xy, grid);
+    var sum = vec2<f32>(0.0);
+    for (var y = samples.first.y; y < samples.end.y; y = y + samples.step.y) {
+        for (var x = samples.first.x; x < samples.end.x; x = x + samples.step.x) {
+            sum = sum + vec2<f32>(tone_ev_at(vec2<i32>(x, y) - Common::tile_origin()), 1.0);
+        }
+    }
+    // Tiles are dispatched one after another, so each cell has one writer.
+    surroundings_cells[gid.y * Common::SURROUNDINGS_GRID_LONG + gid.x] += sum;
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn resolve_surroundings(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
+    let grid = Common::surroundings_grid();
+    if gid.x >= grid.x || gid.y >= grid.y { return; }
+    let cell = vec2<i32>(gid.xy);
+    // Weighted sums of the cells' means and squared means, and the weights.
+    var sums = vec3<f32>(0.0);
+    for (var dy = -SURROUNDINGS_REACH; dy <= SURROUNDINGS_REACH; dy = dy + 1) {
+        for (var dx = -SURROUNDINGS_REACH; dx <= SURROUNDINGS_REACH; dx = dx + 1) {
+            let tap = cell + vec2<i32>(dx, dy);
+            if any(tap < vec2<i32>(0)) || any(tap >= vec2<i32>(grid)) { continue; }
+            let data = surroundings_cells[u32(tap.y) * Common::SURROUNDINGS_GRID_LONG + u32(tap.x)];
+            if data.y <= 0.0 { continue; }
+            let mean = data.x / data.y;
+            let distance = f32(dx * dx + dy * dy) / (SURROUNDINGS_SIGMA * SURROUNDINGS_SIGMA);
+            sums = sums + exp(-0.5 * distance) * vec3<f32>(mean, mean * mean, 1.0);
+        }
+    }
+    let mean = sums.x / max(sums.z, 1e-6);
+    let variance = max(sums.y / max(sums.z, 1e-6) - mean * mean, 0.0);
+    let share = SURROUNDINGS_EPSILON / (variance + SURROUNDINGS_EPSILON);
+    textureStore(surroundings_out, cell, vec4<f32>(mean, share, 0.0, 1.0));
 }
