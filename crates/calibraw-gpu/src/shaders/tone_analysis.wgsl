@@ -431,12 +431,52 @@ fn blur_image_lights_vertical(@builtin(global_invocation_id) dispatch_gid: vec3<
         vec4<f32>(mix(core, tail, IMAGE_LIGHT_TAIL_SHARE), 1.0));
 }
 
+// Samples along each edge of a cell of a full-image grid whose cells need not
+// read every pixel.
+const CELL_SAMPLES_PER_EDGE: i32 = 16;
+
+// The samples this tile takes in a cell of a full-image grid, in global pixels:
+// every `step` from `first`, before `end`. They lie on a lattice anchored at the
+// cell's first pixel, so every tile and the preview take the same ones. Only the
+// tile's core counts, so overlapping tile halos add nothing twice.
+struct CellSamples {
+    first: vec2<i32>,
+    end: vec2<i32>,
+    step: vec2<i32>,
+}
+
+fn tile_cell_samples(cell: vec2<u32>, grid: vec2<u32>) -> CellSamples {
+    let span_x = Common::full_image_grid_pixel_span(
+        cell.x,
+        grid.x,
+        Common::camera_uniforms.full_width,
+    );
+    let span_y = Common::full_image_grid_pixel_span(
+        cell.y,
+        grid.y,
+        Common::camera_uniforms.full_height,
+    );
+    let start = vec2<i32>(span_x.x, span_y.x);
+    let end = vec2<i32>(span_x.y, span_y.y);
+    let step = max((end - start) / CELL_SAMPLES_PER_EDGE, vec2<i32>(1));
+    let core = vec4<i32>(Common::camera_uniforms.tone_histogram_bounds);
+    let origin = Common::tile_origin();
+    let tile_end = origin + vec2<i32>(
+        i32(Common::camera_uniforms.width),
+        i32(Common::camera_uniforms.height),
+    );
+    let lo = max(max(start, core.xy), origin);
+    let hi = min(min(end, core.zw), tile_end);
+    // The first lattice sample at or after `lo`.
+    let first = start + (lo - start + step - vec2<i32>(1)) / step * step;
+    return CellSamples(first, hi, step);
+}
+
 // Contours (Common::ContourCell): every export tile adds the samples of its core
 // to the shared grid during the tone prepass, as the image lights do, so emitters
-// tracing the photo's contours light the scene from the whole image. Samples lie
-// on a lattice anchored at each cell's first pixel, so every tile and the preview
-// take the same ones. Contrast is measured in unexposed luminance; Neon's soft
-// black floor depends on exposure, which the reader applies per bin.
+// tracing the photo's contours light the scene from the whole image. Contrast is
+// measured in unexposed luminance; Neon's soft black floor depends on exposure,
+// which the reader applies per bin.
 @group(0) @binding(78) var<storage, read_write> contour_cells: array<Common::ContourCell>;
 
 fn contour_luminance_at(pos: vec2<i32>) -> f32 {
@@ -449,40 +489,15 @@ fn accumulate_contours(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     let gid = Common::dispatch_id(dispatch_gid);
     let grid = Common::contour_grid();
     if gid.x >= grid.x || gid.y >= grid.y { return; }
-    let span_x = Common::full_image_grid_pixel_span(
-        gid.x,
-        grid.x,
-        Common::camera_uniforms.full_width,
-    );
-    let span_y = Common::full_image_grid_pixel_span(
-        gid.y,
-        grid.y,
-        Common::camera_uniforms.full_height,
-    );
-    // Only this tile's core counts, so overlapping tile halos add nothing twice.
-    let bounds = vec4<i32>(Common::camera_uniforms.tone_histogram_bounds);
-    let origin = Common::tile_origin();
-    let tile_end = origin + vec2<i32>(
-        i32(Common::camera_uniforms.width),
-        i32(Common::camera_uniforms.height),
-    );
-    let lo = max(max(vec2<i32>(span_x.x, span_y.x), bounds.xy), origin);
-    let hi = min(min(vec2<i32>(span_x.y, span_y.y), bounds.zw), tile_end);
-    if any(hi <= lo) { return; }
-    let cell_start = vec2<i32>(span_x.x, span_y.x);
-    let step = vec2<i32>(
-        Common::contour_sample_step(span_x.y - span_x.x),
-        Common::contour_sample_step(span_y.y - span_y.x),
-    );
-    // The first lattice sample at or after `lo`.
-    let first = cell_start + (lo - cell_start + step - vec2<i32>(1)) / step * step;
+    let samples = tile_cell_samples(gid.xy, grid);
+    if any(samples.end <= samples.first) { return; }
     let r = Common::contour_radius();
 
     var counts: array<f32, Common::CONTOUR_BINS>;
     var total = 0.0;
-    for (var y = first.y; y < hi.y; y = y + step.y) {
-        for (var x = first.x; x < hi.x; x = x + step.x) {
-            let p = vec2<i32>(x, y) - origin;
+    for (var y = samples.first.y; y < samples.end.y; y = y + samples.step.y) {
+        for (var x = samples.first.x; x < samples.end.x; x = x + samples.step.x) {
+            let p = vec2<i32>(x, y) - Common::tile_origin();
             let tl = contour_luminance_at(p + vec2<i32>(-r, -r));
             let tc = contour_luminance_at(p + vec2<i32>(0, -r));
             let tr = contour_luminance_at(p + vec2<i32>(r, -r));

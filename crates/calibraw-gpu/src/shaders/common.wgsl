@@ -599,8 +599,6 @@ const CONTOUR_CONTRAST_STOPS_PER_BIN: f32 = 0.6666667;
 const CONTOUR_BRIGHTNESS_LOWEST_EV: f32 = -12.0;
 const CONTOUR_BRIGHTNESS_STOPS_PER_BIN: f32 = 2.0;
 const CONTOUR_MIDDLE_GREY: f32 = 0.18;
-// Samples per cell edge at most; larger cells sample a lattice.
-const CONTOUR_SAMPLES_PER_CELL_EDGE: i32 = 16;
 
 // Cells of the contour grid across and down the full image.
 fn contour_grid() -> vec2<u32> {
@@ -636,11 +634,6 @@ fn contour_brightness_at(bin: u32) -> f32 {
 // cell on a line by their own spacing over this one.
 fn contour_radius() -> i32 {
     return max(i32(round(resolution_scale(0.55, 3.0))), 1);
-}
-
-// Pixels between samples along a cell edge `span` pixels long.
-fn contour_sample_step(span: i32) -> i32 {
-    return max(span / CONTOUR_SAMPLES_PER_CELL_EDGE, 1);
 }
 
 // The full image in shorter-edge units, the unit the scene's image points are in.
