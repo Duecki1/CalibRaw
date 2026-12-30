@@ -7,6 +7,7 @@ mod crop_overlay;
 mod crop_wheel;
 pub(super) use crop_wheel::{crop_wheel_rect, crop_wheel_room};
 mod effect_handles;
+mod focus;
 mod focus_depth;
 mod inpaint;
 pub(super) use effect_handles::EffectHandleInput;

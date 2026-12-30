@@ -9,6 +9,7 @@
 //! used.
 
 use super::*;
+use calibraw_core::focus_cache::{FocusCrop, FOCUS_CACHE_GENERATION};
 use calibraw_core::pipeline::{is_camera_raw_path, RawDisplayMetadata, RawThumbnail};
 use std::fmt::Write as _;
 use std::path::Path;
@@ -180,6 +181,47 @@ pub fn load_cached_library_preview(
         }
     }
     load_cached_jpeg(&path, maximum_edge)
+}
+
+/// Where the focus crop of one version of a photo is kept, and the stamp it
+/// is stored under, which names that version too.
+fn focus_crop_file(
+    app: &AndroidApp,
+    uri: &str,
+    bytes: u64,
+    modified_seconds: u64,
+) -> Result<(PathBuf, String), String> {
+    let stamp = format!("focus-v{FOCUS_CACHE_GENERATION}\n{uri}\n{bytes}\n{modified_seconds}");
+    Ok((cache_file(app, &stamp, ".focus.jpg")?, stamp))
+}
+
+/// The stored focus crop of a library photo, or `None` when it has to be read
+/// from the photo.
+pub fn load_library_focus_crop(
+    app: &AndroidApp,
+    uri: &str,
+    bytes: u64,
+    modified_seconds: u64,
+) -> Result<Option<FocusCrop>, String> {
+    let (path, stamp) = focus_crop_file(app, uri, bytes, modified_seconds)?;
+    let crop = FocusCrop::load(&path, &stamp)?;
+    if crop.is_some() {
+        mark_used(&path);
+    }
+    Ok(crop)
+}
+
+pub fn save_library_focus_crop(
+    app: &AndroidApp,
+    uri: &str,
+    bytes: u64,
+    modified_seconds: u64,
+    crop: &FocusCrop,
+) -> Result<(), String> {
+    let (path, stamp) = focus_crop_file(app, uri, bytes, modified_seconds)?;
+    crop.save(&path, &stamp)?;
+    maintain_thumbnail_cache(app);
+    Ok(())
 }
 
 /// Reads a library photo's preview, and with `read_display_metadata` its

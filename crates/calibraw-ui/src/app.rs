@@ -301,12 +301,13 @@ impl CalibRawApp {
     }
 
     /// Whether the app consumes system back presses: outside the library, or
-    /// while a tutorial shows or the library is selecting or has an open
-    /// folder sidebar to dismiss.
+    /// while a tutorial shows or the library is selecting or has Quick preview or
+    /// an open folder sidebar to dismiss.
     pub(crate) fn handles_back_navigation(&self) -> bool {
         self.ui.active_tab != AppTab::Library
             || self.ui.guide.tour_open()
             || self.library.is_selecting()
+            || self.library.quick_preview_open()
             || self.folders_page_open()
             || self.library.transient_dialog_open()
             || self.adjusting_photos()
@@ -433,6 +434,7 @@ use presets::{fade_preset_edits, PresetEndpoints};
 pub(crate) use presets::{
     GroupDialogMode, PresetAmount, PresetEditor, PresetEditorMode, PresetState,
 };
+mod focus_overlay;
 mod full_resolution;
 mod highlight_model_fit;
 mod interaction;
@@ -443,6 +445,7 @@ mod preview_dispatch_gate;
 mod preview_histogram;
 mod preview_texture;
 mod preview_viewport;
+pub(crate) use focus_overlay::FocusMarks;
 pub(crate) use full_resolution::FullResolutionState;
 pub(crate) use highlight_model_fit::HighlightModelFit;
 pub(crate) use interactive_preview::{shown_pipeline, InteractiveState};

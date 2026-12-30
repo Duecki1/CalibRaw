@@ -33,6 +33,7 @@ mod deferred_metadata;
 mod dialogs;
 mod export;
 mod filter;
+mod focus;
 mod folders;
 mod hover;
 mod keys;
@@ -65,6 +66,7 @@ use deferred_metadata::*;
 use dialogs::*;
 use export::*;
 use filter::*;
+use focus::{paint_verdict_badge, show_quick_preview, EntryFocus, LibraryFocus, FOCUS_ICON};
 use folders::catalog::*;
 use folders::files::*;
 use keys::*;
@@ -346,6 +348,9 @@ pub(crate) struct LibraryView {
     pub(crate) square_thumbnails: bool,
     /// Also show the photos of every folder below the selected one.
     pub(crate) include_subfolders: bool,
+    /// Focus crops: each tile shows its photo at 100% where the camera
+    /// focused.
+    pub(crate) focus_crops: bool,
 }
 
 /// The manual worker setting's initial and reset value.
@@ -394,8 +399,8 @@ pub(crate) struct LibraryAssetMetadata {
     pub(crate) bytes: u64,
     pub(crate) dimensions_hint: Option<[u32; 2]>,
     /// Capture settings, zero until they have been read or when the file does
-    /// not record them. The media library filters by them but does not show
-    /// them ([`LibraryAsset::shows_capture_settings`]).
+    /// not record them. The media library filters by them and shows them in
+    /// Quick preview, not in its grid ([`LibraryAsset::shows_capture_settings`]).
     pub(crate) iso_speed: f32,
     pub(crate) shutter_seconds: f32,
     pub(crate) focal_length: f32,
@@ -487,9 +492,9 @@ impl LibraryAsset {
         }
     }
 
-    /// Whether the library shows the photo's capture settings and sorts it by
-    /// the date it was taken. Media-library photos show none and stay on their
-    /// file date.
+    /// Whether the grid shows the photo's capture settings and sorts it by the
+    /// date it was taken. Media-library photos show none there and stay on
+    /// their file date.
     fn shows_capture_settings(&self) -> bool {
         match self.locator {
             SidecarTarget::Desktop(_) => true,
@@ -545,6 +550,7 @@ pub(crate) struct LibraryEntry {
     thumbnail_loads_received: u32,
     edits: ThumbnailEdits,
     last_used: u64,
+    focus: EntryFocus,
 }
 
 impl LibraryEntry {
@@ -657,6 +663,8 @@ pub(crate) enum ThumbnailStage {
     Previews,
     /// Rendering the saved edits that previews do not show, after them.
     Edits,
+    /// Reading what is known of every photo's focus, while that is used.
+    Focus,
 }
 
 impl ThumbnailBackgroundProgress {
@@ -1107,6 +1115,8 @@ pub(crate) struct LibraryState {
     thumbnail_progress: ThumbnailBackgroundProgress,
     /// Renders the saved edits of photos whose thumbnail does not show them.
     developed: DevelopedRenders,
+    /// Focus crops, Quick preview and the comparison of bursts.
+    focus: LibraryFocus,
     /// The editor's GPU device for those renders, once the app has one.
     saved_edits_gpu: Option<crate::app::SavedEditsGpu>,
     scanning: bool,

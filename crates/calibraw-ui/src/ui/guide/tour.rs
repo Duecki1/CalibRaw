@@ -140,6 +140,22 @@ impl Tour {
                         tr("Switch between browsing your photos and editing one."),
                     ),
                 ],
+                // The library shows one of the two.
+                vec![
+                    spot(
+                        Anchor::LibraryQuickPreview,
+                        tr("Quick preview"),
+                        pick(
+                            tr("See one photo at a time with its details, and check its sharpness: a box marks where the camera focused. Click the photo to see it at 100%."),
+                            tr("See one photo at a time with its details, and check its sharpness: a box marks where the camera focused. Swipe for the next photo, or tap one to see it at 100%."),
+                        ),
+                    ),
+                    spot(
+                        Anchor::LibraryQuickPreviewMenu,
+                        tr("Quick preview"),
+                        tr("Pick Quick preview in this menu to see one photo at a time with its details, and check its sharpness: a box marks where the camera focused. Swipe for the next photo, or tap one to see it at 100%."),
+                    ),
+                ],
             ],
             Self::Edit => vec![
                 vec![

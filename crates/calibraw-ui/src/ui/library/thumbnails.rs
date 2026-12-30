@@ -285,6 +285,7 @@ pub(super) fn new_library_entry(asset: LibraryAsset) -> LibraryEntry {
         thumbnail_loads_received: 0,
         edits: ThumbnailEdits::Unedited,
         last_used: 0,
+        focus: EntryFocus::default(),
     }
 }
 

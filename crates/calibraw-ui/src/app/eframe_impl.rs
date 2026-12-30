@@ -43,6 +43,7 @@ impl CalibRawApp {
     pub(super) fn release_optional_gpu_memory(&mut self) {
         self.discard_auxiliary_previews();
         self.preview.drop_detail_rebuild();
+        self.preview.focus_overlay.release_hidden();
         self.preview.detail_pending_stage = None;
         self.preview.navigation_pending_stage = None;
         self.preview.detail_urgent = false;
@@ -162,6 +163,12 @@ impl CalibRawApp {
                 self.close_tour();
             } else if self.ui.active_tab == AppTab::Library && self.folders_page_open() {
                 self.set_library_folder_sidebar_open(false);
+            } else if self.ui.active_tab == AppTab::Library
+                && self.library.quick_preview_open()
+                // Not behind a dialog that stays.
+                && !self.library.transient_dialog_open()
+            {
+                self.library.close_quick_preview();
             } else if self.ui.active_tab == AppTab::Library && self.library.is_selecting() {
                 self.library.clear_selection();
             } else if self.ui.active_tab == AppTab::Settings {
@@ -341,6 +348,7 @@ impl CalibRawApp {
 
         self.update_preview_histogram(frame);
         self.refresh_preview_clipping(frame);
+        self.update_focus_overlay();
 
         // A preview worker requests the frame that takes its render.
         if !self.preview.worker_rendering()
@@ -744,8 +752,10 @@ impl eframe::App for CalibRawApp {
                 }
                 Sidebar::show_ai_update_on_photo(ui.ctx(), self, frame, canvas);
                 Sidebar::show_remove_draft_on_photo(ui.ctx(), self, frame, canvas);
-                self.show_preview(ui, frame, None, None);
+                let swipe = self.show_preview(ui, frame, None, None);
                 surfaces.round_canvas_corners(ui, canvas, self.develop_ui.filmstrip_open);
+                // Once the photo's frame is drawn: opening the next one closes it.
+                crate::ui::develop::follow_touch_swipe(ui.ctx(), self, swipe, frame);
             }
             AppTab::Settings => Settings::show(ui, self),
         });

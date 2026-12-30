@@ -48,7 +48,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     // Nothing else floats over the photo here.
     crate::ui::preview::remember_mask_list(&context, None);
     crate::ui::preview::remember_photo_control(&context, left.map(|_| exit));
-    app.show_preview(ui, frame, None, None);
+    let swipe = app.show_preview(ui, frame, None, None);
 
     if opacity > 0.0 {
         show_exit_button(&context, app, exit, opacity, left.is_some());
@@ -60,6 +60,8 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         // An idle pointer leaves the photo too.
         context.set_cursor_icon(egui::CursorIcon::None);
     }
+    // Once the photo's frame is drawn: opening the next one closes it.
+    crate::ui::develop::follow_touch_swipe(&context, app, swipe, frame);
 }
 
 /// The exit button at `rect`, at `opacity`; it takes clicks while `shown`.

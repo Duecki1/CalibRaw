@@ -470,6 +470,9 @@ about 33 ms each (`PREVIEW_CHUNK_TARGET`), an export's for 100 ms.
 | Linked folder AI results | one thread per finished AI job, polled through `AndroidState::companion_publishes` | none | copies to the photo the job finished for | error dialog; the result stays usable until the photo closes |
 | Library thumbnails | shared work queue for a worker pool | `AtomicU64` generation; workers exit when it changes | generation bump on folder change | each item's result, success or error, is sent with its generation; older generations are ignored |
 | Edited thumbnails (`ui/library/thumbnails/developed.rs`) | `calibraw-edited-thumbnail` threads, started once every thumbnail of the folder has loaded: one where memory is constrained, elsewhere up to `MAX_RENDERED_THUMBNAIL_WORKERS` within the worker setting. Each renders the saved edits of one photo whose thumbnail does not show them (`ThumbnailEdits::Rendering`) at the thumbnail's size, without lens correction, on the editor's device with the shared preview programs (`app/saved_edits.rs`), and keeps the result as its developed thumbnail. The progress bar under the library's title in its header counts them once the previews are done | `AtomicBool`, checked before decoding and before rendering; set by a rescan and when the library gives way to another tab | the result is shown only while its generation is current and the tile still waits for it; a sidecar that changed while it rendered sends the photo back to the queue | the tile shows the error on hover; failures are collected and shown in one error dialog once no photo is waiting |
+| Focus crops (`ui/library/focus/`) | up to `MAX_FOCUS_WORKERS` `calibraw-focus-crop` threads within the thumbnail worker setting, one where memory is constrained, started when Focus crops, Quick preview or the Possibly soft filter is first used. The library says each frame which photos it wants (`WantedWorkers::want`): the tiles in view, those around them, then, once the previews have loaded and Quick preview reads nothing, the rest of the folder. Each reads a photo's camera picture and focus point, measures its sharpness and stores the crop and scores in the thumbnail cache (`calibraw_core::focus_cache`) | none; a photo no longer wanted is not started, and opening Develop wants none | a result is used while the photo still has the size and date it was asked for with; another folder's photos are ignored | the tile shows the error on hover and a rescan tries again; a panic of a decoder is that photo's error |
+| Quick preview photos (`ui/library/focus/view.rs`) | `calibraw-quick-preview` threads, `PICTURE_WORKERS` or one where memory is constrained, from when the view is drawn until it closes or Develop opens. They read the photo shown and those before and after it, within a share of the memory, with the EXIF that its details show, and trace their sharp edges. One `calibraw-quick-preview-stand-in` thread reads the small preview of a RAW that holds one, which stands in for the photo shown and the next until they are read; otherwise their thumbnails do, which the view asks for as the grid does. The photo at 100% is uploaded in squares, `TILES_PER_FRAME` a frame | as Focus crops; opening Develop ends the threads and frees the pictures, one still being read as soon as it is | pictures of photos no longer near the one shown are dropped | the view shows the error in the photo's place |
+| Focus overlay (`app/focus_overlay.rs`) | one receiver in `FocusOverlayState`: `source_focus` measures the open photo's samples and traces its sharp edges once the overlay is first shown for it | none; under a second on a desktop | a result of another `document_generation` is not shown, and the open photo is measured after it | logged; the overlay shows nothing |
 
 Job channels are unbounded `std::sync::mpsc` channels: each job sends a
 bounded number of progress events and one result, drained each frame by
@@ -478,6 +481,8 @@ disconnected worker so the app never waits on a dead job. The library
 thumbnail pool is the exception: its request and result channels are bounded
 (`MAX_PENDING_THUMBNAILS`, `MAX_PENDING_THUMBNAIL_RESULTS`), so a large folder
 applies back-pressure to the scanner and workers instead of growing memory.
+The focus workers' results are bounded too: each waits in its worker until the
+ones before it were received.
 GPU readbacks wait on one-slot channels.
 
 ### Memory for AI models
@@ -911,6 +916,19 @@ production `ShaderManager` composes.
     `trash`, `show_fatal_message`, camera-profile search folders.
   - `platform::fake::FakePlatform` (tests) takes any `PlatformCaps` and
     scripted media-library contents and records the services called.
+- The focus point of a photo is the one its camera recorded: in the maker note,
+  where most makes state it, each in its own layout, or in the standard EXIF
+  subject position (`exif_metadata/focus_point.rs` in `calibraw-core`). It is
+  never estimated; a photo that records none shows its middle at 100% and no
+  box. What is sharp is measured from the pixels, alike for every camera:
+  `SharpnessMap` (`pipeline/focus/`) scores small cells, and `SharpEdges` traces
+  the edges that stand out of the noise in the sharp ones. The library measures the
+  camera's picture, before edits (`FocusPicture`), Develop the photo's samples
+  (`source_focus`). Frames of a burst with the same exposure are compared at
+  their focus points (`ui/library/focus/bursts.rs`). The result marks and
+  filters photos; it changes no rating or flag and is saved in no sidecar.
+  `ui/focus_marks.rs` draws the outlines and box in both places; the Focus overlay
+  is painted over the preview and reaches no render or export.
 - Library storage lives in `ui/library/folders/` (folders on disk) and
   `ui/library/media_library/` (the Android library); `ui/library/sources.rs`
   dispatches on `PlatformCaps::storage`.

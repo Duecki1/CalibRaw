@@ -4,6 +4,7 @@ pub mod diagnostics;
 pub mod display_metadata_cache;
 pub mod file_ops;
 mod fnv;
+pub mod focus_cache;
 pub mod luts;
 pub mod matrix;
 pub mod migrations;

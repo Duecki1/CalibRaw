@@ -216,6 +216,9 @@ impl CalibRawApp {
 
         let detail = PreviewDetailImage::of(self, clipping_detail);
         Preview::paint_preview_image(ui, &viewport, texture_id, detail.as_ref());
+        if let Some(marks) = self.focus_marks() {
+            Preview::paint_focus_marks(ui, &viewport, marks);
+        }
         let Some(compare) = compare else {
             Preview::show_preview_tools(ui, self, frame, &viewport);
             viewport.reveal(ui, self.preview_backdrop_color());

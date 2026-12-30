@@ -2,9 +2,14 @@
 //! from any container kamadak-exif understands (TIFF-based RAWs, JPEG, PNG) and from
 //! the RAW containers it does not ([`raw_containers`]).
 
+mod focus_point;
 mod raw_containers;
 
+use focus_point::Directory;
+pub(super) use focus_point::FocusPoint;
+
 use super::raw_loader::{CaptureMetadata, LoadedRaw, RawDisplayMetadata};
+use super::tiff_loader::DEVELOP_TIFF_WRITERS;
 use anyhow::{Context, Result};
 use exif::{Context as ExifContext, Exif, Field, In, Tag, Value};
 use std::io::{Read, Seek};
@@ -105,12 +110,12 @@ impl ExifSummary {
             .with_context(|| format!("open EXIF source {}", path.display()))?;
         // Bounded whatever the file's size: a merge master is larger than the limit.
         if let Some(exif) = read_tiff_head(&mut file) {
-            return Ok(Self::from_fields(exif.fields()));
+            return Ok(Self::from_exif(&exif));
         }
-        if let Some(fields) = raw_containers::read_fields(&mut file)
+        if let Some(contents) = raw_containers::read_contents(&mut file)
             .with_context(|| format!("read EXIF of RAW container {}", path.display()))?
         {
-            return Ok(Self::from_fields(fields.iter()));
+            return Ok(Self::from_fields(contents.fields.iter(), contents.focus));
         }
         let bytes = file
             .metadata()
@@ -127,7 +132,7 @@ impl ExifSummary {
             .read_from_container(&mut std::io::BufReader::new(file))
             .or_else(|error| error.distill_partial_result(|_| {}))
             .context("read EXIF metadata")?;
-        Ok(Self::from_fields(exif.fields()))
+        Ok(Self::from_exif(&exif))
     }
 
     /// Like [`Self::read`], but a file without readable EXIF yields empty
@@ -146,10 +151,18 @@ impl ExifSummary {
         std::fs::File::open(path)
             .ok()
             .and_then(|mut file| read_tiff_head(&mut file))
-            .map_or_else(Self::default, |exif| Self::from_fields(exif.fields()))
+            .map_or_else(Self::default, |exif| Self::from_exif(&exif))
     }
 
-    fn from_fields<'a>(fields: impl Iterator<Item = &'a Field>) -> Self {
+    fn from_exif(exif: &Exif) -> Self {
+        Self::from_fields(exif.fields(), FocusPoint::of_maker_note(exif))
+    }
+
+    /// `noted_focus` is what the maker note among `fields` states.
+    fn from_fields<'a>(
+        fields: impl Iterator<Item = &'a Field>,
+        noted_focus: Option<FocusPoint>,
+    ) -> Self {
         let fields: Vec<&Field> = fields.collect();
         // The last of a repeated field counts, as in `Exif::get_field`.
         let primary = |tag: Tag| {
@@ -189,6 +202,7 @@ impl ExifSummary {
                 description: text(Tag::ImageDescription),
                 artist: text(Tag::Artist),
                 preserved_exif: preserved_fields(&fields),
+                focus: FocusPoint::of_photo(noted_focus, primary),
             },
         }
     }
@@ -484,13 +498,10 @@ pub(super) fn exif_names_adobe_rgb(payload: Vec<u8>) -> bool {
     }
 }
 
-/// Whether a Canon maker note says the photo is Adobe RGB. The note is an IFD
-/// in the byte order of the EXIF around it; its ColorSpace, tag 0x00b4, is a
-/// SHORT that is 2 for Adobe RGB (ExifTool's Canon tag table, LibRaw's
-/// `parseCanonMakernotes`).
+/// Whether a Canon maker note says the photo is Adobe RGB. The note is a
+/// directory; its ColorSpace, tag 0x00b4, is 2 for Adobe RGB (ExifTool's Canon
+/// tag table, LibRaw's `parseCanonMakernotes`).
 fn canon_note_names_adobe_rgb(exif: &Exif) -> bool {
-    const COLOR_SPACE: u16 = 0x00b4;
-    const SHORT: u16 = 3;
     let field = |tag| exif.get_field(tag, In::PRIMARY);
     let is_canon = field(Tag::Make)
         .and_then(ascii)
@@ -498,22 +509,10 @@ fn canon_note_names_adobe_rgb(exif: &Exif) -> bool {
     let Some(Value::Undefined(note, _)) = field(Tag::MakerNote).map(|field| &field.value) else {
         return false;
     };
-    let short = |bytes: &[u8]| {
-        let bytes = [bytes[0], bytes[1]];
-        if exif.little_endian() {
-            u16::from_le_bytes(bytes)
-        } else {
-            u16::from_be_bytes(bytes)
-        }
-    };
     is_canon
-        && note.len() > 2
-        && note[2..]
-            .chunks_exact(12)
-            .take(usize::from(short(note)))
-            .find(|entry| short(entry) == COLOR_SPACE && short(&entry[2..]) == SHORT)
-            // A SHORT sits inline in its entry.
-            .is_some_and(|entry| short(&entry[8..]) == 2)
+        && Directory::at(note, 0)
+            .and_then(|directory| directory.shorts(0x00b4))
+            .is_some_and(|color_space| color_space == [2])
 }
 
 fn ascii(field: &Field) -> Option<String> {

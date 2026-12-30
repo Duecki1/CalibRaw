@@ -1,3 +1,4 @@
+use super::focus::{FocusVerdict, SOFT_ICON};
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::sidecar::{ColorLabel, PhotoFlag};
@@ -25,6 +26,8 @@ pub(super) struct LibraryPhotoFilter {
     /// In the order of `edit_labels`: edited, unedited.
     edits: [bool; 2],
     capture: CaptureFilter,
+    /// Only photos marked possibly soft.
+    possibly_soft: bool,
 }
 
 impl LibraryPhotoFilter {
@@ -34,9 +37,19 @@ impl LibraryPhotoFilter {
             || any_selected(&self.labels)
             || any_selected(&self.edits)
             || self.capture.active()
+            || self.possibly_soft
     }
 
-    pub(super) fn matches(&self, photo: &LibraryAssetMetadata) -> bool {
+    /// Whether the photos' focus decides what is shown.
+    pub(super) fn possibly_soft(&self) -> bool {
+        self.possibly_soft
+    }
+
+    pub(super) fn matches(
+        &self,
+        photo: &LibraryAssetMetadata,
+        focus: Option<FocusVerdict>,
+    ) -> bool {
         let flag = match photo.review.flag {
             PhotoFlag::Picked => 0,
             PhotoFlag::Unflagged => 1,
@@ -52,6 +65,7 @@ impl LibraryPhotoFilter {
             && allows(&self.labels, label)
             && allows(&self.edits, edit)
             && self.capture.matches(photo)
+            && (!self.possibly_soft || focus == Some(FocusVerdict::PossiblySoft))
     }
 
     /// The ratings the filter shows, such as "5★, 4★", or `None` for all.
@@ -113,6 +127,8 @@ impl LibraryPhotoFilter {
             named(tr("Lens"), self.capture.lenses.summary()),
             named(tr("ISO"), self.iso_summary()),
             named(tr("Focal length"), self.focal_length_summary()),
+            self.possibly_soft
+                .then(|| FocusVerdict::PossiblySoft.label().to_owned()),
         ]
         .into_iter()
         .flatten()
@@ -295,6 +311,16 @@ fn sort_filter_menu(
             FOCAL_LENGTH_RANGES.labels().into_iter().enumerate(),
         );
     });
+    moduwu_design::menu_checkbox_item_with_icon(
+        ui,
+        &mut filter.possibly_soft,
+        SOFT_ICON,
+        FocusVerdict::PossiblySoft.label(),
+    )
+    .on_hover_text(tr(
+        "Shows photos that are softer than the best of their burst, or not sharp anywhere. \
+             Photos appear as they are checked.",
+    ));
     let clear_item = MenuItem::new(tr("Clear filters")).icon(bold::ARROW_COUNTER_CLOCKWISE);
     if ui.add_enabled(filter.active(), clear_item).clicked() {
         *filter = LibraryPhotoFilter::default();
@@ -344,6 +370,14 @@ fn view_menu_items(ui: &mut Ui, view: &mut LibraryView) {
         &[(false, tr("This folder")), (true, tr("Include subfolders"))],
         width,
     );
+    ui.add_space(moduwu_design::SPACE_XS);
+    moduwu_design::menu_checkbox_item_with_icon(
+        ui,
+        &mut view.focus_crops,
+        FOCUS_ICON,
+        tr("Focus crops"),
+    )
+    .on_hover_text(tr("Show each photo at 100% where the camera focused"));
 }
 
 fn view_choice<T: PartialEq + Copy>(

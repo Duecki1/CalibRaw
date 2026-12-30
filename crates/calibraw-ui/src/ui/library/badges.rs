@@ -21,8 +21,8 @@ const RADIUS: f32 = 5.0;
 pub(crate) const MIN_BADGE_TILE_WIDTH: f32 = BADGE_EDGE + 2.0 * INSET;
 /// Float slack of the fit tests, in points: positions are sums of the constants above.
 const SLACK: f32 = 0.01;
-/// Reference, edit mark, copy and format pills, flag, rating, and the select check.
-const MAX_RECTS: usize = 7;
+/// Reference, edit mark, copy and format pills, focus, flag, rating, and the select check.
+const MAX_RECTS: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Corner {
