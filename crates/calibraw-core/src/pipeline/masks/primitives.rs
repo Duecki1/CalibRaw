@@ -463,38 +463,6 @@ impl SceneNormals {
         [Self::encode(ex), Self::encode(ey)]
     }
 
-    /// Decodes an octahedral pair `(ex, ey)` in `[-1, 1]²` back to a unit
-    /// camera-space normal (Cigolle et al., 2014).
-    pub fn decode_octahedral_coords(ex: f32, ey: f32) -> [f32; 3] {
-        let ex = ex.clamp(-1.0, 1.0);
-        let ey = ey.clamp(-1.0, 1.0);
-        let z = ex.abs() + ey.abs() - 1.0;
-        let (x, y) = if z > 0.0 {
-            let sx = if ex >= 0.0 { 1.0 } else { -1.0 };
-            let sy = if ey >= 0.0 { 1.0 } else { -1.0 };
-            ((1.0 - ey.abs()) * sx, (1.0 - ex.abs()) * sy)
-        } else {
-            (ex, ey)
-        };
-        let length = (x * x + y * y + z * z).sqrt().max(1e-6);
-        [x / length, y / length, z / length]
-    }
-
-    /// Decodes interpolated normalized coordinates `(a, b)` in `[-1, 1]²`
-    /// according to this map's encoding into a unit camera-space normal.
-    pub fn decode_unit_coords(&self, a: f32, b: f32) -> [f32; 3] {
-        match self.encoding {
-            SceneNormalEncoding::LegacyXy => {
-                let x = a.clamp(-1.0, 1.0);
-                let y = b.clamp(-1.0, 1.0);
-                let z = -(1.0 - x * x - y * y).max(0.0).sqrt();
-                let length = (x * x + y * y + z * z).sqrt().max(1e-6);
-                [x / length, y / length, z / length]
-            }
-            SceneNormalEncoding::Octahedral => Self::decode_octahedral_coords(a, b),
-        }
-    }
-
     /// Normals from their two components in the legacy XY encoding, which must
     /// cover the same pixels.
     pub fn new(x: MaskImage, y: MaskImage) -> Option<Self> {

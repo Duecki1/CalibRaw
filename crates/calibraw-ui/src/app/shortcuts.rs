@@ -141,6 +141,7 @@ pub(crate) enum ShortcutAction {
     PreviousPhoto,
     NextPhoto,
     ToggleClipping,
+    FocusOverlay,
     NextPreviewBackground,
     Compare,
     CompareSideBySide,
@@ -170,6 +171,8 @@ pub(crate) enum ShortcutAction {
     BrushLessFeather,
     BrushMoreFeather,
     SearchFilenames,
+    FocusCrops,
+    QuickPreview,
     SelectAll,
     CopyAdjustments,
     ChooseAdjustmentsToCopy,
@@ -198,13 +201,14 @@ pub(crate) enum ShortcutAction {
 
 impl ShortcutAction {
     /// Every action, in the order the settings list them.
-    pub(crate) const ALL: [Self; 59] = [
+    pub(crate) const ALL: [Self; 62] = [
         Self::Undo,
         Self::Redo,
         Self::SaveEdits,
         Self::PreviousPhoto,
         Self::NextPhoto,
         Self::ToggleClipping,
+        Self::FocusOverlay,
         Self::NextPreviewBackground,
         Self::Compare,
         Self::CompareSideBySide,
@@ -234,6 +238,8 @@ impl ShortcutAction {
         Self::BrushLessFeather,
         Self::BrushMoreFeather,
         Self::SearchFilenames,
+        Self::FocusCrops,
+        Self::QuickPreview,
         Self::SelectAll,
         Self::CopyAdjustments,
         Self::ChooseAdjustmentsToCopy,
@@ -299,6 +305,7 @@ impl ShortcutAction {
             Self::PreviousPhoto => tr("Previous photo in Develop"),
             Self::NextPhoto => tr("Next photo in Develop"),
             Self::ToggleClipping => tr("Toggle shadow and highlight clipping"),
+            Self::FocusOverlay => tr("Show or hide the focus"),
             Self::NextPreviewBackground => tr("Switch the preview background"),
             Self::Compare => tr("Compare with the original"),
             Self::CompareSideBySide => tr("Compare side by side"),
@@ -330,6 +337,8 @@ impl ShortcutAction {
             Self::BrushLessFeather => tr("Decrease the brush feather"),
             Self::BrushMoreFeather => tr("Increase the brush feather"),
             Self::SearchFilenames => tr("Search filenames"),
+            Self::FocusCrops => tr("Focus crops"),
+            Self::QuickPreview => tr("Quick preview"),
             Self::SelectAll => tr("Select all"),
             Self::CopyAdjustments => tr("Copy edits"),
             Self::ChooseAdjustmentsToCopy => tr("Copy some edits…"),
@@ -365,6 +374,7 @@ impl ShortcutAction {
             | Self::PreviousPhoto
             | Self::NextPhoto
             | Self::ToggleClipping
+            | Self::FocusOverlay
             | Self::NextPreviewBackground
             | Self::Compare
             | Self::CompareSideBySide
@@ -391,6 +401,8 @@ impl ShortcutAction {
             | Self::BrushLessFeather
             | Self::BrushMoreFeather => ShortcutGroup::Brush,
             Self::SearchFilenames
+            | Self::FocusCrops
+            | Self::QuickPreview
             | Self::SelectAll
             | Self::CopyAdjustments
             | Self::ChooseAdjustmentsToCopy
@@ -494,6 +506,11 @@ impl ShortcutAction {
             Self::PreviousPhoto => &const { [KeyBinding::plain(Key::ArrowLeft)] },
             Self::NextPhoto => &const { [KeyBinding::plain(Key::ArrowRight)] },
             Self::ToggleClipping => &const { [KeyBinding::plain(Key::J)] },
+            // One key for the focus: the overlay in Develop and the crops in
+            // the Library's grid.
+            Self::FocusOverlay | Self::FocusCrops => &const { [KeyBinding::plain(Key::K)] },
+            // Lightroom's key for its zoomed view.
+            Self::QuickPreview => &const { [KeyBinding::plain(Key::Z)] },
             Self::NextPreviewBackground => &const { [KeyBinding::plain(Key::B)] },
             // Lightroom's before/after key.
             Self::Compare => &const { [KeyBinding::plain(Key::Backslash)] },
@@ -630,6 +647,7 @@ impl ShortcutAction {
             Self::PreviousPhoto => "previous_photo",
             Self::NextPhoto => "next_photo",
             Self::ToggleClipping => "toggle_clipping",
+            Self::FocusOverlay => "focus_overlay",
             Self::NextPreviewBackground => "next_preview_background",
             Self::Compare => "compare",
             Self::CompareSideBySide => "compare_side_by_side",
@@ -659,6 +677,8 @@ impl ShortcutAction {
             Self::BrushLessFeather => "brush_less_feather",
             Self::BrushMoreFeather => "brush_more_feather",
             Self::SearchFilenames => "search_filenames",
+            Self::FocusCrops => "focus_crops",
+            Self::QuickPreview => "quick_preview",
             Self::SelectAll => "select_all",
             Self::CopyAdjustments => "copy_adjustments",
             Self::ChooseAdjustmentsToCopy => "choose_adjustments_to_copy",

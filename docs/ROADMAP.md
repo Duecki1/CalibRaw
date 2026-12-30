@@ -31,7 +31,7 @@ Checked items are done. Order within a section is not a priority.
 - [ ]  Copy tone curve
 - [ ]  Lens profile saving for unrecognized lenses
 - [X]  Rotate in crop tab
-- [X]  Depth effects rework: two surfaces per pixel, light bake with shadows, traced Wet Surfaces reflections (docs/rework/DEPTH_EFFECTS_PLAN.md)
+- [X]  Depth effects rework: two surfaces per pixel, light bake with shadows (docs/rework/DEPTH_EFFECTS_PLAN.md)
 - [ ]  Depth lens blur fit: far tree lines read too sharp (about 5 px instead of 30–40 px)
 - [ ]  Depth cut-out edges: raise the share of the foreground edge within 1.5 px of the photo's edge above 66%
 - [ ]  Fog, Relight: faint ghost edge where the depth outline differs from the photo's (DSC08062, roofline behind the sign)
@@ -67,7 +67,9 @@ Checked items are done. Order within a section is not a priority.
 - [X]  Warning instead of hard limit for large images
 - [X]  Virtual copies
 - [X]  Snapshots of an edit, saved with the photo
+- [X]  Batch edit: denoise, lens correction, relative adjustments
 - [ ]  Culling tools
+- [X]  Focus crops, Quick preview, sharpest frame of a burst and a filter for soft photos
 - [ ]  Collections
 - [X]  Tiff thumbnails
 - [X]  Stale thumbnail re-rendering

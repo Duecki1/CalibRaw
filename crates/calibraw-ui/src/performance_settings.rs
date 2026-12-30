@@ -127,6 +127,8 @@ pub(crate) struct PerformanceSettings {
     pub always_show_thumbnail_details: bool,
     /// Show the photos of the selected folder's subfolders with its own.
     pub library_include_subfolders: bool,
+    /// Show the library's photos at 100% where the camera focused.
+    pub library_focus_crops: bool,
     pub library_sort_order: crate::ui::library::LibrarySortOrder,
     /// Show RAW+JPEG pairs once, as the RAW.
     pub library_stack_raw_companions: bool,
@@ -846,6 +848,7 @@ impl PerformanceSettings {
             library_square_thumbnails: false,
             always_show_thumbnail_details: false,
             library_include_subfolders: false,
+            library_focus_crops: false,
             library_sort_order: crate::ui::library::LibrarySortOrder::default(),
             library_stack_raw_companions: true,
             preview_quality: crate::app::PreviewQuality::default(),

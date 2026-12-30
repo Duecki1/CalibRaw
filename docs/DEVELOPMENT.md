@@ -327,7 +327,7 @@ its controls as `<NAME>_<LANE>_LANE`, generated from its lanes (`effect_wgsl.rs`
 reads the photo and the scene through `effect_api.wgsl` and `medium.wgsl`. What an
 effect needs already exists in the scene (`scene_*.wgsl`), so do not sample or upsample
 it again: when the API lacks it, add a function to `effect_api.wgsl` that reads it. An
-effect that shades the scene's surfaces or needs its camera or ground, as Relight does, reads the scene bake through `scene/geometry.wgsl` (`scene_pixel`,
+effect that shades the scene's surfaces or needs its camera, as Relight does, reads the scene bake through `scene/geometry.wgsl` (`scene_pixel`,
 `scene_split`, `scene_blend`) and `scene_lights.wgsl` directly. An effect that lights the
 scene from an area of the image (particles, glowing props) writes into the scene
 emission grid instead: it gives its radiance at a full-image point from full-image
@@ -414,7 +414,8 @@ Lightroom XMP preset, XMP rating, flag and color label (`data/formats/review/`:
 sidecars of other apps and images with an embedded packet) and edit file (`data/formats/edit/`:
 `.calibraw-edit` packages, a bare `.calibraw` sidecar and that of a virtual
 copy) in `data/formats/` the way the app does, writes it again and compares the
-result with `<name>.expected.json`. Sidecar and preset JSON inputs may carry
+result with `<name>.expected.json`. The photos in `data/formats/focus/`, one per
+way a make records its focus point and one per reason to refuse it, are read only. Sidecar and preset JSON inputs may carry
 `"$base": "<stem>"` to patch a permanent sibling fixture (`"$delete"` drops a
 key from the base object); fixtures loaded directly by other tests (such as
 `ui_review_tests.rs`) stay standalone. Canonical default layouts are pinned
@@ -652,7 +653,7 @@ canvases, mask cards, and colour controls in their existing components.
   and never waits for the flight. On Android Develop shows from the tap on,
   while the platform still hands the file over
   (`CalibRawApp::photo_is_opening`). A photo Develop switches to (filmstrip,
-  previous and next photo keys, Portrait's swipe) fades in at its place from
+  previous and next photo keys, a swipe) fades in at its place from
   the backdrop instead (`photo_flight::switch`), and its render fades in under
   its thumbnail the same way.
 - While a photo opens, also in place of another, Develop's panels and
@@ -745,15 +746,18 @@ canvases, mask cards, and colour controls in their existing components.
   documented exceptions: interactive tab activation can cancel their AI work.
 - In Portrait Develop, keep Edit and Masks context tabs directly above the tool
   navigation as sideways chips (`moduwu_design::rail_chip`), with Add pinned
-  beside the scrolling tabs. Only Compare, the AI update button and the
-  drawing-tool rail float over the photo in Masks. The rail
-  (`sidebar/masks/quick_controls.rs`) is one unlabelled 48 pt column at the
-  photo's lower left, as in Lightroom and Procreate Pocket: one toggle for
-  Brush/Eraser (or the refinement brush's Add/Subtract) that shows the current
-  mode, and value buttons that change Size, Feather or Tolerance when dragged
-  up or down and open a vertical slider to the right when tapped; a double tap
-  resets. While it shows, the sheet leaves its controls out. The mask selector
-  (New, the masks, the open mask's components) is the
+  beside the scrolling tabs. Each tab, an added effect's included, keeps its
+  own scroll position, as each tool does in every layout
+  (`Sidebar::content_scroll_id`, `sidebar/tab_scroll.rs`). Only Compare,
+  the AI update button and the drawing-tool rail float over the photo in Masks. The rail
+  (`sidebar/masks/quick_controls.rs`) is one
+  unlabelled 48 pt column at the photo's lower left, as in Lightroom and
+  Procreate Pocket: one toggle for Brush/Eraser (or the refinement brush's
+  Add/Subtract) that shows the current mode, and value buttons that change
+  Size, Feather or Tolerance when dragged up or down and open a vertical
+  slider to the right when tapped; a double tap resets. While it shows, the
+  sheet leaves its controls out. The mask selector (New, the masks, the open
+  mask's components) is the
   sheet's context bar (`ContextBar::MaskSelector`), which stays when the sheet
   folds. It adds its height, lower for wide photos than for vertical ones, to
   Edit's automatic height. A full-height Add button,
@@ -805,7 +809,8 @@ canvases, mask cards, and colour controls in their existing components.
   Undo, Redo, the format of a JPEG or PNG, Export and ⋯; actions without a
   place of their own (Info, rating, zoom, the tool's resets, save status,
   Settings) go in the ⋯ menu, not in
-  the sheet or a bar. A one-finger swipe across the photo at fit, or across
+  the sheet or a bar. A one-finger swipe across the photo at fit, also with the
+  tools beside it on a touch screen, or across
   the tool bar, opens the previous or next photo in the library's order, as
   ← and → do (`ui/swipe.rs`, `SwipeRule::Pager`); also while a photo opens, so photos can
   be swiped through quickly. On the photo it counts only where the drag would
@@ -875,7 +880,7 @@ because it must leave holes in its scrim. A dialog that opens over it stacks
 above it, and the tutorial waits underneath. Its buttons, the arrow keys and
 a swipe across the screen turn the page (`ui/guide/paging.rs`), and on a
 desktop a click anywhere goes to the next one, or closes the last; the
-swipe (`ui/swipe.rs`, `SwipeRule::Distance`, which Portrait's photo swipe
+swipe (`ui/swipe.rs`, `SwipeRule::Distance`, which Develop's photo swipe
 shares) turns it as the finger lifts, and for patent reasons given there its
 cards neither follow the finger nor bounce at the ends. On narrow windows the
 buttons sit in a card under the page dots, with a Swipe hint on touch. The bar

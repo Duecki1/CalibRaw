@@ -21,7 +21,7 @@ impl DevelopLoadingThumbnailState {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum SidebarTab {
     #[default]
     Adjustments,
@@ -330,7 +330,7 @@ impl AreaPicker {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum AdjustmentSection {
     #[default]
     Light,
@@ -367,7 +367,7 @@ impl AdjustmentSection {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum MaskSection {
     #[default]
     Properties,
@@ -930,6 +930,14 @@ pub(crate) struct DevelopState {
     pub(crate) current_label: Option<String>,
     pub(crate) decoded_raws: DecodedRawCache,
     pub(crate) neighbour_prefetch: crate::app::lifecycle::NeighbourPrefetch,
+}
+
+impl DevelopState {
+    /// The open photo, for the details its file records: as it was read, or
+    /// else as it was prepared for editing.
+    pub(crate) fn photo_raw(&self) -> Option<&LoadedRaw> {
+        self.original_raw.as_deref().or(self.loaded_raw.as_deref())
+    }
 }
 
 /// Whether the tone curve is drawn over the preview instead of in the panel,

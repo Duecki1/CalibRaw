@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::pipeline::display_raster::{dng_preview_color_space, preview_to_srgb};
+use crate::pipeline::raw_loader::{FullPreview, PreviewLimits};
 use crate::pipeline::{OutputColorSpace, RawDisplayMetadata};
 
 #[cfg(target_os = "android")]
@@ -16,6 +17,10 @@ const MAX_THUMBNAIL_SOURCE_EDGE: u32 = 65_535;
 const MAX_THUMBNAIL_DECODE_BYTES: u64 = 64 * 1024 * 1024;
 #[cfg(not(target_os = "android"))]
 const MAX_THUMBNAIL_DECODE_BYTES: u64 = 256 * 1024 * 1024;
+pub(in crate::pipeline::raw_loader) const THUMBNAIL_LIMITS: PreviewLimits = PreviewLimits {
+    edge: MAX_THUMBNAIL_SOURCE_EDGE,
+    decoded_bytes: MAX_THUMBNAIL_DECODE_BYTES,
+};
 #[cfg(target_os = "android")]
 const MAX_ANDROID_THUMBNAIL_FALLBACK_SENSOR_PIXELS: u64 = MAX_SENSOR_PIXELS;
 
@@ -47,7 +52,7 @@ pub(in crate::pipeline::raw_loader) fn load_raw_thumbnail_with_display_metadata(
 
     match load_embedded_thumbnail(path, maximum_edge) {
         Ok(loaded) => Ok(loaded),
-        Err(embedded_error) => load_processed_thumbnail(path, maximum_edge)
+        Err(embedded_error) => load_processed_thumbnail(path, maximum_edge, THUMBNAIL_LIMITS)
             .with_context(|| format!("embedded RAW preview was unavailable ({embedded_error:#})")),
     }
 }
@@ -57,12 +62,67 @@ fn load_embedded_thumbnail(
     maximum_edge: u32,
 ) -> Result<(RawThumbnail, Option<RawDisplayMetadata>)> {
     // File reads end with the in-memory copy; decoding runs outside the read gate.
-    let preview = crate::serialized_reads::run(|| unpack_embedded_preview(path, maximum_edge))?;
-    let thumbnail = thumbnail_from_processed(&preview.image, maximum_edge, preview.orientation)?;
+    let preview = crate::serialized_reads::run(|| {
+        unpack_embedded_preview(path, maximum_edge, THUMBNAIL_LIMITS)
+    })?;
+    let decoded = decode_processed(&preview.image, THUMBNAIL_LIMITS)?;
+    let thumbnail = upright_thumbnail(decoded, maximum_edge, preview.orientation);
     Ok((
         preview_to_srgb(thumbnail, preview.color_space)?,
         preview.display_metadata,
     ))
+}
+
+/// Decodes the photo's largest embedded preview at its full size.
+pub(in crate::pipeline::raw_loader) fn load_full_preview(
+    path: &Path,
+    limits: PreviewLimits,
+) -> Result<FullPreview> {
+    validate_input_file(path, MAX_RAW_FILE_BYTES, "embedded RAW preview input")?;
+    let preview = crate::serialized_reads::run(|| unpack_embedded_preview(path, u32::MAX, limits))?;
+    Ok(FullPreview {
+        image: decode_processed(&preview.image, limits)?,
+        orientation: orientation_of_flip(preview.orientation),
+        color_space: preview.color_space,
+        photo_dimensions: preview.display_metadata.map(|metadata| metadata.dimensions),
+    })
+}
+
+/// Decodes the smallest embedded preview that covers `maximum_edge`, reduced to
+/// fit it; `None` when that one is twice as long or longer, which takes as much
+/// time as the photo's full-size picture.
+pub(in crate::pipeline::raw_loader) fn load_small_preview(
+    path: &Path,
+    maximum_edge: u32,
+) -> Result<Option<RawThumbnail>> {
+    validate_input_file(path, MAX_RAW_FILE_BYTES, "embedded RAW preview input")?;
+    let unpacked = crate::serialized_reads::run(|| {
+        let ctx = open_libraw(path)?;
+        let index = smaller_covering_preview(&ctx, maximum_edge);
+        let long_edge = {
+            let raw = ctx.data();
+            let [width, height] = match index {
+                Some(index) => {
+                    let item = &raw.thumbs_list.thumblist[index];
+                    [item.twidth, item.theight]
+                }
+                None => [raw.thumbnail.twidth, raw.thumbnail.theight],
+            };
+            u32::from(width.max(height))
+        };
+        if !(maximum_edge..maximum_edge.saturating_mul(2)).contains(&long_edge) {
+            return Ok(None);
+        }
+        let color_space = preview_color_space(&ctx);
+        let unpacked = unpack_preview(&ctx, index, THUMBNAIL_LIMITS)?;
+        anyhow::Ok(Some((unpacked, color_space)))
+    })?;
+    let Some(((image, orientation), color_space)) = unpacked else {
+        return Ok(None);
+    };
+    let decoded = decode_processed(&image, THUMBNAIL_LIMITS)?;
+    let preview = upright_thumbnail(decoded, maximum_edge, orientation);
+    preview_to_srgb(preview, color_space).map(Some)
 }
 
 /// An embedded preview copied out of a file, and what the file says about it.
@@ -104,13 +164,17 @@ fn preview_color_space(ctx: &LibRawContext) -> OutputColorSpace {
 
 /// Unpacks the smallest embedded preview that still covers `maximum_edge`, or
 /// LibRaw's default (usually the largest) when no smaller one qualifies.
-fn unpack_embedded_preview(path: &Path, maximum_edge: u32) -> Result<EmbeddedPreview> {
+fn unpack_embedded_preview(
+    path: &Path,
+    maximum_edge: u32,
+    limits: PreviewLimits,
+) -> Result<EmbeddedPreview> {
     let ctx = open_libraw(path)?;
     let color_space = preview_color_space(&ctx);
     let display_metadata = display_metadata_from_context(&ctx).ok();
     let (image, orientation) = match smaller_covering_preview(&ctx, maximum_edge) {
-        None => unpack_preview(&ctx, None)?,
-        Some(index) => match unpack_preview(&ctx, Some(index)) {
+        None => unpack_preview(&ctx, None, limits)?,
+        Some(index) => match unpack_preview(&ctx, Some(index), limits) {
             Ok(unpacked) => unpacked,
             Err(error) => {
                 log::debug!(
@@ -118,7 +182,7 @@ fn unpack_embedded_preview(path: &Path, maximum_edge: u32) -> Result<EmbeddedPre
                     path.display()
                 );
                 // A failed unpack leaves the context describing that preview.
-                unpack_preview(&open_libraw(path)?, None)?
+                unpack_preview(&open_libraw(path)?, None, limits)?
             }
         },
     };
@@ -132,7 +196,11 @@ fn unpack_embedded_preview(path: &Path, maximum_edge: u32) -> Result<EmbeddedPre
 
 /// Unpacks `thumbs_list[index]`, or LibRaw's default preview for `None`, and
 /// copies it out of the context.
-fn unpack_preview(ctx: &LibRawContext, index: Option<usize>) -> Result<(ProcessedImage, i32)> {
+fn unpack_preview(
+    ctx: &LibRawContext,
+    index: Option<usize>,
+    limits: PreviewLimits,
+) -> Result<(ProcessedImage, i32)> {
     // LibRaw 0.22 reports the preview's format and channel count only once it
     // is unpacked; its declared length is known after open and bounds the
     // allocation that unpacking makes.
@@ -151,7 +219,7 @@ fn unpack_preview(ctx: &LibRawContext, index: Option<usize>) -> Result<(Processe
         None => unsafe { ffi::libraw_unpack_thumb(ctx.raw) },
     };
     check_libraw(status, "unpack RAW thumbnail")?;
-    validate_embedded_thumbnail_header(ctx)?;
+    validate_embedded_thumbnail_header(ctx, limits)?;
     let orientation = embedded_thumbnail_orientation(ctx);
 
     let mut error = 0;
@@ -230,7 +298,7 @@ fn validate_embedded_thumbnail_length(length: u32) -> Result<usize> {
     Ok(length)
 }
 
-fn validate_embedded_thumbnail_header(ctx: &LibRawContext) -> Result<()> {
+fn validate_embedded_thumbnail_header(ctx: &LibRawContext, limits: PreviewLimits) -> Result<()> {
     let thumbnail = &ctx.data().thumbnail;
     validate_embedded_thumbnail_metadata(
         thumbnail.tformat,
@@ -238,6 +306,7 @@ fn validate_embedded_thumbnail_header(ctx: &LibRawContext) -> Result<()> {
         thumbnail.theight,
         thumbnail.tlength,
         thumbnail.tcolors,
+        limits,
     )
 }
 
@@ -247,6 +316,7 @@ pub(super) fn validate_embedded_thumbnail_metadata(
     height: u16,
     length: u32,
     colors: i32,
+    limits: PreviewLimits,
 ) -> Result<()> {
     let length = validate_embedded_thumbnail_length(length)?;
 
@@ -256,8 +326,8 @@ pub(super) fn validate_embedded_thumbnail_metadata(
                 anyhow::ensure!(
                     width > 0
                         && height > 0
-                        && u32::from(width) <= MAX_THUMBNAIL_SOURCE_EDGE
-                        && u32::from(height) <= MAX_THUMBNAIL_SOURCE_EDGE,
+                        && u32::from(width) <= limits.edge
+                        && u32::from(height) <= limits.edge,
                     "embedded JPEG preview {width}x{height} is outside the safe dimension range"
                 );
             }
@@ -266,8 +336,8 @@ pub(super) fn validate_embedded_thumbnail_metadata(
             anyhow::ensure!(
                 width > 0
                     && height > 0
-                    && u32::from(width) <= MAX_THUMBNAIL_SOURCE_EDGE
-                    && u32::from(height) <= MAX_THUMBNAIL_SOURCE_EDGE,
+                    && u32::from(width) <= limits.edge
+                    && u32::from(height) <= limits.edge,
                 "embedded bitmap preview {width}x{height} is outside the safe dimension range"
             );
             anyhow::ensure!(
@@ -280,7 +350,7 @@ pub(super) fn validate_embedded_thumbnail_metadata(
                 .context("embedded bitmap preview byte count overflow")?;
             anyhow::ensure!(
                 expected <= length
-                    && u64::try_from(expected).unwrap_or(u64::MAX) <= MAX_THUMBNAIL_DECODE_BYTES,
+                    && u64::try_from(expected).unwrap_or(u64::MAX) <= limits.decoded_bytes,
                 "embedded bitmap preview metadata requires {expected} bytes but declares {length}"
             );
         }
@@ -296,9 +366,11 @@ pub(super) fn validate_embedded_thumbnail_metadata(
 /// automatic brightening stays off: it scales every photo until 1% of its
 /// pixels clip, which makes the shots of an exposure bracket look alike. No
 /// camera profile is applied, so a profile's own exposure offset is not either.
-fn load_processed_thumbnail(
+/// Refuses one that exceeds `limits` before it is reduced to `maximum_edge`.
+pub(in crate::pipeline::raw_loader) fn load_processed_thumbnail(
     path: &Path,
     maximum_edge: u32,
+    limits: PreviewLimits,
 ) -> Result<(RawThumbnail, Option<RawDisplayMetadata>)> {
     let _render_permit = crate::thumbnail_cache::acquire_rendered_thumbnail_worker();
     // Unpacking reads the sensor payload; processing runs outside the read gate.
@@ -343,7 +415,7 @@ fn load_processed_thumbnail(
     // SAFETY: `ctx` is a live context that was just processed.
     let image = unsafe { ffi::libraw_dcraw_make_mem_image(ctx.raw, &mut error) };
     let image = ProcessedImage::new(image, error, "make fallback RAW thumbnail")?;
-    let thumbnail = thumbnail_from_processed(&image, maximum_edge, 0)?;
+    let thumbnail = upright_thumbnail(decode_processed(&image, limits)?, maximum_edge, 0);
     Ok((thumbnail, display_metadata))
 }
 
@@ -414,24 +486,18 @@ impl Drop for ProcessedImage {
     }
 }
 
-fn thumbnail_from_processed(
-    image: &ProcessedImage,
-    maximum_edge: u32,
-    orientation: i32,
-) -> Result<RawThumbnail> {
+/// The pixels of `image` as LibRaw stores them, not yet upright.
+fn decode_processed(image: &ProcessedImage, limits: PreviewLimits) -> Result<image::DynamicImage> {
     // SAFETY: `image` owns a valid processed image (type invariant).
     let processed = unsafe { &*image.0 };
     let data_size = processed.data_size as usize;
-    anyhow::ensure!(
-        data_size > 0 && data_size <= MAX_EMBEDDED_THUMBNAIL_BYTES,
-        "LibRaw thumbnail payload size {data_size} is outside the safe range"
-    );
+    anyhow::ensure!(data_size > 0, "LibRaw returned an empty thumbnail");
     // SAFETY: `data` is a trailing array of `data_size` bytes allocated with
     // the image, which `image` keeps alive for this borrow.
     let data = unsafe { std::slice::from_raw_parts(processed.data.as_ptr(), data_size) };
 
     let decoded = match processed.type_ {
-        ffi::LibRaw_image_formats_LIBRAW_IMAGE_JPEG => decode_embedded_jpeg(data)?,
+        ffi::LibRaw_image_formats_LIBRAW_IMAGE_JPEG => decode_embedded_jpeg(data, limits)?,
         ffi::LibRaw_image_formats_LIBRAW_IMAGE_BITMAP => {
             anyhow::ensure!(
                 processed.bits == 8,
@@ -446,7 +512,7 @@ fn thumbnail_from_processed(
                 "LibRaw returned an empty bitmap thumbnail"
             );
             anyhow::ensure!(
-                width <= MAX_THUMBNAIL_SOURCE_EDGE && height <= MAX_THUMBNAIL_SOURCE_EDGE,
+                width <= limits.edge && height <= limits.edge,
                 "LibRaw bitmap thumbnail {width}x{height} exceeds the safe edge limit"
             );
             anyhow::ensure!(
@@ -465,7 +531,7 @@ fn thumbnail_from_processed(
                 .checked_mul(colors)
                 .context("RAW thumbnail byte count overflow")?;
             anyhow::ensure!(
-                u64::try_from(expected).unwrap_or(u64::MAX) <= MAX_THUMBNAIL_DECODE_BYTES,
+                u64::try_from(expected).unwrap_or(u64::MAX) <= limits.decoded_bytes,
                 "LibRaw bitmap thumbnail requires {expected} decoded bytes, exceeding the safe allocation limit"
             );
             anyhow::ensure!(data.len() >= expected, "truncated bitmap RAW thumbnail");
@@ -481,10 +547,12 @@ fn thumbnail_from_processed(
         }
         format => return Err(anyhow!("unsupported LibRaw thumbnail format {format}")),
     };
+    Ok(decoded)
+}
 
-    let mut oriented = crate::thumbnail_cache::downscale_to_fit(decoded, maximum_edge);
-    let transform = match orientation {
-        0 => image::metadata::Orientation::NoTransforms,
+/// The orientation a LibRaw flip code stands for.
+fn orientation_of_flip(flip: i32) -> image::metadata::Orientation {
+    match flip {
         1 => image::metadata::Orientation::FlipHorizontal,
         2 => image::metadata::Orientation::FlipVertical,
         3 => image::metadata::Orientation::Rotate180,
@@ -493,21 +561,30 @@ fn thumbnail_from_processed(
         6 => image::metadata::Orientation::Rotate90,
         7 => image::metadata::Orientation::Rotate270FlipH,
         _ => image::metadata::Orientation::NoTransforms,
-    };
-    oriented.apply_orientation(transform);
+    }
+}
+
+fn upright_thumbnail(
+    decoded: image::DynamicImage,
+    maximum_edge: u32,
+    orientation: i32,
+) -> RawThumbnail {
+    let mut oriented = crate::thumbnail_cache::downscale_to_fit(decoded, maximum_edge);
+    oriented.apply_orientation(orientation_of_flip(orientation));
     let thumbnail = oriented.to_rgba8();
     let (width, height) = thumbnail.dimensions();
-    Ok(RawThumbnail {
+    RawThumbnail {
         width,
         height,
         rgba: thumbnail.into_raw(),
-    })
+    }
 }
 
 /// Decodes an embedded JPEG preview, refusing one whose payload, edges or
-/// decoded size exceed the thumbnail limits before allocating its pixels.
+/// decoded size exceed `limits` before allocating its pixels.
 pub(in crate::pipeline::raw_loader) fn decode_embedded_jpeg(
     data: &[u8],
+    limits: PreviewLimits,
 ) -> Result<image::DynamicImage> {
     anyhow::ensure!(
         !data.is_empty() && data.len() <= MAX_EMBEDDED_THUMBNAIL_BYTES,
@@ -520,10 +597,7 @@ pub(in crate::pipeline::raw_loader) fn decode_embedded_jpeg(
         .into_dimensions()
         .context("inspect embedded JPEG thumbnail")?;
     anyhow::ensure!(
-        width > 0
-            && height > 0
-            && width <= MAX_THUMBNAIL_SOURCE_EDGE
-            && height <= MAX_THUMBNAIL_SOURCE_EDGE,
+        width > 0 && height > 0 && width <= limits.edge && height <= limits.edge,
         "embedded JPEG thumbnail {width}x{height} is outside the safe dimension range"
     );
     let decoded_bytes = u64::from(width)
@@ -531,15 +605,15 @@ pub(in crate::pipeline::raw_loader) fn decode_embedded_jpeg(
         .and_then(|pixels| pixels.checked_mul(3))
         .context("embedded JPEG thumbnail byte count overflow")?;
     anyhow::ensure!(
-        decoded_bytes <= MAX_THUMBNAIL_DECODE_BYTES,
+        decoded_bytes <= limits.decoded_bytes,
         "embedded JPEG thumbnail requires at least {decoded_bytes} decoded bytes, exceeding the safe allocation limit"
     );
     let mut reader = image::ImageReader::with_format(Cursor::new(data), image::ImageFormat::Jpeg);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(MAX_THUMBNAIL_SOURCE_EDGE);
-    limits.max_image_height = Some(MAX_THUMBNAIL_SOURCE_EDGE);
-    limits.max_alloc = Some(MAX_THUMBNAIL_DECODE_BYTES);
-    reader.limits(limits);
+    let mut decoder_limits = image::Limits::default();
+    decoder_limits.max_image_width = Some(limits.edge);
+    decoder_limits.max_image_height = Some(limits.edge);
+    decoder_limits.max_alloc = Some(limits.decoded_bytes);
+    reader.limits(decoder_limits);
     reader.decode().context("decode embedded JPEG thumbnail")
 }
 

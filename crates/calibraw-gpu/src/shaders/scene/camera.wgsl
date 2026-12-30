@@ -41,11 +41,6 @@ fn scene_frame_depth(camera: SceneCamera, d: f32, relief_scale: f32) -> f32 {
     return 1.0 + relief_scale * camera.lens.w * d;
 }
 
-// Linear depth of frame depth `z` at relief scale 1.
-fn scene_depth_of_frame(camera: SceneCamera, z: f32) -> f32 {
-    return (z - 1.0) / camera.lens.w;
-}
-
 // Control depth c, which sliders use, is even in the log of distance from the
 // nearest anchor (0) to the farthest (1): c = ln(D / D_near) / ln Q with
 // Q = D_far / D_near. Linear depth of control depth: d_of_c(c) = (Q^c − 1) / (Q − 1).

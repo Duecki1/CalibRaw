@@ -398,6 +398,7 @@ impl EditSnapshot {
             exposure: self.exposure,
             geometry: self.geometry,
             camera_profile,
+            camera_profile_unchecked: false,
             look_lut: self.look_lut.clone(),
             camera_match: self.camera_match.clone(),
             subject_refinement: (!refinement.is_empty()).then(|| refinement.clone()),

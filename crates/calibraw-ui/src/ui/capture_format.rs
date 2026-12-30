@@ -1,7 +1,8 @@
 //! How capture settings read as text, shared by the Info panel, the library's
-//! hover card, the Develop toolbar and the export watermark's text, which
-//! names them with [`CaptureDetail`] tokens.
+//! hover card and Quick preview, the Develop toolbar and the export watermark's
+//! text, which names them with [`CaptureDetail`] tokens.
 
+use crate::i18n::tr;
 use crate::pipeline::LoadedRaw;
 
 /// Between the fields of a one-line metadata summary.
@@ -47,6 +48,48 @@ pub(crate) fn format_focal_length(value: f32) -> Option<String> {
             format!("{value:.1} mm")
         }
     })
+}
+
+/// `meters` with two decimals, or "∞". EXIF writes infinity as a numerator of
+/// 0xffffffff (EXIF 2.32, SubjectDistance), so the quotient is a distance that
+/// no lens is focused at, for any denominator up to four million.
+pub(crate) fn format_focus_distance(meters: f32) -> Option<String> {
+    const INFINITE_METERS: f32 = 1000.0;
+    known(meters).map(|meters| {
+        if meters >= INFINITE_METERS {
+            "∞".to_owned()
+        } else {
+            format!("{meters:.2} m")
+        }
+    })
+}
+
+/// The bits of the EXIF Flash tag in words.
+pub(crate) fn format_flash(value: u16) -> String {
+    let mut details = Vec::with_capacity(4);
+    if value & 0x20 != 0 {
+        details.push(tr("No flash function"));
+    } else if value & 0x01 != 0 {
+        details.push(tr("Fired"));
+    } else {
+        details.push(tr("Did not fire"));
+    }
+
+    match value & 0x18 {
+        0x08 => details.push(tr("compulsory mode")),
+        0x10 => details.push(tr("suppressed")),
+        0x18 => details.push(tr("auto mode")),
+        _ => {}
+    }
+    match value & 0x06 {
+        0x02 => details.push(tr("return not detected")),
+        0x06 => details.push(tr("return detected")),
+        _ => {}
+    }
+    if value & 0x40 != 0 {
+        details.push(tr("red-eye reduction"));
+    }
+    details.join(", ")
 }
 
 /// When the photo was taken, out of its EXIF `dates`, as "2026-12-27 14:32:05" in the
@@ -99,8 +142,9 @@ pub(crate) fn equipment_name(make: &str, model: &str) -> Option<String> {
     }
 }
 
-/// A capture detail that text can name by its token, such as `{ISO}`, and
-/// that each exported photo fills in with its own value.
+/// A setting a photo was taken with, or its camera or lens, as the details and
+/// summaries of a photo list them. Text can name one by its token, such as
+/// `{ISO}`, and each exported photo fills in its own value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CaptureDetail {
     Camera,
@@ -152,7 +196,7 @@ impl CaptureDetail {
 
     /// `raw`'s value, as the Info panel shows it; `None` when the file does
     /// not record it.
-    fn value(self, raw: &LoadedRaw) -> Option<String> {
+    pub(crate) fn value(self, raw: &LoadedRaw) -> Option<String> {
         match self {
             Self::Camera => equipment_name(&raw.camera_make, &raw.camera_model),
             Self::Lens => equipment_name(&raw.lens_make, &raw.lens_model),

@@ -36,7 +36,12 @@ use crate::pipeline::{
     EffectStyle, GlowShape, GlowStyle, LightShaftsMode, MaskCombineMode, MaskEffect, MaskNames,
 };
 use crate::platform::PlatformCaps;
-use crate::sidecar::{ColorLabel, PhotoFile, PhotoFlag, PhotoReview, SidecarTarget};
+use crate::sidecar::{
+    BatchAiDenoise, BatchEdit, BatchLens, BatchRotation, ColorLabel, PhotoFile, PhotoFlag,
+    PhotoReview, SidecarTarget, ToneShift,
+};
+use crate::ui::develop_viewport::SheetSize;
+use crate::ui::library::LibraryView;
 use crate::ui::photo_flight::Thumbnail;
 use crate::ui::tile_map::{TileMap, TileStage};
 use eframe::egui_wgpu::{RenderState, Renderer, RendererOptions, ScreenDescriptor, SurfaceConfig};
@@ -247,9 +252,16 @@ enum Setup {
     /// Select by list opened from the selection's bar, with a pasted list
     /// that names four photos, one of them missing.
     LibrarySelectByList,
+    /// The Batch edit dialog for the library's photos, with some changes
+    /// chosen.
+    LibraryBatchEdit,
     /// An export started from the phone grid's selection: the progress dialog
     /// shows, then the selection ends and the bottom bar comes back under it.
     LibraryExporting,
+    /// The populated library's tiles showing Focus crops.
+    LibraryFocusCrops,
+    /// The populated library's first photo in Quick preview.
+    LibraryQuickPreview,
     SettingsPage(SettingsPage),
     SettingsSearch,
     Adjustment(AdjustmentSection),
@@ -288,6 +300,8 @@ enum Setup {
     Compare(crate::app::CompareLayout),
     /// The crop shows this overlay, faced this way.
     CropOverlay(crate::app::CropOverlay, crate::app::CropOverlayFlip),
+    /// The Focus overlay over the turned and cropped photo.
+    FocusOverlay,
     /// The photo turned by a drag outside the crop, then by one on the angle
     /// wheel that is still held at the capture.
     CropTurn,
@@ -327,6 +341,9 @@ enum Setup {
     /// widget and the slider in one frame, where egui's debug checks catch
     /// ids two of them share.
     MaskBrushRail,
+    /// Phones: a brush was just added to a mask of a photo zoomed in, so the
+    /// tall sheet folded. A stroke where the sheet was paints.
+    MaskNewBrush,
     /// Three edits, the last undone, listed in the History panel.
     EditHistory,
     /// The same below two snapshots.
@@ -402,7 +419,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 111] = [
+const CASES: [Case; 118] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -718,9 +735,33 @@ const CASES: [Case; 111] = [
         )
     },
     Case {
+        setup: Setup::LibraryBatchEdit,
+        ..case(
+            "library-batch-edit",
+            AppTab::Library,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
         setup: Setup::LibraryExporting,
         ..case(
             "library-exporting",
+            AppTab::Library,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::LibraryFocusCrops,
+        ..case(
+            "library-focus-crops",
+            AppTab::Library,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::LibraryQuickPreview,
+        ..case(
+            "library-quick-preview",
             AppTab::Library,
             SidebarTab::Adjustments,
         )
@@ -744,6 +785,11 @@ const CASES: [Case; 111] = [
         document: Document::LandscapeEdited,
         setup: Setup::MaskBrushRail,
         ..case("mask-brush-rail", AppTab::Develop, SidebarTab::Masks)
+    },
+    Case {
+        document: Document::LandscapeEdited,
+        setup: Setup::MaskNewBrush,
+        ..case("mask-new-brush", AppTab::Develop, SidebarTab::Masks)
     },
     Case {
         document: Document::VerticalEdited,
@@ -833,6 +879,11 @@ const CASES: [Case; 111] = [
         setup: Setup::PopulatedLibrary,
         guide: Guide::Tour(2),
         ..case("tour-library-2", AppTab::Library, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::PopulatedLibrary,
+        guide: Guide::Tour(3),
+        ..case("tour-library-3", AppTab::Library, SidebarTab::Adjustments)
     },
     Case {
         guide: Guide::Tour(1),
@@ -953,6 +1004,14 @@ const CASES: [Case; 111] = [
             SidebarTab::Adjustments,
         )
     },
+    Case {
+        setup: Setup::FocusOverlay,
+        ..case("focus-overlay", AppTab::Develop, SidebarTab::Adjustments)
+    },
+    Case {
+        setup: Setup::FocusOverlay,
+        ..case("focus-overlay-crop", AppTab::Develop, SidebarTab::Crop)
+    },
 ];
 
 impl Setup {
@@ -984,8 +1043,12 @@ impl Case {
             && match self.setup {
                 Setup::PopulatedLibrary => self.tab == AppTab::Library || caps.has_folders(),
                 Setup::LibraryFilter => true,
-                Setup::LibraryPhotoMenu | Setup::LibrarySelectByList => true,
+                Setup::LibraryPhotoMenu | Setup::LibrarySelectByList | Setup::LibraryBatchEdit => {
+                    true
+                }
                 Setup::LibrarySelecting | Setup::LibraryExporting => caps.has_media_library(),
+                Setup::LibraryFocusCrops | Setup::LibraryQuickPreview => true,
+                Setup::FocusOverlay => true,
                 Setup::SettingsPage(SettingsPage::Keyboard) => caps.is_desktop(),
                 Setup::SettingsPage(_) | Setup::SettingsSearch => true,
                 Setup::PortraitMenu => {
@@ -1000,9 +1063,10 @@ impl Case {
                 Setup::CompareOn | Setup::MaskCurve | Setup::MaskDetail | Setup::MaskBrush => {
                     caps.is_mobile()
                 }
-                // Only an upright touch layout has the rail; a sideways phone or
-                // tablet keeps the brush settings in its side sheet.
-                Setup::MaskBrushRail => caps.is_mobile() && size[0] < size[1],
+                // Only an upright touch layout has the rail and a sheet that
+                // folds; a sideways phone or tablet keeps the brush settings in
+                // its side sheet.
+                Setup::MaskBrushRail | Setup::MaskNewBrush => caps.is_mobile() && size[0] < size[1],
                 Setup::MaskPicker
                 | Setup::ParametricCurve
                 | Setup::LensBrand
@@ -1498,6 +1562,12 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 } else {
                     MaskOverlayTint::Auto
                 };
+                app.library.close_quick_preview();
+                app.set_library_view(LibraryView {
+                    focus_crops: false,
+                    ..app.library.view()
+                });
+                app.preview.focus_overlay.shown = false;
                 app.develop_ui.mask_section = match case.setup {
                     Setup::MaskCurve => MaskSection::ToneCurve,
                     Setup::MaskDetail => MaskSection::Detail,
@@ -1542,9 +1612,11 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 // So do the cases that scroll to a card.
                 let scrolled_card = case.setup.scrolled_card();
                 let before_card = scrolled_card.map(|_| context.memory(Clone::clone));
-                // The popup of a mask kind may scroll Portrait's sheet.
-                let before_mask_popup = (case.setup == Setup::MasksEmpty
-                    && matches!(case.guide, Guide::Popup { .. }))
+                // The popup of a mask kind may scroll Portrait's sheet, and a new
+                // component scrolls the mask strip.
+                let before_mask_scroll = (case.setup == Setup::MaskNewBrush
+                    || case.setup == Setup::MasksEmpty
+                        && matches!(case.guide, Guide::Popup { .. }))
                 .then(|| context.memory(Clone::clone));
                 match case.setup {
                     Setup::Adjustment(AdjustmentSection::ColorMixer) => {
@@ -1730,7 +1802,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     | Setup::LibraryPhotoMenu
                     | Setup::LibrarySelecting
                     | Setup::LibrarySelectByList
-                    | Setup::LibraryExporting => {
+                    | Setup::LibraryBatchEdit
+                    | Setup::LibraryExporting
+                    | Setup::LibraryFocusCrops
+                    | Setup::LibraryQuickPreview => {
                         let open_photo = &library_photos[OPEN_LIBRARY_PHOTO];
                         app.develop.current_path = Some(open_photo.clone());
                         app.persistence.sidecar_target =
@@ -1825,9 +1900,53 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         {
                             app.library.begin_selection();
                         }
+                        if case.setup == Setup::LibraryBatchEdit {
+                            let photos = app.library.filmstrip_entry_indices();
+                            let photos = photos
+                                .into_iter()
+                                .filter_map(|index| app.library.filmstrip_item(index))
+                                .map(|item| item.asset)
+                                .collect();
+                            app.library
+                                .open_batch_edit_dialog(photos, review_batch_edit());
+                        }
                         if case.setup == Setup::LibraryExporting {
                             show_review_export(&mut app, &context);
                         }
+                        if case.setup == Setup::LibraryQuickPreview {
+                            app.open_quick_preview();
+                        }
+                        if matches!(
+                            case.setup,
+                            Setup::LibraryFocusCrops | Setup::LibraryQuickPreview
+                        ) {
+                            app.set_library_view(LibraryView {
+                                focus_crops: case.setup == Setup::LibraryFocusCrops,
+                                ..app.library.view()
+                            });
+                            let started = Instant::now();
+                            // The first frame asks for the photos.
+                            run_frame(&mut app);
+                            while app.library.thumbnail_background_progress().is_some()
+                                || app.library.quick_preview_reading()
+                            {
+                                assert!(
+                                    started.elapsed() < LIBRARY_TIMEOUT,
+                                    "{name}: the photos' focus was not read"
+                                );
+                                run_frame(&mut app);
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
+                        }
+                    }
+                    Setup::FocusOverlay => {
+                        app.develop.geometry.rotation_degrees = 6.0;
+                        app.develop.geometry.crop = [0.1, 0.1, 0.8, 0.75];
+                        app.preview.focus_overlay.shown = true;
+                        wait_for(&name, || {
+                            app.update_focus_overlay();
+                            app.focus_marks().is_some()
+                        });
                     }
                     Setup::MasksEmpty => {
                         app.masks.stack.clear();
@@ -1898,6 +2017,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             })
                             .expect("populated review document has a brush");
                         app.masks.stack.select_component(mask, component);
+                    }
+                    Setup::MaskNewBrush => {
+                        app.set_develop_sheet_size(SheetSize::Custom(0.6));
+                        app.preview.zoom = 5.0;
                     }
                     Setup::ExportFrame => {
                         app.apply_frame_action(crate::app::FrameAction::Configure(
@@ -2080,7 +2203,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     | Setup::LightRays
                     | Setup::Graphic(_)
                     | Setup::GlowShape => SETTLE_FRAMES + 5,
-                    Setup::MaskBrush | Setup::MaskStroke => SETTLE_FRAMES + 3,
+                    Setup::MaskBrush | Setup::MaskStroke | Setup::MaskNewBrush => SETTLE_FRAMES + 3,
                     Setup::CropTurn => SETTLE_FRAMES + 8,
                     Setup::MaskBrushRail => SETTLE_FRAMES + 7,
                     // The drag, its release and the 0.15 s settle.
@@ -2399,11 +2522,36 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 pointer_button(start, true),
                             ]
                         }
-                        (Setup::MaskBrush | Setup::MaskStroke, 3) => {
+                        // Not before the interface size applies: the sheet folds
+                        // only in the Portrait layout.
+                        (Setup::MaskNewBrush, 1) => {
+                            let actions = MaskStripActions {
+                                command: Some(MaskStripCommand::AddComponent(
+                                    MaskKind::Brush,
+                                    MaskCombineMode::Subtract,
+                                )),
+                                ..Default::default()
+                            };
+                            app.apply_mask_strip_actions(&context, &frame, actions);
+                            // Its blink follows the wall clock.
+                            app.masks.overlay_blink = None;
+                            Vec::new()
+                        }
+                        (Setup::MaskNewBrush, 2) => {
+                            let exposed = crate::ui::preview::exposed_canvas(&context)
+                                .expect("visible canvas");
+                            let start = exposed.center_bottom() - egui::vec2(0.0, 60.0);
+                            drag_start = Some(start);
+                            vec![
+                                egui::Event::PointerMoved(start),
+                                pointer_button(start, true),
+                            ]
+                        }
+                        (Setup::MaskBrush | Setup::MaskStroke | Setup::MaskNewBrush, 3) => {
                             let end = drag_start.expect("brush press") + egui::vec2(24.0, 12.0);
                             vec![egui::Event::PointerMoved(end)]
                         }
-                        (Setup::MaskBrush, 4) => {
+                        (Setup::MaskBrush | Setup::MaskNewBrush, 4) => {
                             let end = drag_start.expect("brush press") + egui::vec2(24.0, 12.0);
                             vec![pointer_button(end, false), egui::Event::PointerGone]
                         }
@@ -2764,6 +2912,13 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             "{name}: refresh thumbnails after release"
                         );
                     }
+                    if case.setup == Setup::MaskNewBrush && settle_frame == settle_frames - 1 {
+                        let brush = app.masks.stack.selected_component();
+                        assert!(
+                            brush.is_some_and(|brush| brush.geometry.is_initialized()),
+                            "{name}: a stroke low on the photo paints"
+                        );
+                    }
                     // The drag reached the handle and moved the list.
                     if case.setup == Setup::MaskListMoved && settle_frame == settle_frames - 1 {
                         assert_eq!(
@@ -2867,6 +3022,14 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     app.develop.current_label =
                         Some(documents[case.document as usize].label.to_owned());
                 }
+                if case.setup == Setup::MaskNewBrush {
+                    app.masks.stack = documents[case.document as usize].masks.clone();
+                    app.masks.stop_awaiting_draw();
+                    app.reset_edit_history();
+                    app.set_develop_sheet_size(SheetSize::Auto);
+                    app.preview.zoom = 1.0;
+                    app.preview.center = [0.5, 0.5];
+                }
                 if case.setup == Setup::RetouchStrokes {
                     app.install_remove_edits(Arc::default());
                     app.inpaint.picking_strokes = false;
@@ -2893,7 +3056,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     app.reset_edit_history();
                     context.memory_mut(|current| *current = memory);
                 }
-                if let Some(memory) = before_mask_popup {
+                if let Some(memory) = before_mask_scroll {
                     context.memory_mut(|current| *current = memory);
                 }
                 app.develop_ui.side_panel_tab = crate::app::SidePanelTab::History;
@@ -2917,6 +3080,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                 }
                 app.foreground_operation = None;
                 app.ai.consent = None;
+                app.ui.unsupported_file_dialog = None;
                 drop(ai_progress_sender);
                 if matches!(case.setup, Setup::FirstRun(_)) {
                     app.preferences.onboarding_completed = true;
@@ -2982,6 +3146,10 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     for id in released.textures_delta.free.drain() {
                         renderer.free_texture(&id);
                     }
+                }
+                if case.setup == Setup::FocusOverlay {
+                    app.develop.geometry = original_geometry;
+                    app.reset_edit_history();
                 }
                 if case.setup == Setup::CropTurn {
                     app.develop.geometry = original_geometry;
@@ -3256,6 +3424,29 @@ fn wait_for_library(
     }
 }
 
+/// Changes whose rows show their sliders and switches.
+fn review_batch_edit() -> BatchEdit {
+    BatchEdit {
+        ai_denoise: Some(BatchAiDenoise::On { amount: 0.8 }),
+        rotation: Some(BatchRotation::CounterClockwise),
+        lens: Some(BatchLens::On {
+            corrections: crate::pipeline::LensfunCorrections::default(),
+            chromatic_aberration: None,
+        }),
+        tone: ToneShift {
+            exposure: 0.35,
+            shadows: 20.0,
+            ..ToneShift::default()
+        },
+        white_balance: Some(crate::pipeline::WhiteBalance::Custom {
+            kelvin: 5200.0,
+            tint: 4.0,
+            older_reader_offsets: [0.0, 0.0],
+        }),
+        ..BatchEdit::default()
+    }
+}
+
 /// Shows an export of the open photo halfway through its tiles.
 fn show_review_export(app: &mut CalibRawApp, context: &egui::Context) {
     // The tips start from the clock; the capture shows a fixed one.
@@ -3432,9 +3623,19 @@ fn edited_masks() -> MaskStack {
 }
 
 /// Writes [`LIBRARY_PHOTOS`] as JPEGs with fixed modification times, and
-/// returns their paths in that order.
+/// returns their paths in that order. All but the square one state a focus
+/// point.
 fn seed_library_photos(folder: &Path) -> Vec<PathBuf> {
     std::fs::create_dir_all(folder).unwrap();
+    let [landscape_focus, portrait_focus] = ["subject-area", "subject-location"].map(|name| {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/formats/focus");
+        image::ImageReader::open(fixtures.join(name).with_extension("jpg"))
+            .expect("open focus fixture")
+            .into_decoder()
+            .and_then(|mut fixture| image::ImageDecoder::exif_metadata(&mut fixture))
+            .expect("read focus fixture")
+            .expect("the focus fixture carries EXIF")
+    });
     LIBRARY_PHOTOS
         .iter()
         .enumerate()
@@ -3444,9 +3645,18 @@ fn seed_library_photos(folder: &Path) -> Vec<PathBuf> {
                 .map(|linear| (linear.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8)
                 .collect();
             let path = folder.join(name);
+            let file = std::fs::File::create(&path).expect("create review library photo");
+            let mut encoder = image::codecs::jpeg::JpegEncoder::new(file);
+            let exif = if width > height {
+                &landscape_focus
+            } else {
+                &portrait_focus
+            };
+            image::ImageEncoder::set_exif_metadata(&mut encoder, exif.clone())
+                .expect("JPEG holds EXIF");
             image::RgbImage::from_raw(*width, *height, pixels)
                 .unwrap()
-                .save(&path)
+                .write_with_encoder(encoder)
                 .expect("write review library photo");
             let modified =
                 std::time::UNIX_EPOCH + Duration::from_secs(1_762_000_000 + 60 * index as u64);

@@ -16,6 +16,7 @@ use crate::sidecar::{
     VirtualCopy,
 };
 use calibraw_core::display_metadata_cache::XmpSidecarStamps;
+use calibraw_core::focus_cache::FocusCrop;
 use calibraw_core::luts::LutFolderSource;
 use calibraw_core::pipeline::RawDisplayMetadata;
 use calibraw_ffi::AndroidApp;
@@ -955,6 +956,25 @@ impl Platform for AndroidPlatform {
         destination_uri: &str,
     ) -> Result<(), String> {
         calibraw_ffi::copy_library_developed_thumbnail_cache(&self.app, source, destination_uri)
+    }
+
+    fn load_focus_crop(
+        &self,
+        uri: &str,
+        bytes: u64,
+        modified_seconds: u64,
+    ) -> Result<Option<FocusCrop>, String> {
+        calibraw_ffi::load_library_focus_crop(&self.app, uri, bytes, modified_seconds)
+    }
+
+    fn save_focus_crop(
+        &self,
+        uri: &str,
+        bytes: u64,
+        modified_seconds: u64,
+        crop: &FocusCrop,
+    ) -> Result<(), String> {
+        calibraw_ffi::save_library_focus_crop(&self.app, uri, bytes, modified_seconds, crop)
     }
 
     fn clear_thumbnail_cache(&self) -> Result<(), String> {

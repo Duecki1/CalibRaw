@@ -1,9 +1,12 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 
-use crate::app::{EditTransfer, EditTransferOrigin, ErrorKind, PresetAmount};
+use crate::app::{
+    AiRefreshPhoto, EditTransfer, EditTransferOrigin, ErrorKind, LibraryEditTransferOutcome,
+    PresetAmount,
+};
 use crate::photo_label::photo_name;
-use crate::sidecar::AdjustmentPasteMode;
+use crate::sidecar::{AdjustmentPasteMode, BatchAiDenoise, BatchEdit};
 
 pub(super) fn copy_adjustments(
     app: &mut CalibRawApp,
@@ -93,6 +96,7 @@ pub(super) enum LibraryTransfer {
     Paste(Box<AdjustmentClipboard>, AdjustmentPasteMode),
     Preset(Box<crate::presets::Preset>, PresetAmount),
     Film(crate::pipeline::FilmSource),
+    Batch(BatchEdit),
 }
 
 impl LibraryTransfer {
@@ -107,7 +111,20 @@ impl LibraryTransfer {
                 amount: *amount,
             },
             Self::Film(film) => EditTransfer::Film(*film),
+            Self::Batch(edit) => EditTransfer::Batch(edit),
         }
+    }
+
+    /// Whether the transfer itself asks for the AI results it needs, which
+    /// are otherwise offered.
+    fn requests_ai_results(&self) -> bool {
+        matches!(
+            self,
+            Self::Batch(BatchEdit {
+                ai_denoise: Some(BatchAiDenoise::On { .. }),
+                ..
+            })
+        )
     }
 
     fn verb(&self) -> LibraryEditVerb {
@@ -116,6 +133,7 @@ impl LibraryTransfer {
             Self::Preset(preset, _) => LibraryEditVerb::AppliedPreset(preset.name().to_owned()),
             Self::Film(film) if film.is_positive() => LibraryEditVerb::RemovedFilmNegative,
             Self::Film(_) => LibraryEditVerb::AppliedFilmNegative,
+            Self::Batch(_) => LibraryEditVerb::BatchEdited,
         }
     }
 }
@@ -170,13 +188,15 @@ pub(super) fn start_transfer(
         .position(|asset| app.library_asset_is_current(asset))
         .map(|index| assets.remove(index));
     let mut files = app.library_edit_reader(&[]);
-    app.queue_adjustment_job(
-        frame,
-        move || {
-            let outcome = files.transfer(assets, transfer.transfer());
-            (transfer, outcome)
-        },
-        move |app, frame, ctx, (transfer, mut outcome)| {
+    let work = move || {
+        let outcome = files.transfer(assets, transfer.transfer());
+        (transfer, outcome)
+    };
+    let finish =
+        move |app: &mut CalibRawApp,
+              frame: &eframe::Frame,
+              ctx: &egui::Context,
+              (transfer, mut outcome): (LibraryTransfer, LibraryEditTransferOutcome)| {
             if let Some(asset) = current {
                 let result = if app.library_asset_is_current(&asset) {
                     app.apply_edit_transfer_to_current(
@@ -188,10 +208,13 @@ pub(super) fn start_transfer(
                     Err(tr("The destination image is not loaded.").to_owned())
                 };
                 match result {
-                    Ok(refresh) => {
+                    Ok(masks_needed) => {
                         outcome.completed += 1;
-                        if refresh || app.open_photo_ai_denoise_missing() {
-                            outcome.ai_refresh.push(asset);
+                        if masks_needed || app.open_photo_ai_denoise_missing() {
+                            outcome.ai_refresh.push(AiRefreshPhoto {
+                                asset,
+                                masks_needed,
+                            });
                         }
                     }
                     Err(error) => outcome
@@ -199,9 +222,14 @@ pub(super) fn start_transfer(
                         .push(format!("{}: {error}", photo_name(&asset.locator))),
                 }
             }
-            finish_library_edit_transfer(app, transfer.verb(), total, outcome, ctx);
-        },
-    );
+            finish_library_edit_transfer(app, &transfer, total, outcome, ctx);
+        };
+    // Many photos would hold up the frame on any storage.
+    if total > 1 {
+        app.start_library_job(LibraryJob::Adjust, work, finish);
+    } else {
+        app.queue_adjustment_job(frame, work, finish);
+    }
 }
 
 pub(super) fn reset_adjustments(
@@ -414,6 +442,7 @@ enum LibraryEditVerb {
     AppliedPreset(String),
     RemovedFilmNegative,
     AppliedFilmNegative,
+    BatchEdited,
 }
 
 /// The Library status after an edit transfer; `failures` are listed after the
@@ -460,6 +489,14 @@ fn edit_transfer_status(
                     ("details", &details),
                 ],
             ),
+            LibraryEditVerb::BatchEdited => tr_fmt(
+                "Applied batch edit to {completed} of {total} selected images. {details}",
+                &[
+                    ("completed", &completed),
+                    ("total", &total),
+                    ("details", &details),
+                ],
+            ),
         };
     }
     let one = completed == 1;
@@ -496,17 +533,22 @@ fn edit_transfer_status(
             "Applied Film negative to {completed} selected images",
             &[("completed", &completed)],
         ),
+        // It is offered for several photos only.
+        (LibraryEditVerb::BatchEdited, _) => tr_fmt(
+            "Applied batch edit to {completed} selected images",
+            &[("completed", &completed)],
+        ),
     }
 }
 
 fn finish_library_edit_transfer(
     app: &mut CalibRawApp,
-    verb: LibraryEditVerb,
+    transfer: &LibraryTransfer,
     total: usize,
-    outcome: crate::app::LibraryEditTransferOutcome,
+    outcome: LibraryEditTransferOutcome,
     context: &egui::Context,
 ) {
-    let crate::app::LibraryEditTransferOutcome {
+    let LibraryEditTransferOutcome {
         completed,
         ai_refresh,
         failures,
@@ -517,16 +559,11 @@ fn finish_library_edit_transfer(
     }
     app.library.clear_selection();
     app.library.refresh(context);
-    let status = edit_transfer_status(&verb, completed, total, &failures);
+    let status = edit_transfer_status(&transfer.verb(), completed, total, &failures);
     app.library.report(status);
     app.library.ai_mask_refresh_prompt =
-        (!ai_refresh.is_empty()).then_some(LibraryAiMaskRefreshPrompt { assets: ai_refresh });
-}
-
-pub(super) fn start_library_ai_mask_refresh_for_assets(
-    app: &mut CalibRawApp,
-    assets: Vec<LibraryAsset>,
-    frame: &eframe::Frame,
-) {
-    start_local_library_ai_mask_refresh(app, &assets, frame);
+        (!ai_refresh.is_empty()).then(|| LibraryAiMaskRefreshPrompt {
+            photos: ai_refresh,
+            requested: transfer.requests_ai_results(),
+        });
 }

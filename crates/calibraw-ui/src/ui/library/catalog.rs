@@ -2,8 +2,9 @@ use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::photo_label::photo_name;
 use crate::ui::capture_format::{
-    format_aperture, format_focal_length, format_iso, format_shutter_speed,
+    format_aperture, format_focal_length, format_iso, format_shutter_speed, CaptureDetail,
 };
+use crate::ui::photo_details::format_name;
 use crate::ui::photo_flight::{PhotoTile, Thumbnail};
 
 /// Rows with enough images shrink to fit the viewport. Sparse rows retain the
@@ -371,13 +372,15 @@ pub(super) struct ThumbnailTile {
     pub(super) badges: BadgeSlots,
 }
 
-/// Paints a thumbnail and its badges. The grid handles the keyboard, so
-/// tiles take clicks but not keyboard focus.
+/// Paints a thumbnail and its badges, with `focus_crops` the photo at 100%
+/// where the camera focused once that has been read. The grid handles the
+/// keyboard, so tiles take clicks but not keyboard focus.
 pub(super) fn thumbnail_tile(
     ui: &mut Ui,
     entry: &LibraryEntry,
     rect: egui::Rect,
     selected: Option<bool>,
+    focus_crops: bool,
 ) -> ThumbnailTile {
     let response = ui.interact(
         rect,
@@ -397,14 +400,28 @@ pub(super) fn thumbnail_tile(
     let image_rect = tile_rect;
     let radius = thumbnail_radius(ui.ctx());
     let painter = ui.painter_at(tile_rect);
-    if let Some(texture) = &entry.texture {
+    let focus_crop = focus_crops
+        .then(|| {
+            let pixels_per_point = ui.ctx().pixels_per_point();
+            entry
+                .focus
+                .crop_for_tile(image_rect.size(), pixels_per_point)
+        })
+        .flatten();
+    if let Some((texture, uv)) = focus_crop {
+        painter.add(
+            egui::epaint::RectShape::filled(image_rect, radius, Color32::WHITE)
+                .with_texture(texture, uv),
+        );
+    } else if let Some(texture) = &entry.texture {
         let uv = thumbnail_cover_uv(entry.thumbnail_size, image_rect.size());
         painter.add(
             egui::epaint::RectShape::filled(image_rect, radius, Color32::WHITE)
                 .with_texture(texture.id(), uv),
         );
-        // The thumbnail stays until the saved edits it lacks have rendered.
-        if entry.edits == ThumbnailEdits::Rendering {
+        // The thumbnail stays until the saved edits it lacks have rendered, or
+        // the focus crop shown in its place has been read.
+        if entry.edits == ThumbnailEdits::Rendering || focus_crops && entry.focus.crop_pending() {
             crate::ui::components::loading_wave::paint_loading_wave(ui, image_rect, radius);
         }
     } else {
@@ -443,6 +460,7 @@ pub(super) fn thumbnail_tile(
             paint_format_badge(ui, &mut badges, label);
         }
     }
+    paint_verdict_badge(ui, &mut badges, entry.focus.verdict());
 
     ThumbnailTile { response, badges }
 }
@@ -494,38 +512,63 @@ pub(super) fn thumbnail_file_fields(
     asset: &LibraryAsset,
     stacked_formats: &[crate::pipeline::RenderedImageFormat],
 ) -> Vec<String> {
-    let mut format = Path::new(&asset.display_name)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .filter(|extension| !extension.is_empty())
-        .map(str::to_uppercase)
-        .unwrap_or_else(|| "RAW".to_owned());
-    for stacked in stacked_formats {
-        format.push_str(" + ");
-        format.push_str(stacked.label());
-    }
     let size = asset
         .metadata
         .dimensions_hint
         .map(|[width, height]| format!("{width} × {height}"));
-    std::iter::once(format).chain(size).collect()
+    std::iter::once(format_field(asset, stacked_formats))
+        .chain(size)
+        .collect()
+}
+
+/// The format, with the rendered formats stacked under it.
+pub(super) fn format_field(
+    asset: &LibraryAsset,
+    stacked_formats: &[crate::pipeline::RenderedImageFormat],
+) -> String {
+    let mut format = format_name(&asset.display_name);
+    for stacked in stacked_formats {
+        format.push_str(" + ");
+        format.push_str(stacked.label());
+    }
+    format
+}
+
+/// [`capture_fields`] where the grid shows them.
+pub(super) fn thumbnail_capture_fields(asset: &LibraryAsset) -> Vec<String> {
+    if asset.shows_capture_settings() {
+        capture_fields(&asset.metadata)
+    } else {
+        Vec::new()
+    }
+}
+
+impl LibraryAssetMetadata {
+    /// The setting's value, as Info shows it for the open photo; `None` when
+    /// it is not known.
+    pub(super) fn setting(&self, detail: CaptureDetail) -> Option<String> {
+        match detail {
+            CaptureDetail::Camera => self.camera.clone(),
+            CaptureDetail::Lens => self.lens.clone(),
+            CaptureDetail::Iso => format_iso(self.iso_speed),
+            CaptureDetail::ShutterSpeed => format_shutter_speed(self.shutter_seconds),
+            CaptureDetail::Aperture => format_aperture(self.aperture),
+            CaptureDetail::FocalLength => format_focal_length(self.focal_length),
+        }
+    }
 }
 
 /// The known capture settings, most telling first: aperture, shutter speed,
 /// ISO and focal length.
-pub(super) fn thumbnail_capture_fields(asset: &LibraryAsset) -> Vec<String> {
-    if !asset.shows_capture_settings() {
-        return Vec::new();
-    }
-    let metadata = &asset.metadata;
+pub(super) fn capture_fields(metadata: &LibraryAssetMetadata) -> Vec<String> {
     [
-        format_aperture(metadata.aperture),
-        format_shutter_speed(metadata.shutter_seconds),
-        format_iso(metadata.iso_speed),
-        format_focal_length(metadata.focal_length),
+        CaptureDetail::Aperture,
+        CaptureDetail::ShutterSpeed,
+        CaptureDetail::Iso,
+        CaptureDetail::FocalLength,
     ]
     .into_iter()
-    .flatten()
+    .filter_map(|detail| metadata.setting(detail))
     .collect()
 }
 

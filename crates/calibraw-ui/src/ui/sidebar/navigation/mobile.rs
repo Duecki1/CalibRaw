@@ -192,17 +192,20 @@ impl Sidebar {
     }
 
     /// The scrolling row of context tabs across `ui`, revealing the tab of
-    /// the effect just `added`. It sits in a frame filled with the bar's
-    /// colour, which the scroll fade dims into; the fade also shows that
-    /// more tabs follow.
+    /// the effect just `added`. Edit's row and Masks' each keep their own
+    /// scroll position. It sits in a frame filled with the bar's colour, which
+    /// the scroll fade dims into; the fade also shows that more tabs follow.
     fn show_context_tab_row(ui: &mut Ui, app: &mut CalibRawApp, added: Option<MaskEffect>) {
         let width = ui.available_width().max(1.0);
         egui::Frame::new()
             .fill(ui.visuals().panel_fill)
             .show(ui, |ui| {
                 ui.set_width(width);
-                egui::ScrollArea::horizontal()
-                    .id_salt("develop-portrait-context-tabs")
+                let scroll_id = egui::Id::new(("develop-context-tabs", app.ui.sidebar_tab));
+                let tab_scroll =
+                    TabScroll::begin(ui.ctx(), "develop-context-tabs-scroll", scroll_id);
+                let output = egui::ScrollArea::horizontal()
+                    .id_salt(scroll_id)
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .show_faded(ui, |ui| {
                         ui.horizontal(|ui| {
@@ -212,6 +215,7 @@ impl Sidebar {
                             ui.add_space(CONTEXT_TAB_GAP);
                         });
                     });
+                tab_scroll.end(ui.ctx(), output.id);
             });
     }
 
@@ -552,6 +556,7 @@ impl Sidebar {
         if let Some(effect) = picked.and_then(mask_effects::EffectPick::effect) {
             components.push(crate::pipeline::EffectComponent::new(effect));
             *selection = Some(effect);
+            tab_scroll::open_next_at(ui.ctx(), 0.0);
         }
         picked
     }

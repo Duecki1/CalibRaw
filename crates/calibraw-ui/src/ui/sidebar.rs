@@ -112,6 +112,7 @@ mod parametric_curve;
 mod photo_rows;
 mod portrait_fill;
 pub(in crate::ui) mod single_open_cards;
+mod tab_scroll;
 mod watermark;
 
 pub(crate) use context_bar::ContextBar;

@@ -181,6 +181,7 @@ impl LibraryState {
             decode_gate: Arc::new(RwLock::new(())),
             thumbnail_progress: ThumbnailBackgroundProgress::default(),
             developed: DevelopedRenders::default(),
+            focus: LibraryFocus::default(),
             saved_edits_gpu: None,
             scanning: false,
             catalog_ready: false,
@@ -218,6 +219,7 @@ impl LibraryState {
             export_dialog: None,
             adjustment_copy_dialog: None,
             adjustment_paste_dialog: None,
+            batch_edit_dialog: None,
             ai_mask_refresh_prompt: None,
         }
     }
@@ -269,9 +271,22 @@ impl LibraryState {
         });
     }
 
-    /// Whether a dialog asks which adjustments to copy, or how to paste them.
+    /// Opens the dialog that chooses what to change on `assets`, with the
+    /// choices in `edit`.
+    pub(crate) fn open_batch_edit_dialog(
+        &mut self,
+        assets: Vec<LibraryAsset>,
+        edit: crate::sidecar::BatchEdit,
+    ) {
+        self.batch_edit_dialog = Some(LibraryBatchEditDialog { assets, edit });
+    }
+
+    /// Whether a dialog asks which adjustments to copy, how to paste them, or
+    /// what to change on the selected photos.
     pub(crate) fn asks_about_adjustments(&self) -> bool {
-        self.adjustment_copy_dialog.is_some() || self.adjustment_paste_dialog.is_some()
+        self.adjustment_copy_dialog.is_some()
+            || self.adjustment_paste_dialog.is_some()
+            || self.batch_edit_dialog.is_some()
     }
 
     pub(crate) fn asset_transfer_in_progress(&self) -> bool {
@@ -284,6 +299,7 @@ impl LibraryState {
         self.adjustment_copy_dialog.take().is_some()
             || self.adjustment_paste_dialog.take().is_some()
             || self.select_by_list.take().is_some()
+            || self.batch_edit_dialog.take().is_some()
     }
 
     pub(crate) fn transient_dialog_open(&self) -> bool {
@@ -292,8 +308,7 @@ impl LibraryState {
             || self.raw_name_dialog.is_some()
             || self.select_by_list.is_some()
             || self.export_dialog.is_some()
-            || self.adjustment_copy_dialog.is_some()
-            || self.adjustment_paste_dialog.is_some()
+            || self.asks_about_adjustments()
             || self.ai_mask_refresh_prompt.is_some()
             || self.merge_dialog.is_some();
         common
@@ -333,7 +348,9 @@ impl LibraryState {
             .enumerate()
             .filter_map(|(index, entry)| {
                 (library_filename_matches(&entry.asset.display_name, &terms)
-                    && self.photo_filter.matches(&entry.asset.metadata)
+                    && self
+                        .photo_filter
+                        .matches(&entry.asset.metadata, entry.focus.verdict())
                     && !self.hides_raw_companion(&entry.asset.id))
                 .then_some(index)
             })
@@ -468,12 +485,14 @@ impl LibraryState {
         self.saved_edits_gpu.as_ref()
     }
 
-    /// The previews loading, or after them the saved edits rendering.
+    /// The previews loading, or after them the saved edits rendering, or
+    /// after those the photos being read for their focus.
     pub(crate) fn thumbnail_background_progress(&self) -> Option<ThumbnailProgress> {
         let paused = self.decoding_paused.load(Ordering::Acquire);
         self.thumbnail_progress
             .snapshot(paused)
             .or_else(|| self.developed_render_progress(paused))
+            .or_else(|| self.focus_progress(paused))
     }
 
     pub(crate) fn view(&self) -> LibraryView {
@@ -512,6 +531,7 @@ impl LibraryState {
         self.entries.clear();
         self.entry_indices.clear();
         self.reset_selection();
+        self.close_quick_preview();
         self.catalog_ready = false;
     }
 
@@ -641,6 +661,7 @@ impl LibraryState {
         self.decoding_paused.store(true, Ordering::Release);
         // Its photo renders again when the library is shown.
         self.developed.cancel();
+        self.pause_focus_work();
         if self.platform.caps().constrained_memory() {
             self.evict_textures_to_limit(ANDROID_DEVELOP_TEXTURE_CACHE_LIMIT);
         }
@@ -671,6 +692,7 @@ impl LibraryState {
             entry.edits = ThumbnailEdits::Unedited;
             entry.last_used = 0;
         }
+        self.forget_focus();
     }
 
     pub(super) fn resume_thumbnail_decoding(&self) {

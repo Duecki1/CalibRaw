@@ -101,6 +101,7 @@ impl CalibRawApp {
                 thumbnail_size: performance.library_thumbnail_size,
                 square_thumbnails: performance.library_square_thumbnails,
                 include_subfolders: performance.library_include_subfolders,
+                focus_crops: performance.library_focus_crops,
             },
             sort_order: performance.library_sort_order,
             stack_raw_companions: performance.library_stack_raw_companions,
@@ -142,6 +143,7 @@ impl CalibRawApp {
             preview: PreviewState {
                 histogram: Default::default(),
                 clipping: Default::default(),
+                focus_overlay: Default::default(),
                 gpu_pipeline: None,
                 program_template: None,
                 retired_textures: TextureRetirement::new(ctx.clone()),

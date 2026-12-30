@@ -258,9 +258,9 @@ fn contour_profile(above: vec3<f32>, at: vec3<f32>, below: vec3<f32>) -> vec2<f3
 }
 
 // --- The scene ---
-// An effect that reads the scene's geometry, its working image or its lights names it
-// in its registry row (`scene: [...]`) and reads it through scene/geometry.wgsl
-// (`Geometry::`, medium.wgsl and scene_lights.wgsl for what scenes lights do).
+// An effect that reads the scene's geometry or its lights names it in its registry
+// row (`scene: [...]`) and reads it through scene/geometry.wgsl (`Geometry::`),
+// medium.wgsl and scene_lights.wgsl (what scene lights do).
 
 // The distance to assume until scene depth is generated.
 const EFFECT_SCENE_DEPTH_UNKNOWN: f32 = SCENE_DEPTH_UNKNOWN;

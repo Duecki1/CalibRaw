@@ -8,7 +8,7 @@
 //!   uploaded depth result, and knows whether they are current;
 //! - `bake.rs` compiles the passes once per device and encodes them, each a
 //!   `SceneProgram` (`program.rs`), as the light bake's (`lights.rs`) are;
-//! - `camera.rs` and `ground.rs` prepare the uniforms (B8 runs on the CPU).
+//! - `camera.rs` prepares the camera uniform.
 //!
 //! Ownership. A pipeline that renders the whole image (the fitted preview, an
 //! export) owns its bake and fills its working image itself: the preview from
@@ -20,13 +20,13 @@
 
 mod bake;
 pub(super) mod camera;
-mod ground;
 pub(super) mod lights;
 mod program;
 
 use super::{
-    create_gpu_buffer, create_initialized_buffer, create_processing_texture_array,
-    gpu_working_set_limit_bytes, texture_size, EffectResource, GpuBudgetReservation, RenderTier,
+    create_gpu_buffer, create_initialized_buffer, create_processing_texture,
+    create_processing_texture_array, gpu_working_set_limit_bytes, texture_size, EffectResource,
+    GpuBudgetReservation, RenderTier,
 };
 use anyhow::Result;
 use calibraw_core::pipeline::{
@@ -59,11 +59,6 @@ fn working_long_edge() -> u32 {
 
 const FULL_BAKE_BUDGET: u64 = 1 << 30;
 
-/// The longer edge of a bake that holds only the working image, for effects
-/// that read the scene's colour with a wide footprint (Rain's surroundings)
-/// on a photo without a depth result.
-const IMAGE_ONLY_LONG_EDGE: u32 = 640;
-
 /// Layers of the bake array (`SCENE_LAYER_*` in bake_common.wgsl).
 pub(super) const SCENE_BAKE_LAYERS: u32 = 5;
 const SCENE_BAKE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -85,8 +80,6 @@ pub(super) struct SceneBakeUniforms {
     pub(super) size: [u32; 4],
     pub(super) input_size: [u32; 4],
     pub(super) camera: SceneCameraUniform,
-    pub(super) ground_plane: [f32; 4],
-    pub(super) ground_horizon: [f32; 4],
     /// The lens blur's fit, copied from the buffer after B7 (`focus_fit`).
     pub(super) focus_fit: [f32; 4],
     /// Bit 0 of `flags[0]`: `scene_normals_tex` uses octahedral encoding.
@@ -124,43 +117,19 @@ pub(super) fn scene_working_size(
     }
 }
 
-/// The working size of a bake without a depth result: the full image's
-/// aspect, its longer edge at most [`IMAGE_ONLY_LONG_EDGE`].
-pub(super) fn scene_image_size(full_width: u32, full_height: u32) -> [u32; 2] {
-    let long = IMAGE_ONLY_LONG_EDGE.min(full_width.max(full_height)).max(1);
-    let (full_width, full_height) = (full_width.max(1), full_height.max(1));
-    let short = |short_edge: u32, long_edge: u32| {
-        ((long as f64 * f64::from(short_edge) / f64::from(long_edge)).round() as u32).clamp(1, long)
-    };
-    if full_width >= full_height {
-        [long, short(full_height, full_width)]
-    } else {
-        [short(full_width, full_height), long]
-    }
-}
-
-/// Mip levels of the working image: down to 1 texel on the longer edge.
-fn working_mip_levels([width, height]: [u32; 2]) -> u32 {
-    32 - width.max(height).max(1).leading_zeros()
-}
-
 /// The scene bake of one working size (module docs).
 pub(super) struct SceneBake {
     size: [u32; 2],
     layers: wgpu::Texture,
     /// All layers, as effects read them (geometry.wgsl).
     layers_view: wgpu::TextureView,
-    working: wgpu::Texture,
-    /// The working image with its whole mip chain, as effects read it.
-    working_view_all: wgpu::TextureView,
+    /// The working image, as the bake writes it and effects read it.
+    working_view: wgpu::TextureView,
     scratch: wgpu::Buffer,
     uniforms: wgpu::Buffer,
     focus: wgpu::Buffer,
     /// Per level of the layers' pyramid from 1: the level (`scene_layer_level`).
     pyramid_uniforms: Vec<wgpu::Buffer>,
-    /// Per mip level of the working image from 1: the level and the finer
-    /// level's size (`scene_mip_level`).
-    mip_uniforms: Vec<wgpu::Buffer>,
     state: Mutex<SceneBakeState>,
     /// The light bake (`lights.rs`), allocated once a light casts shadows.
     lights: Mutex<Option<lights::SceneLightBake>>,
@@ -171,9 +140,6 @@ pub(super) struct SceneBake {
 }
 
 struct SceneBakeState {
-    /// The uniforms hold the working size without a depth result's values:
-    /// effects see no geometry (`SceneBake::clear_depth`).
-    image_only: bool,
     scene: WorkingScene,
     /// The depth result uploaded, if any.
     inputs: Option<SceneBakeInputs>,
@@ -212,9 +178,8 @@ impl SceneBake {
     pub(super) fn new(device: &wgpu::Device, size: [u32; 2]) -> Result<Self> {
         let [width, height] = size;
         let texels = u64::from(width) * u64::from(height);
-        let mips = working_mip_levels(size);
         let bytes = texels * 8 * u64::from(SCENE_BAKE_LAYERS)
-            + texels * 8 * 4 / 3
+            + texels * 8
             + texels * SCRATCH_TEXEL_BYTES
             + SCENE_FOCUS_BYTES;
         let reservation = GpuBudgetReservation::acquire_bytes(device, "scene bake", bytes)?;
@@ -227,16 +192,13 @@ impl SceneBake {
             wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
             "calibraw scene bake layers",
         );
-        let working = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("calibraw scene working image"),
-            size: texture_size(width, height),
-            mip_level_count: mips,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: SCENE_BAKE_FORMAT,
-            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[SCENE_BAKE_FORMAT],
-        });
+        let working = create_processing_texture(
+            device,
+            texture_size(width, height),
+            SCENE_BAKE_FORMAT,
+            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            "calibraw scene working image",
+        );
         let scratch = create_gpu_buffer(
             device,
             "calibraw scene bake scratch",
@@ -257,24 +219,17 @@ impl SceneBake {
                 | wgpu::BufferUsages::COPY_DST
                 | wgpu::BufferUsages::COPY_SRC,
         );
-        let level_uniform = |values: [u32; 4]| {
-            create_initialized_buffer(
-                device,
-                "calibraw scene bake level",
-                bytemuck::bytes_of(&values),
-                wgpu::BufferUsages::UNIFORM,
-            )
-        };
         let pyramid_uniforms = (1..=SCENE_LAYER_LEVELS)
-            .map(|level| level_uniform([level, 0, 0, 0]))
-            .collect();
-        let mip_uniforms = (1..mips)
             .map(|level| {
-                let finer = level - 1;
-                level_uniform([level, (width >> finer).max(1), (height >> finer).max(1), 0])
+                create_initialized_buffer(
+                    device,
+                    "calibraw scene bake level",
+                    bytemuck::bytes_of(&[level, 0, 0, 0]),
+                    wgpu::BufferUsages::UNIFORM,
+                )
             })
             .collect();
-        let working_view_all = working.create_view(&wgpu::TextureViewDescriptor {
+        let working_view = working.create_view(&wgpu::TextureViewDescriptor {
             label: Some("calibraw scene working image"),
             ..Default::default()
         });
@@ -287,15 +242,12 @@ impl SceneBake {
             size,
             layers,
             layers_view,
-            working,
-            working_view_all,
+            working_view,
             scratch,
             uniforms,
             focus,
             pyramid_uniforms,
-            mip_uniforms,
             state: Mutex::new(SceneBakeState {
-                image_only: false,
                 scene: WorkingScene::Outdated,
                 inputs: None,
                 baked: false,
@@ -311,16 +263,25 @@ impl SceneBake {
         self.size
     }
 
-    /// What passes bind of the bake, with the light bake's `visibility`.
+    /// What the working-image accumulation binds of the bake.
+    pub(super) fn accumulation_bindings(
+        &self,
+    ) -> super::effect_inputs::SceneAccumulationBindings<'_> {
+        super::effect_inputs::SceneAccumulationBindings {
+            scratch: &self.scratch,
+            uniforms: &self.uniforms,
+        }
+    }
+
+    /// What effects bind of the bake, with the light bake's `lights`.
     pub(super) fn bindings<'a>(
         &'a self,
         lights: &'a super::effect_inputs::SceneLightBindings,
     ) -> super::effect_inputs::SceneBakeBindings<'a> {
         super::effect_inputs::SceneBakeBindings {
-            scratch: &self.scratch,
             uniforms: &self.uniforms,
             layers: &self.layers_view,
-            working: &self.working_view_all,
+            working: &self.working_view,
             lights,
         }
     }
@@ -356,7 +317,6 @@ impl SceneBake {
         state.inputs = None;
         state.baked = false;
         let inputs = SceneBakeInputs::upload(device, queue, depth, self.size)?;
-        let (ground_plane, ground_horizon) = ground::scene_ground(depth);
         let octahedral = u32::from(depth.normals().encoding() == SceneNormalEncoding::Octahedral);
         let uniforms = SceneBakeUniforms {
             size: [
@@ -372,31 +332,12 @@ impl SceneBake {
                 inputs.normals.height(),
             ],
             camera: SceneCameraUniform::new(depth.camera()),
-            ground_plane,
-            ground_horizon,
             focus_fit: [0.0; 4],
             flags: [octahedral, 0, 0, 0],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
         state.inputs = Some(inputs);
-        state.image_only = false;
         Ok(())
-    }
-
-    /// Drops the depth result, if any: effects read the working image only.
-    pub(super) fn clear_depth(&self, queue: &wgpu::Queue) {
-        let mut state = self.lock();
-        if state.image_only {
-            return;
-        }
-        state.inputs = None;
-        state.baked = false;
-        state.image_only = true;
-        let uniforms = SceneBakeUniforms {
-            size: [self.size[0], self.size[1], 0, 0],
-            ..Default::default()
-        };
-        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
     }
 
     /// Marks the working image outdated: the scene changed.
@@ -438,10 +379,9 @@ impl SceneBake {
     }
 
     /// Bakes what is outdated: after an accumulation, the working image and
-    /// then the layers; after a new depth result, the layers. Without a depth
-    /// result it bakes the working image alone. It encodes nothing without a
-    /// scene, and submits what it encoded before another pipeline that shares
-    /// the bake can take it for baked.
+    /// then the layers; after a new depth result, the layers. It encodes
+    /// nothing without a scene or a depth result, and submits what it encoded
+    /// before another pipeline that shares the bake can take it for baked.
     pub(super) fn encode(
         &self,
         device: &wgpu::Device,
@@ -455,13 +395,10 @@ impl SceneBake {
             WorkingScene::Current if state.baked => return,
             WorkingScene::Current => false,
         };
-        match state.inputs.as_ref() {
-            Some(inputs) => programs.encode(device, encoder, self, inputs, accumulated),
-            None if state.image_only => programs.encode_image(device, encoder, self, accumulated),
-            // Neither a depth result nor the uniforms of a bake without one:
-            // nothing says what to bake.
-            None => return,
-        }
+        let Some(inputs) = state.inputs.as_ref() else {
+            return;
+        };
+        programs.encode(device, encoder, self, inputs, accumulated);
         encoder.cut();
         state.scene = WorkingScene::Current;
         state.baked = true;
@@ -633,15 +570,6 @@ impl SceneBake {
             ..Default::default()
         })
     }
-
-    fn working_view(&self, level: u32) -> wgpu::TextureView {
-        self.working.create_view(&wgpu::TextureViewDescriptor {
-            label: Some("calibraw scene working image level"),
-            base_mip_level: level,
-            mip_level_count: Some(1),
-            ..Default::default()
-        })
-    }
 }
 
 /// The pixels whose effects read the lights of the scene bake in a render.
@@ -669,32 +597,22 @@ impl super::RawGpuPipeline {
             && camera.height == camera.full_height
     }
 
-    /// Allocates the bake `params` needs at the image's working size and
-    /// uploads its depth result, if its effects read the geometry: for a
-    /// pipeline that fills the bake itself (the whole image, or an export's
-    /// tiles). Otherwise the bake holds the working image alone.
+    /// Allocates the bake of `params`' depth result at the image's working
+    /// size and uploads it: for a pipeline that fills the bake itself (the
+    /// whole image, or an export's tiles). `None` without a depth result, or
+    /// when the bake does not fit.
     pub(super) fn own_scene_bake(
         &self,
         queue: &wgpu::Queue,
         params: &super::GpuParams,
     ) -> Option<Arc<SceneBake>> {
-        let (full_width, full_height) = (params.camera.full_width, params.camera.full_height);
-        let depth = params
-            .depth_result
-            .as_ref()
-            .filter(|_| params.needs_scene_geometry());
-        let size = match depth {
-            Some(depth) => scene_working_size(depth, full_width, full_height),
-            None => scene_image_size(full_width, full_height),
-        };
+        let depth = params.depth_result.as_ref()?;
+        let size = scene_working_size(depth, params.camera.full_width, params.camera.full_height);
         let bake = self
             .effect_inputs
             .allocate_scene_bake(size)
             .and_then(|bake| {
-                match depth {
-                    Some(depth) => bake.upload_depth(self.effect_inputs.device(), queue, depth)?,
-                    None => bake.clear_depth(queue),
-                }
+                bake.upload_depth(self.effect_inputs.device(), queue, depth)?;
                 Ok(bake)
             });
         match bake {
@@ -711,8 +629,11 @@ impl super::RawGpuPipeline {
 
     /// Uploads `params`' depth result to the bake: one this pipeline owns for
     /// the whole image, or the one a view of part of it shares (allocated by
-    /// the whole image's pipeline, `share_scene_bake`).
+    /// the whole image's pipeline, `share_scene_bake`). Without a depth result
+    /// it hides the bake's geometry from this pipeline's effects.
     pub(super) fn upload_scene_bake_depth(&self, queue: &wgpu::Queue, params: &super::GpuParams) {
+        self.effect_inputs
+            .set_scene_depth_present(params.depth_result.is_some());
         if !params.needs_scene_bake() {
             return;
         }
@@ -723,11 +644,7 @@ impl super::RawGpuPipeline {
             let Some(bake) = self.effect_inputs.scene_bake() else {
                 return;
             };
-            if let Some(depth) = params
-                .depth_result
-                .as_ref()
-                .filter(|_| params.needs_scene_geometry())
-            {
+            if let Some(depth) = params.depth_result.as_ref() {
                 self.note_effect_allocation(
                     EffectResource::SceneBake,
                     bake.upload_depth(device, queue, depth),
@@ -882,7 +799,10 @@ impl super::RawGpuPipeline {
         }
         full_frame.ensure_scene_bake(encoder, params, LightRead::Nothing);
         if let Some(bake) = full_frame.effect_inputs.scene_bake() {
-            self.effect_inputs.share_scene_bake(&bake);
+            // The last render of the view read another bake, or none.
+            if self.effect_inputs.share_scene_bake(&bake) {
+                self.forget_output();
+            }
         }
     }
 }

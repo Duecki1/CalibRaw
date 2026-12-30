@@ -1,9 +1,7 @@
 use crate::app::{AppAction, AppTab, CalibRawApp, SaveStatus};
 use crate::i18n::{tr, tr_fmt};
 use crate::pipeline::RenderedImageFormat;
-use crate::ui::capture_format::{
-    format_aperture, format_iso, format_shutter_speed, FIELD_SEPARATOR,
-};
+use crate::ui::capture_format::{CaptureDetail, FIELD_SEPARATOR};
 use crate::ui::components::adjustment_slider::AdjustmentSlider;
 use crate::ui::guide::{anchors, Anchor};
 use crate::ui::photo_contents;
@@ -452,7 +450,7 @@ impl TopBar {
             tr("More actions"),
         );
         moduwu_design::dropdown_menu(&response, |ui| {
-            if app.develop.loaded_raw.is_some() || app.develop.original_raw.is_some() {
+            if app.develop.photo_raw().is_some() {
                 moduwu_design::menu_title(ui, &Sidebar::open_photo_name(app));
             }
             crate::ui::library::show_current_photo_review_row(ui, app);
@@ -520,7 +518,7 @@ impl TopBar {
 
     /// View options shared between the Desktop top bar's View menu and
     /// Portrait's View submenu: Histogram, Histogram over the photo, Shadow
-    /// and Highlight clipping, Preview background, and on Portrait (`portrait`)
+    /// and Highlight clipping, Focus, Preview background, and on Portrait (`portrait`)
     /// also Zoom and Full screen.
     fn show_view_menu_items(ui: &mut Ui, app: &mut CalibRawApp, portrait: bool) {
         use egui_phosphor::bold as icons;
@@ -555,6 +553,7 @@ impl TopBar {
             &mut app.preview.clipping.highlights,
             tr("Highlight clipping"),
         );
+        moduwu_design::menu_checkbox_item(ui, &mut app.preview.focus_overlay.shown, tr("Focus"));
         ui.separator();
         let backdrop = app.preferences.preview_backdrop;
         let picked_backdrop = moduwu_design::submenu(
@@ -619,30 +618,25 @@ impl TopBar {
         }
     }
 
-    /// How the open photo was taken, within `room` points: the exposure
-    /// settings, then the lens and camera dimmed. A narrow room drops fields
-    /// from the end, down to the focal length alone where only one field
-    /// fits; a photo that records none, or a room too narrow, has none.
+    /// The open photo's aperture, shutter speed and ISO, within `room` points.
+    /// A narrow room drops fields from the end, down to the first alone; a
+    /// photo that records none, or a room too narrow, has none.
     fn capture_summary_galley(
         ui: &Ui,
         app: &CalibRawApp,
         room: f32,
     ) -> Option<std::sync::Arc<egui::Galley>> {
-        let raw = app
-            .develop
-            .original_raw
-            .as_deref()
-            .or(app.develop.loaded_raw.as_deref())?;
+        let raw = app.develop.photo_raw()?;
         // The exposure in weak text; Info holds the focal length and the
         // lens and camera.
         let dimmed_color = ui.visuals().weak_text_color();
         let fields: Vec<(String, Color32)> = [
-            format_aperture(raw.aperture),
-            format_shutter_speed(raw.capture_metadata.shutter_seconds),
-            format_iso(raw.capture_metadata.iso_speed),
+            CaptureDetail::Aperture,
+            CaptureDetail::ShutterSpeed,
+            CaptureDetail::Iso,
         ]
         .into_iter()
-        .flatten()
+        .filter_map(|detail| detail.value(raw))
         .map(|field| (field, dimmed_color))
         .collect();
         let single_field = fields.first().cloned();
@@ -677,7 +671,7 @@ impl TopBar {
     /// then capture fields drop from the end. A click opens Info in a popover
     /// below them.
     fn show_photo_title(ui: &mut Ui, app: &mut CalibRawApp) {
-        if app.develop.loaded_raw.is_none() && app.develop.original_raw.is_none() {
+        if app.develop.photo_raw().is_none() {
             return;
         }
         let name = crate::ui::sidebar::Sidebar::open_photo_name(app);
@@ -868,7 +862,7 @@ impl TopBar {
     /// The Develop controls to the left of Settings in a right-to-left
     /// toolbar row, rightmost first: the panel and window controls (editing
     /// sidebar, History, Full screen), a divider, Export, View options
-    /// (histogram, clipping, preview background), zoom, the rating where the
+    /// (histogram, clipping, focus, preview background), zoom, the rating where the
     /// row is wide, Compare, Redo, Undo and the save status, which leaves
     /// room for the destination tabs, `tabs_width` wide, and the photo title.
     fn show_develop_controls(
@@ -914,9 +908,9 @@ impl TopBar {
     }
 
     /// View options in the Develop top bar: Histogram, Histogram over the
-    /// photo, Shadow and Highlight clipping, and Preview background.
+    /// photo, Shadow and Highlight clipping, Focus, and Preview background.
     fn show_view_menu(ui: &mut Ui, app: &mut CalibRawApp) {
-        let active = app.preview.clipping.enabled();
+        let active = app.preview.clipping.enabled() || app.preview.focus_overlay.shown;
         let response = moduwu_design::ghost_icon_toggle_button(
             ui,
             egui_phosphor::bold::EYE,

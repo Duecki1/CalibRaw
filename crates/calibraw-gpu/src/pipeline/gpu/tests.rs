@@ -680,3 +680,205 @@ fn xtrans_demosaic_matches_darktable_markesteijn() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Effects shade no geometry once the depth result is gone, as after an undo of
+/// the step that brought it, and shade the photo as it is by then once it is
+/// back: in the fitted preview and in a view of part of it, which shares its
+/// scene bake. The view knows when the whole image has built that bake, or
+/// Lens Blur's map, since it rendered.
+#[test]
+fn a_removed_depth_result_leaves_no_geometry_in_the_preview() -> anyhow::Result<()> {
+    use crate::pipeline::{
+        crop_raw, DisparityMap, EffectComponent, MaskImage, ProcessingStage, SceneCamera,
+        SceneDepth, SceneNormals,
+    };
+    const EDGE: u32 = 96;
+    const VIEW: [u32; 4] = [24, 16, 48, 56];
+    let Some((device, queue)) = request_test_device() else {
+        eprintln!("Removed depth check skipped: no headless wgpu adapter");
+        return Ok(());
+    };
+    // A box in front of ground that recedes toward the top.
+    let disparity = (0..EDGE * EDGE).map(|index| {
+        let (x, y) = (index % EDGE, index / EDGE);
+        let on_box = (30..60).contains(&x) && y > 30;
+        DisparityMap::encode(if on_box {
+            0.95
+        } else {
+            0.3 * y as f32 / EDGE as f32
+        })
+    });
+    let flat = |value| MaskImage::new(EDGE, EDGE, vec![value; (EDGE * EDGE) as usize]).unwrap();
+    let depth = SceneDepth::new(
+        DisparityMap::new(EDGE, EDGE, disparity.collect()).unwrap(),
+        flat(0),
+        SceneNormals::new_octahedral(flat(128), flat(128)).unwrap(),
+        SceneCamera {
+            focal_tan: 0.4,
+            fit: [1.0, 0.1],
+            anchors: [0.95, 0.0],
+            frame_relief: 2.0,
+        },
+    )
+    .unwrap();
+    let mut masks = MaskStack {
+        global_effects: [
+            MaskEffect::Relight,
+            MaskEffect::Fog,
+            MaskEffect::Smoke,
+            MaskEffect::LightShafts,
+        ]
+        .map(EffectComponent::new)
+        .into(),
+        ..Default::default()
+    };
+    for light in masks.global_effects[0]
+        .settings
+        .relight
+        .lights
+        .as_mut_slice()
+    {
+        light.shadows_enabled = true;
+    }
+    let with_depth = MaskStack {
+        scene_depth: Some(depth),
+        ..masks.clone()
+    };
+
+    let first = tone_consistency_scene(EDGE, EDGE);
+    let turned = first.scene_linear_raster().unwrap().rchunks(3).flatten();
+    let second = LoadedRaw::from_scene_linear_rec2020(EDGE, EDGE, turned.copied().collect())?;
+    let [x, y, width, height] = VIEW;
+    let crop = |raw: &LoadedRaw| crop_raw(raw, x, y, width, height);
+    let exposure = ExposureParams::default();
+    let whole_params = |raw: &LoadedRaw, masks: &MaskStack| GpuParams::new(&exposure, masks, raw);
+    let view_params = |raw: &LoadedRaw, masks: &MaskStack| {
+        GpuParams::new_for_tile(&exposure, masks, raw, x as i32, y as i32, EDGE, EDGE)
+    };
+    let build = |raw: &LoadedRaw, params: &GpuParams| {
+        let options = PipelineOptions::new(ProcessingQuality::Preview);
+        RawGpuPipeline::new(&device, &queue, raw, params, options)
+    };
+    let read = |pipeline: &RawGpuPipeline| {
+        let [width, height] = [pipeline.width, pipeline.height];
+        pipeline.read_output_region_blocking(&device, &queue, 0, 0, width, height)
+    };
+    // The stages from `stage` on, as the app renders the two previews.
+    let render_whole = |whole: &RawGpuPipeline, params: &GpuParams, stage: ProcessingStage| {
+        if stage == ProcessingStage::Raw {
+            whole.dispatch_stage(&queue, &device, params, ProcessingStage::Raw);
+            whole.dispatch_stage(&queue, &device, params, ProcessingStage::Tone);
+        }
+        whole.dispatch_stage(&queue, &device, params, ProcessingStage::Output);
+        read(whole)
+    };
+    let render_view = |view: &RawGpuPipeline,
+                       params: &GpuParams,
+                       stage: ProcessingStage,
+                       whole: &RawGpuPipeline| {
+        if stage == ProcessingStage::Raw {
+            view.dispatch_stage(&queue, &device, params, ProcessingStage::Raw);
+            view.dispatch_tone_guide_with_inherited_statistics(&queue, &device, params, whole);
+        }
+        view.inherit_tone_statistics(&queue, &device, params, whole);
+        view.dispatch_stage(&queue, &device, params, ProcessingStage::Output);
+        read(view)
+    };
+    let fresh = |raw: &LoadedRaw, masks: &MaskStack| -> anyhow::Result<_> {
+        let params = whole_params(raw, masks);
+        let whole = build(raw, &params)?;
+        let whole_output = render_whole(&whole, &params, ProcessingStage::Raw)?;
+        let raw = crop(raw);
+        let params = view_params(&raw, masks);
+        let view = build(&raw, &params)?;
+        let view_output = render_view(&view, &params, ProcessingStage::Raw, &whole)?;
+        Ok((whole, view, whole_output, view_output))
+    };
+
+    let (whole, view, whole_with_depth, view_with_depth) = fresh(&first, &with_depth)?;
+    let (_, _, expected_whole, expected_view) = fresh(&first, &masks)?;
+    assert!(whole_with_depth != expected_whole && view_with_depth != expected_view);
+    let output = render_whole(
+        &whole,
+        &whole_params(&first, &masks),
+        ProcessingStage::Output,
+    )?;
+    assert!(output == expected_whole, "the depth was removed");
+    let params = view_params(&crop(&first), &masks);
+    let output = render_view(&view, &params, ProcessingStage::Output, &whole)?;
+    assert!(output == expected_view, "the depth was removed: view");
+
+    // Depth arrives for the first time, and the view renders it before the
+    // whole image has a bake to share: it takes the bake up when it renders
+    // again.
+    let (late_whole, late_view, ..) = fresh(&first, &masks)?;
+    let params = view_params(&crop(&first), &with_depth);
+    render_view(&late_view, &params, ProcessingStage::Output, &late_whole)?;
+    render_whole(
+        &late_whole,
+        &whole_params(&first, &with_depth),
+        ProcessingStage::Output,
+    )?;
+    assert!(late_view.shows_outdated_inputs_of(&late_whole));
+    let output = render_view(&late_view, &params, ProcessingStage::Output, &late_whole)?;
+    assert!(output == view_with_depth, "the bake was shared late: view");
+    assert!(!late_view.shows_outdated_inputs_of(&late_whole));
+
+    // A view that covers the whole image at another size bakes its own scene in
+    // place of the one it was given, and does not count as outdated for that.
+    let small = tone_consistency_scene(EDGE / 2, EDGE / 2);
+    let params = whole_params(&small, &with_depth);
+    let covering = build(&small, &params)?;
+    render_view(&covering, &params, ProcessingStage::Raw, &late_whole)?;
+    assert!(!covering.shows_outdated_inputs_of(&late_whole));
+
+    // The view renders a stronger Lens Blur before the whole image has built
+    // its map for it.
+    let blurred = |amount| {
+        let mut blur = EffectComponent::new(MaskEffect::Defocus);
+        blur.settings.defocus.blur_amount = amount;
+        MaskStack {
+            global_effects: vec![blur],
+            ..Default::default()
+        }
+    };
+    let (blur_whole, blur_view, ..) = fresh(&first, &blurred(60.0))?;
+    let (_, _, _, expected_view) = fresh(&first, &blurred(100.0))?;
+    let params = view_params(&crop(&first), &blurred(100.0));
+    let output = render_view(&blur_view, &params, ProcessingStage::Output, &blur_whole)?;
+    assert!(output != expected_view && !blur_view.shows_outdated_inputs_of(&blur_whole));
+    render_whole(
+        &blur_whole,
+        &whole_params(&first, &blurred(100.0)),
+        ProcessingStage::Output,
+    )?;
+    assert!(blur_view.shows_outdated_inputs_of(&blur_whole));
+    let output = render_view(&blur_view, &params, ProcessingStage::Output, &blur_whole)?;
+    assert!(output == expected_view, "Lens Blur's map was rebuilt: view");
+    assert!(!blur_view.shows_outdated_inputs_of(&blur_whole));
+
+    // The photo changes in the same graphs, as a lens correction changes it,
+    // while there is no depth.
+    whole.upload_raw_tile(&queue, &second)?;
+    view.upload_raw_tile(&queue, &crop(&second))?;
+    let (_, _, expected_whole, expected_view) = fresh(&second, &masks)?;
+    let output = render_whole(&whole, &whole_params(&second, &masks), ProcessingStage::Raw)?;
+    assert!(output == expected_whole, "a new photo without depth");
+    let params = view_params(&crop(&second), &masks);
+    let output = render_view(&view, &params, ProcessingStage::Raw, &whole)?;
+    assert!(output == expected_view, "a new photo without depth: view");
+
+    // The view renders the returned depth first, so the whole image fills the
+    // bake for it before it has seen that depth itself.
+    let (_, _, expected_whole, expected_view) = fresh(&second, &with_depth)?;
+    let params = view_params(&crop(&second), &with_depth);
+    let output = render_view(&view, &params, ProcessingStage::Output, &whole)?;
+    assert!(output == expected_view, "the depth returned: view");
+    let output = render_whole(
+        &whole,
+        &whole_params(&second, &with_depth),
+        ProcessingStage::Output,
+    )?;
+    assert!(output == expected_whole, "the depth returned");
+    Ok(())
+}

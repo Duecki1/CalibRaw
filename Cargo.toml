@@ -168,3 +168,8 @@ debug = 0
 # CPU pixel loops (proxy build, hot-pixel repair, mask rasterization) run in
 # render parity and UI review.
 opt-level = 1
+
+[profile.dev.package.calibraw-gpu]
+# CPU pixel loops (packing preview sources for upload, export rows) run while a
+# photo opens, its preview is rebuilt and it is exported.
+opt-level = 1

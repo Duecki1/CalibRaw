@@ -215,7 +215,13 @@ impl CalibRawApp {
         if let Some(key) = fitted_key {
             self.capture_fitted_original(key, &full_raw, frame);
         }
-        if let Some(crop) = crop.filter(|_| !self.preview.fitted_rendering()) {
+        // The crop's edit may wait for what the fitted preview owes
+        // (`advance_zoomed_processing`), and would leave the original
+        // unrendered: its picture then follows in a later frame.
+        let fitted_follows = self.preview.fitted_rendering()
+            || (self.preview.pending_stage.is_some()
+                && !self.defer_background_preview_processing());
+        if let Some(crop) = crop.filter(|_| !fitted_follows) {
             self.capture_crop_original(crop, frame);
         }
         // What was rendered on this thread is there already.

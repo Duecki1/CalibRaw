@@ -631,6 +631,7 @@ impl DetailRebuild {
 
 pub(crate) struct PreviewState {
     pub(crate) clipping: preview_clipping::ClippingState,
+    pub(crate) focus_overlay: focus_overlay::FocusOverlayState,
     pub(crate) histogram: preview_histogram::HistogramState,
     pub(crate) gpu_pipeline: Option<FittedPipeline>,
     pub(crate) program_template: Option<RawGpuProgramTemplate>,

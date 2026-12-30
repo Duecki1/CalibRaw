@@ -8,6 +8,7 @@ use crate::color_math::{srgb_decode, LINEAR_DISPLAY_P3_TO_REC2020, LINEAR_SRGB_T
 use crate::matrix::{transform, Matrix3};
 use anyhow::{anyhow, Context, Result};
 use image::metadata::Orientation;
+use image::RgbImage;
 use rayon::prelude::*;
 
 /// Pixel dimensions after DynamicImage::apply_orientation, including
@@ -214,6 +215,72 @@ pub(super) fn preview_to_srgb(
         &rgb,
         true,
     ))
+}
+
+/// Rows [`rgb8_convert_to_srgb`] converts at a time, which bounds its float copy.
+const CONVERTED_ROWS: usize = 256;
+
+/// Converts `image` from `space` to sRGB in place.
+pub(super) fn rgb8_to_srgb(image: &mut RgbImage, space: OutputColorSpace) -> Result<()> {
+    if space == OutputColorSpace::Srgb {
+        return Ok(());
+    }
+    let (primaries, transfer) = coding_of(space).context("preview colour space has no matrix")?;
+    rgb8_convert_to_srgb(
+        image,
+        EncodedColorSpace::Coded {
+            primaries,
+            transfer,
+        },
+    )
+}
+
+/// Converts `image`, whose samples are in `space`, to sRGB in place. An
+/// error means that the ICC profile was rejected before any pixel changed.
+pub(super) fn rgb8_convert_to_srgb(
+    image: &mut RgbImage,
+    space: EncodedColorSpace<'_>,
+) -> Result<()> {
+    if displays_as_srgb(space)? {
+        return Ok(());
+    }
+    let row_bytes = image.width() as usize * 3;
+    if row_bytes == 0 {
+        return Ok(());
+    }
+    for rows in image.chunks_mut(row_bytes * CONVERTED_ROWS) {
+        let converted = rgb8_as_srgb(rows, space)?;
+        rows.par_chunks_exact_mut(3)
+            .zip(converted.par_chunks_exact(4))
+            .for_each(|(pixel, rgba)| pixel.copy_from_slice(&rgba[..3]));
+    }
+    Ok(())
+}
+
+/// Whether every colour of a coarse grid stays within one code value, as for
+/// the sRGB profile most photos embed.
+fn displays_as_srgb(space: EncodedColorSpace<'_>) -> Result<bool> {
+    const LEVELS: [u8; 6] = [0, 51, 102, 153, 204, 255];
+    let grid: Vec<u8> = LEVELS
+        .iter()
+        .flat_map(|&r| {
+            LEVELS
+                .iter()
+                .flat_map(move |&g| LEVELS.iter().flat_map(move |&b| [r, g, b]))
+        })
+        .collect();
+    let converted = rgb8_as_srgb(&grid, space)?;
+    Ok(grid
+        .chunks_exact(3)
+        .zip(converted.chunks_exact(4))
+        .all(|(from, to)| from.iter().zip(to).all(|(a, b)| a.abs_diff(*b) <= 1)))
+}
+
+/// `rgb`, in `space`, as sRGB RGBA.
+fn rgb8_as_srgb(rgb: &[u8], space: EncodedColorSpace<'_>) -> Result<Vec<u8>> {
+    let mut linear: Vec<f32> = rgb.iter().map(|&value| f32::from(value) / 255.0).collect();
+    encoded_rgb_to_scene_linear_rec2020(&mut linear, space)?;
+    Ok(scene_linear_thumbnail(0, 0, &linear, true).rgba)
 }
 
 /// The colour space a DNG's PreviewColorSpace (tag 50970) names; `None` for

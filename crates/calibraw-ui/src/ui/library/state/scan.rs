@@ -356,6 +356,7 @@ impl LibraryState {
     pub(crate) fn poll(&mut self, context: &egui::Context) {
         self.poll_folder_tree_walk(context);
         self.poll_developed_renders(context);
+        self.poll_focus(context);
         let pasted = self
             .asset_transfer_receiver
             .as_ref()
@@ -484,6 +485,7 @@ impl LibraryState {
                                     entry.thumbnail_error = None;
                                     entry.thumbnail_queued = false;
                                     entry.last_used = 0;
+                                    entry.focus.forget_failure();
                                     return entry;
                                 }
                             }
@@ -494,6 +496,7 @@ impl LibraryState {
                     self.forget_missing_selection();
                     self.scanning = false;
                     self.catalog_ready = true;
+                    self.focus.photos_changed();
                     self.thumbnail_progress
                         .begin(generation, self.entries.len());
                     self.status = catalog_status(warning_count, truncated);
@@ -518,6 +521,8 @@ impl LibraryState {
                     match result {
                         Ok(loaded) => {
                             if let Some(metadata) = loaded.display_metadata {
+                                // Which holds the date bursts are found by.
+                                self.focus.photos_changed();
                                 date_sort_changed |= apply_display_metadata(
                                     &mut self.entries[index].asset,
                                     &metadata,

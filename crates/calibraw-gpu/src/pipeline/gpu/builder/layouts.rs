@@ -664,20 +664,11 @@ pub(in crate::pipeline::gpu) fn create_bind_group_layouts(
                     // The scene bake and the light bake (scene/geometry.wgsl),
                     // and the camera profile its coverage guide is read with.
                     buffer_entry(85),
-                    // The light bake: its lights, shadow cubes and the sampler
-                    // that compares with them (for points in the air), and each
-                    // surface's visibility.
+                    // The light bake: its lights and each surface's visibility.
                     buffer_entry(104),
-                    texture_array_entry(105, wgpu::TextureSampleType::Depth),
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 106,
-                        visibility: wgpu::ShaderStages::COMPUTE,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
-                        count: None,
-                    },
                     texture_array_entry(112, wgpu::TextureSampleType::Float { filterable: true }),
                     texture_array_entry(113, wgpu::TextureSampleType::Float { filterable: true }),
-                    // The working image with its mip chain.
+                    // The working image.
                     texture_entry(117, wgpu::TextureSampleType::Float { filterable: true }),
                     // The pipeline's air light (scene/air_light.wgsl).
                     texture_array_entry(114, wgpu::TextureSampleType::Float { filterable: false }),

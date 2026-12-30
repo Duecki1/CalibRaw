@@ -1250,8 +1250,6 @@ fn scene_bake_uniforms_and_buffers_match_their_wgsl_declarations() {
                 size,
                 input_size,
                 camera,
-                ground_plane,
-                ground_horizon,
                 focus_fit,
                 flags
             }),
@@ -1674,8 +1672,6 @@ fn banded_entry_points_offset_their_invocations() {
         "bake_scene_layers_pull",
         "bake_scene_layers_near",
         "bake_scene_layers_far",
-        "bake_scene_working_mip",
-        "bake_scene_working_mip_flat",
         "prepare_scene_shadow_mesh",
         "reduce_scene_shadow_mesh",
         "bake_scene_visibility",

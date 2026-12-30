@@ -291,6 +291,34 @@ pub struct CaptureMetadata {
     /// EXIF fields the source carries that CalibRaw does not interpret,
     /// preserved so exports can write them back unchanged.
     pub preserved_exif: Vec<PreservedExifField>,
+    /// Where the camera focused, when the file states it.
+    pub(super) focus: Option<super::exif_metadata::FocusPoint>,
+}
+
+/// How large an embedded preview may be before its pixels are allocated.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PreviewLimits {
+    pub(super) edge: u32,
+    pub(super) decoded_bytes: u64,
+}
+
+/// A RAW's largest embedded preview as the file stores it.
+#[cfg(libraw_available)]
+struct FullPreview {
+    image: image::DynamicImage,
+    /// What turns `image` upright.
+    orientation: image::metadata::Orientation,
+    color_space: super::OutputColorSpace,
+    /// The upright size of the photo itself, when the header gives one.
+    photo_dimensions: Option<[u32; 2]>,
+}
+
+/// The photo as its file shows it without developing: upright sRGB, at the
+/// largest size the file holds.
+pub(super) struct CameraPicture {
+    pub(super) image: image::RgbImage,
+    /// The upright size of the photo, at least that of `image`.
+    pub(super) photo_dimensions: [u32; 2],
 }
 
 /// Lightweight metadata available after identifying a RAW, without unpacking
@@ -876,6 +904,22 @@ impl RasterSource {
         }
     }
 
+    /// The photo's own pixels at their full size.
+    fn picture(self, path: &Path) -> Result<CameraPicture> {
+        crate::serialized_reads::prefetch_file(path);
+        let image = match self {
+            Self::Tiff => rgb_image(super::tiff_loader::load_raster_tiff_thumbnail(
+                path,
+                u32::MAX,
+            )?)?,
+            Self::Rendered(format) => super::rendered_loader::load_rendered_picture(path, format)?,
+        };
+        Ok(CameraPicture {
+            photo_dimensions: [image.width(), image.height()],
+            image,
+        })
+    }
+
     fn display_metadata(self, path: &Path) -> Result<RawDisplayMetadata> {
         match self {
             Self::Tiff => {
@@ -915,6 +959,11 @@ pub fn load_raw_embedded_thumbnail(path: &Path, maximum_edge: u32) -> Result<Raw
     Err(anyhow!(
         "this build was compiled without LibRaw, so embedded RAW thumbnails are unavailable"
     ))
+}
+
+#[cfg(not(libraw_available))]
+pub fn load_raw_small_preview(_path: &Path, _maximum_edge: u32) -> Result<Option<RawThumbnail>> {
+    Ok(None)
 }
 
 #[cfg(not(libraw_available))]
@@ -1177,6 +1226,17 @@ pub fn load_raw_embedded_thumbnail(path: &Path, maximum_edge: u32) -> Result<Raw
     }
 }
 
+/// The small preview of a camera RAW, reduced to fit `maximum_edge`, which takes
+/// a fraction of the time of its full-size picture. `None` for a RAW without one
+/// of about that size, and for a DNG or a rendered photo.
+#[cfg(libraw_available)]
+pub fn load_raw_small_preview(path: &Path, maximum_edge: u32) -> Result<Option<RawThumbnail>> {
+    if path_is_dng(path) || RasterSource::detect(path)?.is_some() {
+        return Ok(None);
+    }
+    libraw_loader::load_small_preview(path, maximum_edge)
+}
+
 #[cfg(libraw_available)]
 pub fn load_raw_thumbnail(path: &Path, maximum_edge: u32) -> Result<RawThumbnail> {
     if let Some(raster) = RasterSource::detect(path)? {
@@ -1210,6 +1270,133 @@ pub fn load_raw_thumbnail_with_display_metadata(
     } else {
         libraw_loader::load_raw_thumbnail_with_display_metadata(path, maximum_edge)
     }
+}
+
+/// The long edge a RAW's preview is read at when its largest one exceeds the
+/// limits given to [`load_camera_picture`] and it cannot be developed either.
+#[cfg(libraw_available)]
+const REDUCED_PICTURE_EDGE: u32 = 1024;
+
+/// The photo as its file shows it: a rendered photo itself, or a RAW's largest
+/// embedded preview. A RAW is developed at half size, without edits, when its
+/// preview's long edge is less than `least_scale` of the photo's, when the
+/// preview is beyond `limits` and when it has none. Only if that fails is a
+/// small preview used.
+#[cfg(libraw_available)]
+pub(super) fn load_camera_picture(
+    path: &Path,
+    least_scale: f32,
+    limits: PreviewLimits,
+) -> Result<CameraPicture> {
+    if let Some(raster) = RasterSource::detect(path)? {
+        return raster.picture(path);
+    }
+    let preview = if path_is_dng(path) {
+        try_rawler_then_libraw(
+            path,
+            "embedded preview decode",
+            || rawler_loader::load_full_preview(path, limits),
+            || libraw_loader::load_full_preview(path, limits),
+        )
+    } else {
+        libraw_loader::load_full_preview(path, limits)
+    };
+    let preview = preview.and_then(FullPreview::into_picture);
+    if let Ok(picture) = &preview {
+        if picture.scale() >= least_scale {
+            return preview;
+        }
+    }
+    let photo_dimensions = match &preview {
+        Ok(picture) => Some(picture.photo_dimensions),
+        Err(error) => {
+            log::debug!(
+                "no usable full-size preview in {}: {error:#}",
+                path.display()
+            );
+            crate::serialized_reads::run(|| load_raw_display_dimensions(path)).ok()
+        }
+    };
+    let developed = libraw_loader::load_processed_thumbnail(path, u32::MAX, limits)
+        .and_then(|(thumbnail, _)| rgb_image(thumbnail));
+    match (developed, preview) {
+        (Ok(image), _) => Ok(CameraPicture::new(image, photo_dimensions)),
+        (Err(error), Ok(picture)) => {
+            log::debug!("using the small preview of {}: {error:#}", path.display());
+            Ok(picture)
+        }
+        (Err(_), Err(_)) => {
+            let image =
+                load_raw_embedded_thumbnail(path, REDUCED_PICTURE_EDGE).and_then(rgb_image)?;
+            Ok(CameraPicture::new(image, photo_dimensions))
+        }
+    }
+}
+
+#[cfg(not(libraw_available))]
+pub(super) fn load_camera_picture(
+    path: &Path,
+    _least_scale: f32,
+    _limits: PreviewLimits,
+) -> Result<CameraPicture> {
+    RasterSource::detect(path)?
+        .ok_or_else(|| anyhow!("this build was compiled without LibRaw"))?
+        .picture(path)
+}
+
+#[cfg(libraw_available)]
+impl FullPreview {
+    fn into_picture(self) -> Result<CameraPicture> {
+        let mut upright = self.image;
+        upright.apply_orientation(self.orientation);
+        let mut image = upright.into_rgb8();
+        super::display_raster::rgb8_to_srgb(&mut image, self.color_space)?;
+        Ok(CameraPicture::new(image, self.photo_dimensions))
+    }
+}
+
+impl CameraPicture {
+    /// The picture's long edge as a fraction of the photo's.
+    pub(super) fn scale(&self) -> f32 {
+        let long_edge = |[width, height]: [u32; 2]| width.max(height) as f32;
+        long_edge([self.image.width(), self.image.height()])
+            / long_edge(self.photo_dimensions).max(1.0)
+    }
+
+    /// The upright size of what the picture shows: the photo's, or the
+    /// picture's own where it is only a part of it. A camera set to take wide
+    /// photos stores a wide picture in a RAW that holds the whole sensor.
+    pub(super) fn shown_dimensions(&self) -> [u32; 2] {
+        let shape = |[width, height]: [u32; 2]| width as f32 / height as f32;
+        let own = [self.image.width(), self.image.height()];
+        // Previews are cropped by a few pixels differently than their photo.
+        if (shape(own) / shape(self.photo_dimensions) - 1.0).abs() <= 0.02 {
+            self.photo_dimensions
+        } else {
+            own
+        }
+    }
+
+    #[cfg(libraw_available)]
+    fn new(image: image::RgbImage, photo_dimensions: Option<[u32; 2]>) -> Self {
+        let own = [image.width(), image.height()];
+        let photo = photo_dimensions.unwrap_or(own);
+        Self {
+            image,
+            photo_dimensions: [photo[0].max(own[0]), photo[1].max(own[1])],
+        }
+    }
+}
+
+/// `thumbnail` without its opaque alpha.
+fn rgb_image(thumbnail: RawThumbnail) -> Result<image::RgbImage> {
+    let rgb = thumbnail
+        .rgba
+        .chunks_exact(4)
+        .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
+        .collect();
+    image::RgbImage::from_raw(thumbnail.width, thumbnail.height, rgb)
+        .context("photo pixels do not match their dimensions")
 }
 
 #[cfg(libraw_available)]

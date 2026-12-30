@@ -54,6 +54,10 @@ fn physical_pixel_size(size: egui::Vec2, pixels_per_point: f32) -> [u32; 2] {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PhotoArea {
     pub(crate) fit: Rect,
+    /// Where the photo takes touches, shows what the tools draw on it and is
+    /// rendered sharp. It reaches past `fit` where the surfaces over the
+    /// canvas leave more clear, as a sheet folded for a new mask does.
+    pub(crate) open: Rect,
     /// A pan can bring the photo's edges into this area, so a tool that works
     /// on the photo reaches the ends the surfaces over `fit` cover.
     pub(crate) reach: Rect,
@@ -67,6 +71,7 @@ impl PhotoArea {
     pub(crate) const fn clear(fit: Rect) -> Self {
         Self {
             fit,
+            open: fit,
             reach: fit,
             kept: fit,
         }
@@ -250,7 +255,10 @@ impl PreviewViewportInput {
 #[derive(Clone)]
 pub(crate) struct PreviewViewport {
     canvas_rect: Rect,
-    /// The unobscured canvas; navigation also works in its margins.
+    /// Where the photo is centred ([`PhotoArea::fit`]).
+    fit_rect: Rect,
+    /// Where the tools and navigation work ([`PhotoArea::open`]), beside the
+    /// photo too.
     outer_rect: Rect,
     /// `outer_rect` inside the canvas inset, where labels and chips go.
     label_rect: Rect,
@@ -272,7 +280,7 @@ pub(crate) struct PreviewViewport {
     geometry: GeometryTransform,
     lens_geometry: Option<Arc<LensGeometryMap>>,
     sidebar_tab: SidebarTab,
-    crop_preview: bool,
+    pub(super) crop_preview: bool,
     final_geometry_preview: bool,
     area_picker_canvas: bool,
     point_color_canvas: bool,
@@ -322,7 +330,7 @@ impl PreviewViewport {
     pub(super) fn image_rect_for(&self, size: [u32; 2]) -> Rect {
         let (aspect, photo_share) = framed_fit(self.frame, size[0] as f32, size[1] as f32);
         let base_size = fitted_image_size(self.fit_size, aspect) * photo_share;
-        zoomed_image_rect(self.outer_rect, base_size, self.zoom, self.center)
+        zoomed_image_rect(self.fit_rect, base_size, self.zoom, self.center)
     }
 
     /// Whether a one-finger or primary-button drag pans the photo, which no
@@ -359,6 +367,12 @@ impl PreviewViewport {
         }
     }
 
+    /// Where the photo's parts are on screen.
+    pub(super) fn projection(&self) -> SourceProjection<'_> {
+        self.layout()
+            .projection(self.geometry, self.lens_geometry.as_deref())
+    }
+
     /// The layout of the brush and shape tools: while a gesture clears the
     /// overlay layout's surfaces, it reaches over the whole canvas, so a
     /// stroke continues where they were.
@@ -388,7 +402,7 @@ impl PreviewViewport {
     }
 
     fn update_image_rect(&mut self) {
-        let rest = zoomed_image_rect(self.outer_rect, self.base_size, self.zoom, self.center);
+        let rest = zoomed_image_rect(self.fit_rect, self.base_size, self.zoom, self.center);
         self.image_rect = self.glide.map_or(rest, |glide| glide.place(rest));
     }
 
@@ -464,7 +478,7 @@ impl PreviewViewport {
         let mut center = self.center;
         clamp_preview_center(
             &mut center,
-            self.outer_rect,
+            self.fit_rect,
             self.reach,
             self.base_size * self.zoom,
         );
@@ -480,8 +494,8 @@ impl PreviewViewport {
     /// Whether the photo shows larger than the view, so a pan moves it.
     fn larger_than_view(&self) -> bool {
         const SLACK: f32 = 0.5;
-        self.image_rect.width() > self.outer_rect.width() + SLACK
-            || self.image_rect.height() > self.outer_rect.height() + SLACK
+        self.image_rect.width() > self.fit_rect.width() + SLACK
+            || self.image_rect.height() > self.fit_rect.height() + SLACK
     }
 
     /// Move the image by `delta` screen points, as a drag does.
@@ -493,14 +507,14 @@ impl PreviewViewport {
         let reach = self.pan_reach();
         self.center[0] -= delta.x / image_size.x.max(1.0);
         self.center[1] -= delta.y / image_size.y.max(1.0);
-        clamp_preview_center(&mut self.center, self.outer_rect, reach, image_size);
+        clamp_preview_center(&mut self.center, self.fit_rect, reach, image_size);
         self.moved = true;
     }
 
     /// Zoom by `zoom_delta` about `previous`, moving that point to `current`.
     fn transform_about(&mut self, previous: Pos2, current: Pos2, zoom_delta: f32) -> bool {
         transform_preview_about_screen_points(
-            self.outer_rect,
+            self.fit_rect,
             self.pan_reach(),
             self.image_rect,
             self.base_size,
@@ -765,8 +779,14 @@ impl Preview {
         let mut actions = Vec::new();
         let (canvas_rect, _) = ui.allocate_exact_size(canvas.available, Sense::hover());
         let unobscured = area.map(|area| area.fit);
-        let PhotoArea { fit, reach, kept } = area.unwrap_or(PhotoArea::clear(canvas_rect));
-        let outer_rect = fit.intersect(canvas_rect);
+        let PhotoArea {
+            fit,
+            open,
+            reach,
+            kept,
+        } = area.unwrap_or(PhotoArea::clear(canvas_rect));
+        let fit_rect = fit.intersect(canvas_rect);
+        let outer_rect = open.intersect(canvas_rect);
         let inset_rect = canvas_rect.shrink(canvas.inset);
         // Labels stay out from under a see-through bar the photo reaches.
         let label_rect = outer_rect.intersect(inset_rect);
@@ -809,7 +829,7 @@ impl Preview {
             None => (input.zoom, input.center),
         };
         let zoom = zoom.clamp(MIN_PREVIEW_ZOOM, MAX_PREVIEW_ZOOM);
-        clamp_preview_center(&mut center, outer_rect, kept, base_size * zoom);
+        clamp_preview_center(&mut center, fit_rect, kept, base_size * zoom);
 
         let area_picker_canvas =
             area_picker_owns_canvas(input.sidebar_tab, input.area_picker_active);
@@ -849,14 +869,15 @@ impl Preview {
 
         let mut viewport = PreviewViewport {
             canvas_rect,
+            fit_rect,
             outer_rect,
             label_rect,
             reach,
             kept,
             glide: None,
-            fit_size: whole_photo_room(area.map(|_| outer_rect), input.sidebar_tab)
+            fit_size: whole_photo_room(area.map(|_| fit_rect), input.sidebar_tab)
                 .unwrap_or(inset_rect.size()),
-            image_rect: zoomed_image_rect(outer_rect, base_size, zoom, center),
+            image_rect: zoomed_image_rect(fit_rect, base_size, zoom, center),
             base_size,
             zoom,
             center,
@@ -918,6 +939,7 @@ impl Preview {
     ) -> (PreviewViewport, Vec<PreviewViewportAction>) {
         let mut other = viewport.clone();
         other.canvas_rect = other.canvas_rect.translate(offset);
+        other.fit_rect = other.fit_rect.translate(offset);
         other.outer_rect = other.outer_rect.translate(offset);
         other.label_rect = other.label_rect.translate(offset);
         other.image_rect = other.image_rect.translate(offset);
@@ -1272,10 +1294,7 @@ impl Preview {
                 viewport.source_size.1,
             )
         } else if viewport.final_geometry_preview {
-            viewport
-                .layout()
-                .projection(viewport.geometry, viewport.lens_geometry.as_deref())
-                .visible_source_uv(visible_screen)
+            viewport.projection().visible_source_uv(visible_screen)
         } else {
             PreviewUvRect {
                 min: [
@@ -1301,9 +1320,7 @@ impl Preview {
         texture_id: egui::TextureId,
         detail: Option<&PreviewDetailImage>,
     ) {
-        let projection = viewport
-            .layout()
-            .projection(viewport.geometry, viewport.lens_geometry.as_deref());
+        let projection = viewport.projection();
         let painter = ui.painter_at(viewport.canvas_rect);
         let photo = viewport.image_rect.intersect(viewport.canvas_rect);
         super::remember_painted_photo(ui.ctx(), Some(photo));
@@ -1471,6 +1488,9 @@ impl Preview {
         }
 
         Self::paint_focus_depth_overlay(ui, app, layout);
+        if app.measuring_focus() {
+            Self::paint_focus_progress(ui, layout);
+        }
 
         // Effect controls go last: drawn over the mask overlay, and their
         // handles sit above the canvas response, so they take the pointer and

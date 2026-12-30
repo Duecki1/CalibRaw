@@ -37,19 +37,6 @@ pub(super) fn maximum_thumbnail_worker_count() -> usize {
     }
 }
 
-pub(super) fn start_local_library_ai_mask_refresh(
-    app: &mut CalibRawApp,
-    assets: &[LibraryAsset],
-    frame: &eframe::Frame,
-) {
-    match app.caps().storage {
-        StorageKind::Folders => folders::start_local_library_ai_mask_refresh(app, assets, frame),
-        StorageKind::MediaLibrary => {
-            media_library::start_local_library_ai_mask_refresh(app, assets, frame);
-        }
-    }
-}
-
 pub(super) fn start_local_library_export(
     app: &mut CalibRawApp,
     assets: &[LibraryAsset],

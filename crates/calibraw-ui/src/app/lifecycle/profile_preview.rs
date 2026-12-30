@@ -1,4 +1,4 @@
-//! Quick preview of a camera profile while the pointer rests on it in the
+//! Hover preview of a camera profile while the pointer rests on it in the
 //! Camera profile card. The previews render the colour the profile gives the
 //! open photo, resolved from the decode in memory
 //! (`LoadedRaw::profile_color_for_selection`); saved edits, history and export

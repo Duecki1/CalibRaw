@@ -23,6 +23,12 @@
       "function": "show_additional_selection",
       "code": "moduwu_design::content_card(ui, |ui| {",
       "reason": "Inside the Copy adjustments and Create preset dialogs: the card groups the dialog's other checkboxes, and dialogs keep cards."
+    },
+    {
+      "rule": "panel-section",
+      "function": "settings_card",
+      "code": "moduwu_design::content_card(ui, add_contents);",
+      "reason": "Inside the Batch edit dialog: the cards group the settings it changes, and dialogs keep cards."
     }
   ]
 }

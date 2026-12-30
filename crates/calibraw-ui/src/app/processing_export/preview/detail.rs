@@ -339,6 +339,20 @@ impl CalibRawApp {
             .with_render_tier(render_tier);
         self.note_sharp_render_tier(&params, render_tier);
 
+        // Before the current crop gives its graph away: without a new crop it
+        // would keep none to render its edits in. A worker that renders in the
+        // fitted graph does not hold the new crop up (`continue_detail_render`);
+        // a released graph gave its memory to an AI model, which a crop must
+        // not take.
+        let template = self
+            .preview
+            .pipeline()
+            .map(RawGpuPipeline::program_template)
+            .or_else(|| self.preview.program_template.clone())
+            .filter(|_| !self.preview.fitted_released());
+        let Some(template) = template else {
+            return false;
+        };
         // The current crop's graph is refilled when it fits; the canvas keeps
         // painting its last render meanwhile.
         let required_mask_layers = preview_masks.masks.len().max(1);
@@ -363,17 +377,12 @@ impl CalibRawApp {
                     .free_graph_now(&mut render_state.renderer.write());
             }
         }
-        let template = self
-            .preview
-            .pipeline()
-            .map(RawGpuPipeline::program_template);
-        let graph = match (reused, template) {
-            (Some(gpu), Some(_)) => CropGraph::Refilled(gpu),
-            (None, Some(template)) => CropGraph::New {
+        let graph = match reused {
+            Some(gpu) => CropGraph::Refilled(gpu),
+            None => CropGraph::New {
                 template,
                 profile_preview: crate::app::lifecycle::reserves_profile_preview(&detail_raw),
             },
-            (_, None) => return false,
         };
         let crop = PreviewDetail {
             pipeline: (),
@@ -491,8 +500,21 @@ impl CalibRawApp {
             return;
         }
         let view = rebuild.view();
+        // The full frame is the navigation proxy while a worker has the fitted
+        // graph, whose statistics then replace the proxy's.
+        let takes_proxy_statistics = !render.job().shows_original
+            && self.preview.fitted_rendering()
+            && self.preview.full_frame().is_some();
         match self.render_rest_of_crop(render) {
-            Ok(receiver) => self.preview.detail_rebuild = Some(rebuild.continued(receiver)),
+            Ok(receiver) => {
+                self.preview.detail_rebuild = Some(rebuild.continued(receiver));
+                if takes_proxy_statistics {
+                    let tone = ProcessingStage::Tone;
+                    let pending = self.preview.detail_pending_stage;
+                    self.preview.detail_pending_stage =
+                        Some(pending.map_or(tone, |pending| pending.min(tone)));
+                }
+            }
             Err(error) => self.detail_render_failed(view, error),
         }
     }

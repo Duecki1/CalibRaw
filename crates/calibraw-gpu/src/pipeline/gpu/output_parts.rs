@@ -54,7 +54,7 @@
 
 use super::*;
 use crate::pipeline::{EffectPass, SceneNeeds};
-use std::sync::atomic::AtomicU64;
+use std::sync::{atomic::AtomicU64, Weak};
 
 /// A part of the output stage, in pass order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -170,7 +170,7 @@ struct SceneShape {
     blur: bool,
     progressive_blur: bool,
     defocus_slots: usize,
-    scene_geometry: bool,
+    scene_bake: bool,
 }
 
 impl SceneShape {
@@ -183,7 +183,7 @@ impl SceneShape {
             blur: params.needs_blur_passes(),
             progressive_blur: params.needs_progressive_blur_passes(),
             defocus_slots: params.defocus_slots(),
-            scene_geometry: params.needs_scene_geometry(),
+            scene_bake: params.needs_scene_bake(),
         }
     }
 }
@@ -390,6 +390,22 @@ type PartTiers = [RenderTier; OutputPart::ALL.len()];
 pub(super) struct SharedMapBuilds {
     pub(super) defocus: Option<u64>,
     pub(super) styled_glow: Option<u64>,
+}
+
+/// What a view of part of the image last took from the whole image's pipeline
+/// (`RawGpuPipeline::inherit_full_image_maps`).
+#[derive(Debug, Default)]
+pub(super) struct InheritedInputs {
+    /// The builds the maps the view reads had then, `None` for a map the
+    /// whole image did not have.
+    pub(super) maps: SharedMapBuilds,
+    /// The scene bake the whole image had then, only to tell another one from
+    /// it: it neither keeps the bake's memory nor lets its address be reused.
+    pub(super) scene_bake: Option<Weak<SceneBake>>,
+    /// Which of the maps the view reads, and whether it reads the scene bake.
+    pub(super) reads_defocus_map: bool,
+    pub(super) reads_styled_glow_map: bool,
+    pub(super) reads_scene_bake: bool,
 }
 
 /// The last preview render of the output stage, to start the next one from.

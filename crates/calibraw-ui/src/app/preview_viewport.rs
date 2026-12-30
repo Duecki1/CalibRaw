@@ -220,6 +220,9 @@ impl CalibRawApp {
         for layer in self.advance_original_fade(ui.ctx()) {
             Preview::paint_fade_layer(ui, &viewport, layer);
         }
+        if let Some(marks) = self.focus_marks() {
+            Preview::paint_focus_marks(ui, &viewport, marks);
+        }
         let Some(compare) = compare else {
             Preview::show_preview_tools(ui, self, frame, &viewport);
             viewport.reveal(ui, self.preview_backdrop_color());
