@@ -257,7 +257,10 @@ fn surface_change(
 ) -> vec4<f32> {
     var limits = vec4<f32>(SURFACE_MAX_GAIN_EV);
     limits.y = clamp(-log2(luma), 1e-3, SURFACE_MAX_GAIN_EV);
-    let added = limits * tanh(amounts * gains * parts / limits);
+    // tanh rounds to +/-1 in f32 beyond +/-10; bounding its argument avoids overflow
+    // in backends that evaluate it through exponentials.
+    let share = clamp(amounts * gains * parts / limits, vec4<f32>(-10.0), vec4<f32>(10.0));
+    let added = limits * tanh(share);
     return select(added, amounts * parts, amounts <= vec4<f32>(0.0));
 }
 
