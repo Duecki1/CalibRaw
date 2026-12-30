@@ -164,9 +164,11 @@ pub fn required_export_tile_halo(
 ) -> u32 {
     // Global components, mask components, and legacy mask effects all feed the
     // same spatial passes and must contribute identical sampling support.
-    let effect_active = |effect| {
+    let effect_reads = |effect| {
         let active = |component: &crate::pipeline::EffectComponent| {
-            component.effect == effect && component.is_active()
+            component.effect == effect
+                && component.is_active()
+                && component.settings.reads_around(effect)
         };
         masks.global_effects.iter().any(active)
             || masks.masks.iter().any(|mask| {
@@ -201,7 +203,7 @@ pub fn required_export_tile_halo(
     let mut reaches = [0; ReachGroup::ALL.len()];
     for effect in MaskEffect::ALL {
         if let Some((group, pixels)) = effect.reach().group() {
-            if effect_active(effect) {
+            if effect_reads(effect) {
                 let reach = &mut reaches[group as usize];
                 *reach = (*reach).max(pixels);
             }

@@ -1284,11 +1284,12 @@ impl GpuParams {
             .any(|mask| mask.applies(MaskEffect::Adjustment))
     }
 
-    /// Whether the scene effects pass (`apply_scene_effects_node`) changes
-    /// the image: global Saturation, Vibrance, Texture or Clarity, an
-    /// adjustment slot with one of them, or an effect that runs in it (Neon)
-    /// or on its result (Surface).
-    /// Mirrors what its shader skips; without any it copies its input.
+    /// Whether the scene effects pass (`apply_scene_effects_node`) runs: where
+    /// it changes the image, with global Saturation, Vibrance, Texture or
+    /// Clarity, an adjustment slot with one of them, or an effect that runs in
+    /// it (Neon), which mirrors what its shader skips; and where it copies its
+    /// input for Surface, whose cascade measures the first work texture and
+    /// which changes the image in the second.
     pub(super) fn needs_scene_effects_pass(&self) -> bool {
         let [global_texture, global_clarity, ..] = self.effects.presence;
         let set = |value: f32| value != 0.0;
@@ -1296,6 +1297,9 @@ impl GpuParams {
             || set(self.scene_tone.vibrance)
             || set(global_texture)
             || set(global_clarity)
+            || self
+                .surface_levels()
+                .is_some_and(|levels| levels > 0 || self.needs_local_tone_pass())
             || self.mask_slots().iter().any(|mask| {
                 if mask.runs_in(EffectPass::SceneEffects) {
                     return true;

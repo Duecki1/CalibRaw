@@ -68,6 +68,14 @@ impl EffectSettings for SurfaceEffectSettings {
             .any(|value| value.abs() > 1e-6)
     }
 
+    /// Glow comes from a map of the whole photo, the other parts from the pixels
+    /// around.
+    fn reads_around(&self) -> bool {
+        [self.shine, self.pores, self.blotches]
+            .iter()
+            .any(|value| value.abs() > 1e-6)
+    }
+
     fn controls(&mut self) -> EffectControls<'_> {
         EffectControls::new(vec![
             EffectControl::Slider(&mut self.shine, SHINE),

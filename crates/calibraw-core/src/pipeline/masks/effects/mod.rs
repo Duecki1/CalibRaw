@@ -274,6 +274,15 @@ macro_rules! mask_effects {
                 }
             }
 
+            /// Whether `effect` reads as far around a pixel as
+            /// [`MaskEffect::reach`] says.
+            pub fn reads_around(&self, effect: MaskEffect) -> bool {
+                match effect {
+                    MaskEffect::Adjustment => false,
+                    $(MaskEffect::$variant => self.$field.reads_around(),)+
+                }
+            }
+
             /// How many slots `effect` fills: one per instance
             /// ([`EffectSettings::instance_count`]); none for an adjustment.
             pub fn instance_count(&self, effect: MaskEffect) -> usize {
@@ -610,7 +619,7 @@ mask_effects! {
         category: Stylize,
         family: Surface,
         settings: surface: SurfaceEffectSettings,
-        passes: [SceneEffects, Surface],
+        passes: [Surface],
         reach: SceneEffects(SURFACE_SUPPORT),
     }
 }
