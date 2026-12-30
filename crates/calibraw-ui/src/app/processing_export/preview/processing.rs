@@ -55,6 +55,7 @@ impl CalibRawApp {
     /// fitted (`HighlightModelFit`).
     pub(crate) fn mark_pipeline_dirty(&mut self) {
         self.note_edit_changed();
+        self.sync_preview_local_white_balance();
         let next_exposure = self.preview_exposure();
         if self.preview.gpu_pipeline.is_none() {
             self.develop.target_exposure = next_exposure;
@@ -125,6 +126,7 @@ impl CalibRawApp {
             return false;
         };
         self.develop.exposure.white_balance = white_balance;
+        self.develop.local_white_balance = None;
         self.ui.notice = Some(tr("White balance sampled from the selected image area.").to_owned());
         self.mark_pipeline_dirty();
         true
@@ -212,6 +214,7 @@ impl CalibRawApp {
             self.preview_profile_color(&detail.raw),
         )
         .with_look_lut(self.develop.target_look.as_ref())
+        .with_local_white_balance(self.develop.target_local_white_balance.as_ref())
         .with_render_tier(render_tier);
         let delegated = self.delegate_preview_render(&render_state.device, &params, Batch::Detail);
         if !delegated && !self.edit_programs_ready(&params, &detail.raw) {
@@ -623,6 +626,7 @@ impl CalibRawApp {
         )
         .with_vignette_geometry(self.develop.geometry)
         .with_look_lut(self.develop.target_look.as_ref())
+        .with_local_white_balance(self.develop.target_local_white_balance.as_ref())
         .with_render_tier(render_tier);
         let delegated = self.delegate_preview_render(&render_state.device, &params, Batch::Fitted);
         if !delegated && !self.edit_programs_ready(&params, raw) {

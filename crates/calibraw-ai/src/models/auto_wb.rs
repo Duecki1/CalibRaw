@@ -1,0 +1,518 @@
+//! Automatic white balance and mixed-lighting correction from a small U-Net
+//! predicting per-pixel linear-sRGB illuminant log-chroma `(u, v)` and
+//! calibrated angular uncertainty `sigma`.
+//!
+//! Runs on CPU (`~50 ms` at `256 × 256`) on an as-shot linear sRGB grid
+//! sampled directly from the loaded RAW, then applies a scale-free SNR gate
+//! and James-Stein empirical Bayes shrinkage to choose between:
+//! - `NoChange`: already well balanced or uncertain;
+//! - `Global`: set Temperature and Tint;
+//! - `Mixed`: set Temperature and Tint plus a smooth `32 × 32` local colour
+//!   residual map.
+
+use crate::jobs::{spawn_job, AiDownloads, AiJobEvent, JobKind};
+use crate::models::sigmoid_probability;
+use crate::registry::install::ModelPresence;
+use crate::registry::{AiModel, ModelInfo};
+use crate::slot::{with_model_session, ModelRetention};
+use anyhow::{Context, Result};
+use calibraw_core::pipeline::{
+    LoadedRaw, LocalWhiteBalanceMap, WhiteBalance, LOCAL_WHITE_BALANCE_MAX_EDGE,
+};
+use ort::value::Tensor;
+use std::path::{Path, PathBuf};
+use std::sync::{atomic::AtomicBool, mpsc, Arc};
+
+/// Published metadata of the Auto white balance model.
+pub const MODEL: ModelInfo = AiModel::AutoWhiteBalance.spec().info();
+
+const INPUT_EDGE: u32 = AiModel::AutoWhiteBalance.spec().input.edge();
+const MAP_GRID_EDGE: u32 = LOCAL_WHITE_BALANCE_MAX_EDGE;
+
+/// Empirical calibration factor on the model's raw predicted `sigma` (measured
+/// on held-out SimpleCube++ and MIT Multi-Illumination test splits: raw sigma
+/// underestimates actual angular error by ~1.58×).
+const SIGMA_SCALE: f32 = 1.6;
+
+/// Minimum global illuminant shift (linear sRGB degrees) worth applying.
+const NOOP_ANGLE_DEG: f32 = 2.6;
+/// Scale-free SNR threshold for global white balance (`shift / mean_sigma`).
+const MIN_GLOBAL_SNR: f32 = 0.95;
+/// Extreme uncertainty ceiling when SNR is weak.
+const MAX_WEAK_SNR_SIGMA_DEG: f32 = 14.0;
+/// Spatial spread threshold (90th percentile residual, linear sRGB degrees)
+/// required to activate a local mixed-light map.
+const MIXED_P90_DEG: f32 = 4.0;
+/// Scale-free SNR threshold for mixed lighting (`mixed_p90 / mean_sigma`).
+const MIXED_SNR: f32 = 0.65;
+/// James-Stein shrinkage constants `c` in `s^2 / (s^2 + c * sigma^2)`.
+const GLOBAL_JS_C: f32 = 0.25;
+const LOCAL_JS_C: f32 = 0.35;
+/// Monochromatic / uniform-surface safety guard: if midtone log-chroma spread
+/// is below this and uncertainty is elevated, avoid guessing a colour cast.
+const MONO_CHROMA_STD_THRESHOLD: f32 = 0.12;
+const MONO_SIGMA_THRESHOLD_DEG: f32 = 5.0;
+
+const AUTO_WB_JOB: JobKind = JobKind {
+    thread: "calibraw-auto-wb",
+    worker: "Auto white balance worker",
+    panicked: "Auto white balance panicked",
+    cancelled: "Auto white balance cancelled",
+};
+
+/// Stages reported while Auto white balance runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoWbProgress {
+    PreparingInput,
+    RunningModel,
+}
+
+/// Decision reached by Auto white balance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoWbMode {
+    /// As-shot white balance is already well balanced.
+    AlreadyBalanced,
+    /// Model uncertainty or low chromatic cues prevented a confident estimate.
+    Uncertain,
+    /// Single dominant illuminant: set Temperature and Tint.
+    Global,
+    /// Multiple illuminants: set Temperature, Tint and a local colour map.
+    Mixed,
+}
+
+/// Output of a completed Auto white balance job.
+#[derive(Clone, Debug)]
+pub struct AutoWbResult {
+    pub mode: AutoWbMode,
+    pub white_balance: Option<WhiteBalance>,
+    pub local_map: Option<Arc<LocalWhiteBalanceMap>>,
+    pub global_shift_deg: f32,
+    pub mean_sigma_deg: f32,
+    pub mixed_p90_deg: f32,
+}
+
+/// Inputs for one background Auto white balance run.
+pub struct AutoWbRequest {
+    pub raw: Arc<LoadedRaw>,
+    pub model_root: PathBuf,
+    pub downloads: AiDownloads,
+    pub cancellation: Arc<AtomicBool>,
+}
+
+/// Path where the Auto white balance ONNX model is cached under `model_root`.
+pub fn model_path(model_root: &Path) -> PathBuf {
+    model_root.join(MODEL.cache_filename)
+}
+
+/// Whether the Auto white balance model file is present under `model_root`
+/// (metadata check only, safe on the UI thread).
+pub fn model_presence(model_root: &Path) -> ModelPresence {
+    AiModel::AutoWhiteBalance
+        .spec()
+        .presence(&model_path(model_root))
+}
+
+/// Starts Auto white balance on a background worker thread.
+pub fn spawn_auto_wb(
+    request: AutoWbRequest,
+) -> mpsc::Receiver<AiJobEvent<AutoWbResult, AutoWbProgress>> {
+    let cancellation = Arc::clone(&request.cancellation);
+    spawn_job(&AUTO_WB_JOB, cancellation, move |job| {
+        let spec = AiModel::AutoWhiteBalance.spec();
+        let path = model_path(&request.model_root);
+        job.install(spec, &path, request.downloads.models)?;
+        job.ensure_not_cancelled()?;
+
+        crate::runtime::initialize_runtime(request.downloads.runtime)?;
+        job.ensure_not_cancelled()?;
+
+        job.progress(AutoWbProgress::PreparingInput);
+        let linear_srgb = request
+            .raw
+            .as_shot_linear_srgb_grid(INPUT_EDGE, INPUT_EDGE)
+            .context(
+                "Auto white balance requires a colour RAW image with white-balance metadata",
+            )?;
+        let EncodedInput {
+            tensor_data,
+            reliability,
+            midtone_chroma_std,
+        } = encode_input_tensor(&linear_srgb, INPUT_EDGE as usize, INPUT_EDGE as usize);
+        job.ensure_not_cancelled()?;
+
+        job.progress(AutoWbProgress::RunningModel);
+        let (pred_uv, pred_sigma) = run_model(&path, tensor_data)?;
+        job.ensure_not_cancelled()?;
+
+        let result = decide_and_build(
+            &request.raw,
+            &pred_uv,
+            &pred_sigma,
+            &reliability,
+            midtone_chroma_std,
+            INPUT_EDGE as usize,
+            INPUT_EDGE as usize,
+        );
+        calibraw_core::diagnostics::record(format!(
+            "Auto white balance: mode={:?} global_shift={:.2}deg mean_sigma={:.2}deg mixed_p90={:.2}deg chroma_std={:.3}",
+            result.mode,
+            result.global_shift_deg,
+            result.mean_sigma_deg,
+            result.mixed_p90_deg,
+            midtone_chroma_std,
+        ));
+        Ok(result)
+    })
+}
+
+struct EncodedInput {
+    tensor_data: Vec<f32>,
+    reliability: Vec<f32>,
+    midtone_chroma_std: f32,
+}
+
+/// Encodes `[H * W]` linear sRGB (`>= 0`) into `[1, 6, H, W]` matching the
+/// training contract:
+/// - channels 0..3: `ln(1 + 8 * rgb_norm) / ln(9)`
+/// - channels 3..5: `clamp(ln((R+1e-3)/(G+1e-3)), -3, 3) / 3` and B/G
+/// - channel 5: smooth dark/highlight reliability weight
+fn encode_input_tensor(linear_srgb: &[[f32; 3]], width: usize, height: usize) -> EncodedInput {
+    let n = width * height;
+    let mut bright_lums = Vec::with_capacity(n);
+    let mut lum_sum = 0.0f64;
+    for &[r, g, b] in linear_srgb {
+        let r = r.max(0.0);
+        let g = g.max(0.0);
+        let b = b.max(0.0);
+        let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        lum_sum += f64::from(lum);
+        if lum > 1e-4 {
+            bright_lums.push(lum);
+        }
+    }
+
+    let p75 = if bright_lums.len() >= 64 {
+        percentile_in_place(&mut bright_lums, 0.75)
+    } else if n > 0 {
+        (lum_sum / n as f64) as f32
+    } else {
+        1e-4
+    };
+    let scale = 0.25 / p75.max(1e-4);
+    let inv_ln9 = 1.0 / 9.0_f32.ln();
+
+    let mut tensor_data = vec![0.0f32; 6 * n];
+    let mut reliability = vec![0.0f32; n];
+    let mut sum_rg = 0.0f64;
+    let mut sum_bg = 0.0f64;
+    let mut sum_rg2 = 0.0f64;
+    let mut sum_bg2 = 0.0f64;
+    let mut midtone_count = 0u64;
+
+    for (i, &[r, g, b]) in linear_srgb.iter().enumerate() {
+        let rn = (r.max(0.0) * scale).clamp(0.0, 16.0);
+        let gn = (g.max(0.0) * scale).clamp(0.0, 16.0);
+        let bn = (b.max(0.0) * scale).clamp(0.0, 16.0);
+
+        tensor_data[i] = (8.0 * rn).ln_1p() * inv_ln9;
+        tensor_data[n + i] = (8.0 * gn).ln_1p() * inv_ln9;
+        tensor_data[2 * n + i] = (8.0 * bn).ln_1p() * inv_ln9;
+
+        let raw_rg = ((rn + 1e-3) / (gn + 1e-3)).ln().clamp(-3.0, 3.0);
+        let raw_bg = ((bn + 1e-3) / (gn + 1e-3)).ln().clamp(-3.0, 3.0);
+        tensor_data[3 * n + i] = raw_rg / 3.0;
+        tensor_data[4 * n + i] = raw_bg / 3.0;
+
+        let lum_norm = 0.2126 * rn + 0.7152 * gn + 0.0722 * bn;
+        let max_ch = rn.max(gn).max(bn);
+        let rel = sigmoid_probability((lum_norm - 0.015) * 120.0)
+            * sigmoid_probability((3.5 - max_ch) * 2.0);
+        tensor_data[5 * n + i] = rel;
+        reliability[i] = rel;
+
+        if rel > 0.5 {
+            sum_rg += f64::from(raw_rg);
+            sum_bg += f64::from(raw_bg);
+            sum_rg2 += f64::from(raw_rg) * f64::from(raw_rg);
+            sum_bg2 += f64::from(raw_bg) * f64::from(raw_bg);
+            midtone_count += 1;
+        }
+    }
+
+    let midtone_chroma_std = if midtone_count >= 16 {
+        let inv = 1.0 / midtone_count as f64;
+        let mean_rg = sum_rg * inv;
+        let mean_bg = sum_bg * inv;
+        let var_rg = (sum_rg2 * inv - mean_rg * mean_rg).max(0.0);
+        let var_bg = (sum_bg2 * inv - mean_bg * mean_bg).max(0.0);
+        (var_rg + var_bg).sqrt() as f32
+    } else {
+        0.0
+    };
+
+    EncodedInput {
+        tensor_data,
+        reliability,
+        midtone_chroma_std,
+    }
+}
+
+fn run_model(model_path: &Path, input_data: Vec<f32>) -> Result<(Vec<f32>, Vec<f32>)> {
+    let edge = INPUT_EDGE as usize;
+    let input = Tensor::from_array(([1usize, 6, edge, edge], input_data))
+        .context("create Auto white balance input tensor")?;
+    with_model_session(
+        AiModel::AutoWhiteBalance,
+        model_path,
+        AiModel::AutoWhiteBalance.session_options(),
+        ModelRetention::OneShot,
+        |session| {
+            session.run_with_fallback("Auto white balance ONNX inference", |ort_session, _| {
+                let outputs = ort_session
+                    .run(ort::inputs!["input" => &input])
+                    .context("run Auto white balance ONNX inference")?;
+                let uv_out = outputs
+                    .get("uv")
+                    .context("Auto white balance returned no `uv` output")?;
+                let (uv_shape, uv_slice) = uv_out
+                    .try_extract_tensor::<f32>()
+                    .context("read Auto white balance `uv` tensor")?;
+                anyhow::ensure!(
+                    uv_shape.as_ref() == [1, 2, edge as i64, edge as i64],
+                    "unexpected Auto white balance `uv` shape {uv_shape:?}"
+                );
+                let sigma_out = outputs
+                    .get("sigma")
+                    .context("Auto white balance returned no `sigma` output")?;
+                let (sigma_shape, sigma_slice) = sigma_out
+                    .try_extract_tensor::<f32>()
+                    .context("read Auto white balance `sigma` tensor")?;
+                anyhow::ensure!(
+                    sigma_shape.as_ref() == [1, 1, edge as i64, edge as i64],
+                    "unexpected Auto white balance `sigma` shape {sigma_shape:?}"
+                );
+                Ok((uv_slice.to_vec(), sigma_slice.to_vec()))
+            })
+        },
+    )
+}
+
+/// Reproduction angular distance from neutral `[1, 1, 1]` in degrees for
+/// log-chroma `(u, v) = (ln(L_R/L_G), ln(L_B/L_G))`.
+fn uv_to_repro_deg(u: f32, v: f32) -> f32 {
+    let mx = u.max(v).max(0.0);
+    let r = f64::from((u - mx).exp());
+    let g = f64::from((-mx).exp());
+    let b = f64::from((v - mx).exp());
+    let norm = (r * r + g * g + b * b).sqrt();
+    let cos = ((r + g + b) / (norm * 3.0_f64.sqrt())).clamp(-1.0, 1.0);
+    cos.acos().to_degrees() as f32
+}
+
+fn decide_and_build(
+    raw: &LoadedRaw,
+    pred_uv: &[f32],
+    pred_sigma: &[f32],
+    reliability: &[f32],
+    midtone_chroma_std: f32,
+    width: usize,
+    height: usize,
+) -> AutoWbResult {
+    let n = width * height;
+    let u_plane = &pred_uv[..n];
+    let v_plane = &pred_uv[n..2 * n];
+
+    let mut w_sum = 0.0f64;
+    let mut u_sum = 0.0f64;
+    let mut v_sum = 0.0f64;
+    let mut sig_sum = 0.0f64;
+    for i in 0..n {
+        let sig = (pred_sigma[i] * SIGMA_SCALE).max(0.25);
+        let w = f64::from(reliability[i]) / f64::from(sig * sig).max(0.25);
+        w_sum += w;
+        u_sum += f64::from(u_plane[i]) * w;
+        v_sum += f64::from(v_plane[i]) * w;
+        sig_sum += f64::from(sig) * w;
+    }
+
+    if w_sum < 1e-6 {
+        return AutoWbResult {
+            mode: AutoWbMode::Uncertain,
+            white_balance: None,
+            local_map: None,
+            global_shift_deg: 0.0,
+            mean_sigma_deg: 99.0,
+            mixed_p90_deg: 0.0,
+        };
+    }
+
+    let global_u = (u_sum / w_sum) as f32;
+    let global_v = (v_sum / w_sum) as f32;
+    let mean_sigma = (sig_sum / w_sum) as f32;
+    let global_shift_deg = uv_to_repro_deg(global_u, global_v);
+
+    let mut valid_resid_deg = Vec::with_capacity(n);
+    let mut resid_deg = vec![0.0f32; n];
+    for i in 0..n {
+        let du = u_plane[i] - global_u;
+        let dv = v_plane[i] - global_v;
+        let deg = uv_to_repro_deg(du, dv);
+        resid_deg[i] = deg;
+        if reliability[i] > 0.3 {
+            valid_resid_deg.push(deg);
+        }
+    }
+    let mixed_p90 = if valid_resid_deg.is_empty() {
+        0.0
+    } else {
+        percentile_in_place(&mut valid_resid_deg, 0.90)
+    };
+
+    // Guard against uniform/monochromatic close-ups where the model has few
+    // chromatic cues and elevated uncertainty.
+    if midtone_chroma_std < MONO_CHROMA_STD_THRESHOLD && mean_sigma > MONO_SIGMA_THRESHOLD_DEG {
+        return AutoWbResult {
+            mode: AutoWbMode::Uncertain,
+            white_balance: None,
+            local_map: None,
+            global_shift_deg,
+            mean_sigma_deg: mean_sigma,
+            mixed_p90_deg: mixed_p90,
+        };
+    }
+
+    let is_mixed = mixed_p90 >= MIXED_P90_DEG
+        && mixed_p90 >= MIXED_SNR * mean_sigma
+        && (mean_sigma <= MAX_WEAK_SNR_SIGMA_DEG || mixed_p90 >= 1.2 * mean_sigma);
+
+    if is_mixed {
+        let g2 = global_shift_deg * global_shift_deg;
+        let g_shrink = g2 / (g2 + GLOBAL_JS_C * mean_sigma * mean_sigma + 1e-6);
+        let g_applied = [global_u * g_shrink, global_v * g_shrink];
+        let white_balance = if uv_to_repro_deg(g_applied[0], g_applied[1]) >= 0.5 {
+            raw.white_balance_from_as_shot_srgb_illuminant(g_applied)
+                .unwrap_or(WhiteBalance::AsShot)
+        } else {
+            WhiteBalance::AsShot
+        };
+
+        let mut shrunk_resid = Vec::with_capacity(n);
+        for i in 0..n {
+            let sig = (pred_sigma[i] * SIGMA_SCALE).max(0.25);
+            let loc_sig2 = resid_deg[i] * resid_deg[i];
+            let shrink = loc_sig2 / (loc_sig2 + LOCAL_JS_C * sig * sig + 1e-6);
+            shrunk_resid.push([
+                (u_plane[i] - global_u) * shrink,
+                (v_plane[i] - global_v) * shrink,
+            ]);
+        }
+        let local_map = downsample_residual_grid(&shrunk_resid, width, height, MAP_GRID_EDGE)
+            .filter(|map| !map.is_neutral())
+            .map(Arc::new);
+
+        if local_map.is_some() {
+            return AutoWbResult {
+                mode: AutoWbMode::Mixed,
+                white_balance: Some(white_balance),
+                local_map,
+                global_shift_deg,
+                mean_sigma_deg: mean_sigma,
+                mixed_p90_deg: mixed_p90,
+            };
+        }
+    }
+
+    let global_snr = global_shift_deg / mean_sigma.max(0.25);
+    if global_shift_deg < NOOP_ANGLE_DEG {
+        let mode = if mean_sigma > MAX_WEAK_SNR_SIGMA_DEG {
+            AutoWbMode::Uncertain
+        } else {
+            AutoWbMode::AlreadyBalanced
+        };
+        return AutoWbResult {
+            mode,
+            white_balance: None,
+            local_map: None,
+            global_shift_deg,
+            mean_sigma_deg: mean_sigma,
+            mixed_p90_deg: mixed_p90,
+        };
+    }
+    if global_snr < MIN_GLOBAL_SNR || (mean_sigma > MAX_WEAK_SNR_SIGMA_DEG && global_snr < 1.5) {
+        return AutoWbResult {
+            mode: AutoWbMode::Uncertain,
+            white_balance: None,
+            local_map: None,
+            global_shift_deg,
+            mean_sigma_deg: mean_sigma,
+            mixed_p90_deg: mixed_p90,
+        };
+    }
+
+    let g2 = global_shift_deg * global_shift_deg;
+    let g_shrink = g2 / (g2 + GLOBAL_JS_C * mean_sigma * mean_sigma + 1e-6);
+    let g_applied = [global_u * g_shrink, global_v * g_shrink];
+    let white_balance = raw.white_balance_from_as_shot_srgb_illuminant(g_applied);
+    let mode = if white_balance.is_some() {
+        AutoWbMode::Global
+    } else {
+        AutoWbMode::Uncertain
+    };
+    AutoWbResult {
+        mode,
+        white_balance,
+        local_map: None,
+        global_shift_deg,
+        mean_sigma_deg: mean_sigma,
+        mixed_p90_deg: mixed_p90,
+    }
+}
+
+/// Box-averages a `[width × height]` residual `(u, v)` field into a smooth
+/// `[grid_edge × grid_edge]` [`LocalWhiteBalanceMap`].
+fn downsample_residual_grid(
+    resid: &[[f32; 2]],
+    width: usize,
+    height: usize,
+    grid_edge: u32,
+) -> Option<LocalWhiteBalanceMap> {
+    let gw = grid_edge as usize;
+    let gh = grid_edge as usize;
+    let mut cells = Vec::with_capacity(gw * gh);
+    for gy in 0..gh {
+        let y0 = (gy * height) / gh;
+        let y1 = (((gy + 1) * height) / gh).max(y0 + 1).min(height);
+        for gx in 0..gw {
+            let x0 = (gx * width) / gw;
+            let x1 = (((gx + 1) * width) / gw).max(x0 + 1).min(width);
+            let mut sum_u = 0.0f64;
+            let mut sum_v = 0.0f64;
+            let mut count = 0u64;
+            for y in y0..y1 {
+                let row = y * width;
+                for x in x0..x1 {
+                    let [u, v] = resid[row + x];
+                    sum_u += f64::from(u);
+                    sum_v += f64::from(v);
+                    count += 1;
+                }
+            }
+            let inv = if count > 0 { 1.0 / count as f64 } else { 0.0 };
+            cells.push([(sum_u * inv) as f32, (sum_v * inv) as f32]);
+        }
+    }
+    LocalWhiteBalanceMap::new(grid_edge, grid_edge, cells)
+}
+
+/// Linear-interpolated quantile matching `numpy.percentile` / `torch.quantile`.
+fn percentile_in_place(values: &mut [f32], q: f32) -> f32 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    values.sort_unstable_by(f32::total_cmp);
+    let pos = q.clamp(0.0, 1.0) * (values.len() - 1) as f32;
+    let lo = pos.floor() as usize;
+    let hi = pos.ceil() as usize;
+    let frac = pos - lo as f32;
+    values[lo] * (1.0 - frac) + values[hi] * frac
+}

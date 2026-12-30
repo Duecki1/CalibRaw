@@ -47,6 +47,7 @@ struct NavigationJob {
     dirty_layers: [bool; MAX_LOCAL_MASKS],
     geometry: GeometryTransform,
     look: Option<crate::luts::ResolvedLook>,
+    local_white_balance: Option<Arc<crate::pipeline::LocalWhiteBalanceMap>>,
     /// A previewed camera profile, which replaces the photo's own.
     profile_color: Option<Arc<crate::pipeline::ProfileColor>>,
     remove: Arc<RemoveEditState>,
@@ -62,6 +63,7 @@ impl NavigationJob {
         )
         .with_vignette_geometry(self.geometry)
         .with_look_lut(self.look.as_ref())
+        .with_local_white_balance(self.local_white_balance.as_ref())
     }
 
     /// Renders the job; `paced` for a worker, which then also waits until the
@@ -253,6 +255,7 @@ impl CalibRawApp {
             dirty_layers: self.masks.navigation_dirty_layers,
             geometry: self.develop.geometry,
             look: self.develop.target_look.clone(),
+            local_white_balance: self.develop.target_local_white_balance.clone(),
             profile_color: self.develop.target_profile_color.clone(),
             remove: Arc::clone(&self.inpaint.edits),
         };

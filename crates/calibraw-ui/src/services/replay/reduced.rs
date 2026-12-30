@@ -121,6 +121,7 @@ fn gpu_params(state: &ReplayRenderState, raw: &LoadedRaw) -> GpuParams {
     GpuParams::new(&state.exposure, &state.masks, raw)
         .with_vignette_geometry(state.geometry)
         .with_look_lut(state.look.as_ref())
+        .with_local_white_balance(state.local_white_balance.as_ref())
 }
 
 /// The first stage to run again from `before` to `after`, by the editor's
@@ -130,9 +131,12 @@ fn first_affected_stage(before: &ReplayRenderState, after: &ReplayRenderState) -
     if before.remove != after.remove {
         return ProcessingStage::Raw;
     }
+    let local_wb_stage =
+        (before.local_white_balance != after.local_white_balance).then_some(ProcessingStage::Tone);
     [
         affected_stage(&before.exposure, &after.exposure),
         affected_look_stage(before.look.as_ref(), after.look.as_ref()),
+        local_wb_stage,
     ]
     .into_iter()
     .flatten()

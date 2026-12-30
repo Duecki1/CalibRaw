@@ -135,16 +135,28 @@ impl RawGpuPipeline {
         let profile_gpu_data = params.profile_color.camera_profile.gpu_data();
         profile_gpu_data.validate()?;
         // Words past the tables are never read; they leave room for the
-        // tables of a previewed profile (`upload_profile_tables`).
+        // tables of a previewed profile (`upload_profile_tables`), followed by
+        // the spatial local white-balance grid at the tail.
         let mut profile_words = profile_gpu_data.words;
         let word_bytes = std::mem::size_of::<[f32; 4]>();
-        let capacity_words = usize::try_from(config.profile_capacity_bytes)
+        let local_wb_capacity_words = calibraw_core::pipeline::LOCAL_WHITE_BALANCE_MAX_WORDS;
+        let requested_capacity_words = usize::try_from(config.profile_capacity_bytes)
             .map_err(|_| anyhow!("GPU profile capacity does not fit in usize"))?
             / word_bytes;
-        if profile_words.len() < capacity_words {
-            profile_words.resize(capacity_words, [0.0; 4]);
-        }
-        let profile_capacity_words = profile_words.len();
+        let profile_table_capacity_words = requested_capacity_words.max(profile_words.len());
+        let local_wb_offset_words = profile_table_capacity_words;
+        let profile_capacity_words = local_wb_offset_words + local_wb_capacity_words;
+        profile_words.resize(profile_capacity_words, [0.0; 4]);
+        let initial_local_wb = params.local_white_balance.clone().filter(|map| {
+            let words = map.gpu_words();
+            if words.len() <= local_wb_capacity_words {
+                profile_words[local_wb_offset_words..local_wb_offset_words + words.len()]
+                    .copy_from_slice(&words);
+                true
+            } else {
+                false
+            }
+        });
         let profile_buffer_size_bytes = u64::try_from(
             profile_words
                 .len()
@@ -196,6 +208,9 @@ impl RawGpuPipeline {
         });
         if uploaded_highlight_model.is_none() {
             camera = GpuParams::without_highlight_model(camera);
+        }
+        if let Some(map) = &initial_local_wb {
+            camera.local_wb_map = [map.width(), map.height(), local_wb_offset_words as u32, 0];
         }
         let buffers = create_pipeline_buffers(device, params, &camera, &profile_words);
 
@@ -309,8 +324,11 @@ impl RawGpuPipeline {
             tone_histogram_buffer: buffers.tone_histogram_buffer,
             tone_stats_buffer: buffers.tone_stats_buffer,
             profile_buffer: buffers.profile_buffer,
-            profile_capacity_words,
+            profile_table_capacity_words,
+            local_wb_offset_words,
+            local_wb_capacity_words,
             uploaded_profile: Mutex::new(Arc::clone(&params.profile_color)),
+            uploaded_local_wb: Mutex::new(initial_local_wb),
             effect_inputs,
             indices,
             color_denoise_scale_8_to_scene_pass,

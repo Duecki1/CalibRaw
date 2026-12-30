@@ -46,6 +46,7 @@ use std::time::{Duration, Instant};
 mod actions;
 pub(crate) use actions::AppAction;
 mod ai_denoise;
+mod auto_wb;
 mod discord_presence;
 mod edit_in;
 mod gamepad;

@@ -64,6 +64,7 @@ pub(crate) struct ReplayRequest {
     pub(crate) final_masks: MaskStack,
     pub(crate) final_remove: RemoveEditState,
     pub(crate) final_look: Option<crate::luts::ResolvedLook>,
+    pub(crate) final_local_white_balance: Option<Arc<crate::pipeline::LocalWhiteBalanceMap>>,
     pub(crate) detail: ReplayDetail,
     pub(crate) gpu_export_prewarm: Option<Arc<GpuProgramPrewarm>>,
     pub(crate) platform: Arc<dyn Platform>,
@@ -311,6 +312,7 @@ mod tests {
             final_masks: MaskStack::default(),
             final_remove: RemoveEditState::default(),
             final_look: None,
+            final_local_white_balance: None,
             detail: ReplayDetail::Normal,
             gpu_export_prewarm: None,
             platform: crate::platform::fake::FakePlatform::new(

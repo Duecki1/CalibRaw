@@ -138,7 +138,7 @@ pub(super) const FULL_IMAGE_MASK_ATLAS_EDGE: u32 = if cfg!(target_os = "android"
     512
 };
 const GPU_PARAMS_ABI_SIZE_BYTES: u32 = 1_120;
-const CAMERA_UNIFORMS_SIZE_BYTES: u32 = 464;
+const CAMERA_UNIFORMS_SIZE_BYTES: u32 = 480;
 const SCENE_TONE_UNIFORMS_SIZE_BYTES: u32 = 1_792;
 const EFFECTS_UNIFORMS_SIZE_BYTES: u32 = 224;
 const GPU_STAGE_UNIFORM_SIZE_BYTES: u32 =
@@ -867,12 +867,19 @@ pub struct RawGpuPipeline {
     uploaded_mask_slots: Mutex<Vec<MaskData>>,
     tone_histogram_buffer: wgpu::Buffer,
     tone_stats_buffer: wgpu::Buffer,
-    /// The camera profile's tables (`ProfileGpuData`), and room for more.
+    /// The camera profile's tables (`ProfileGpuData`), and room for more, with
+    /// the local white-balance grid at its tail.
     profile_buffer: wgpu::Buffer,
-    /// Words `profile_buffer` holds.
-    profile_capacity_words: usize,
+    /// Words of `profile_buffer` reserved for camera profile tables.
+    profile_table_capacity_words: usize,
+    /// Word offset into `profile_buffer` where the local white-balance grid begins.
+    local_wb_offset_words: usize,
+    /// Words reserved at `local_wb_offset_words` for the local white-balance grid.
+    local_wb_capacity_words: usize,
     /// The camera profile whose tables `profile_buffer` holds.
     uploaded_profile: Mutex<Arc<ProfileColor>>,
+    /// The local white-balance grid `profile_buffer` currently holds.
+    uploaded_local_wb: Mutex<Option<Arc<calibraw_core::pipeline::LocalWhiteBalanceMap>>>,
     /// Relight's surface, the scene shadow map and the full-image maps, allocated
     /// when an effect first reads them. Cropped and zoomed views copy the
     /// full-image maps from the full frame like the tone statistics.
@@ -1090,6 +1097,8 @@ impl RawGpuPipeline {
         if !self.upload_highlight_model(queue, params.highlight_model.as_ref()) {
             camera = GpuParams::without_highlight_model(camera);
         }
+        camera.local_wb_map =
+            self.upload_local_white_balance(queue, params.local_white_balance.as_ref());
         let scene_tone = params.scene_tone_for_upload(look_lut_uploaded);
         match self.uploaded_stage_uniforms.lock() {
             Ok(mut uploaded) => {
@@ -1620,16 +1629,58 @@ impl RawGpuPipeline {
             log::error!("keeping the previous camera profile tables: {error:#}");
             return;
         }
-        if data.words.len() > self.profile_capacity_words {
+        if data.words.len() > self.profile_table_capacity_words {
             log::error!(
                 "camera profile tables of {} words exceed the graph's {}",
                 data.words.len(),
-                self.profile_capacity_words
+                self.profile_table_capacity_words
             );
             return;
         }
         queue.write_buffer(&self.profile_buffer, 0, bytemuck::cast_slice(&data.words));
         *uploaded = Arc::clone(color);
+    }
+
+    /// Uploads `map` into the tail of `profile_buffer` unless already uploaded,
+    /// returning the `CameraUniforms::local_wb_map` descriptor `[w, h, offset, 0]`.
+    fn upload_local_white_balance(
+        &self,
+        queue: &wgpu::Queue,
+        map: Option<&Arc<calibraw_core::pipeline::LocalWhiteBalanceMap>>,
+    ) -> [u32; 4] {
+        let Some(map) = map else {
+            return [0; 4];
+        };
+        if map.word_count() > self.local_wb_capacity_words {
+            log::error!(
+                "local white balance map of {} words exceeds the graph's {}",
+                map.word_count(),
+                self.local_wb_capacity_words
+            );
+            return [0; 4];
+        }
+        let Ok(mut uploaded) = self.uploaded_local_wb.lock() else {
+            return [0; 4];
+        };
+        if !uploaded
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, map))
+        {
+            let words = map.gpu_words();
+            let byte_offset = (self.local_wb_offset_words * std::mem::size_of::<[f32; 4]>()) as u64;
+            queue.write_buffer(
+                &self.profile_buffer,
+                byte_offset,
+                bytemuck::cast_slice(&words),
+            );
+            *uploaded = Some(Arc::clone(map));
+        }
+        [
+            map.width(),
+            map.height(),
+            self.local_wb_offset_words as u32,
+            0,
+        ]
     }
 
     /// Uploads `model` unless the pipeline holds it already. Returns whether the highlight

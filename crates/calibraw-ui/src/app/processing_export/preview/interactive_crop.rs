@@ -62,6 +62,7 @@ impl CalibRawApp {
                 &reduced.profile_color,
             )
             .with_look_lut(self.develop.target_look.as_ref())
+            .with_local_white_balance(self.develop.target_local_white_balance.as_ref())
             .with_render_tier(RenderTier::Draft);
         let pipeline = RawGpuPipeline::new(
             device,
@@ -106,6 +107,7 @@ impl CalibRawApp {
                 &reduced.raw.profile_color,
             )
             .with_look_lut(self.develop.target_look.as_ref())
+            .with_local_white_balance(self.develop.target_local_white_balance.as_ref())
             .with_render_tier(RenderTier::Draft)
     }
 

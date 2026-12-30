@@ -15,6 +15,11 @@ pub(super) struct ColorCardChanges {
     /// Show the black-and-white mix: the Color Mixer card of a photo that
     /// renders black and white ([`ExposureParams::renders_monochrome`]).
     pub(super) show_mix: bool,
+    /// Run Auto white balance on the open RAW photo.
+    pub(super) auto_wb: bool,
+    /// Clear the spatial mixed-light white-balance map (e.g. "As shot", a
+    /// white-balance preset, or resetting the Color card).
+    pub(super) clear_local_white_balance: bool,
 }
 
 /// What the Lens Corrections card changed.
@@ -390,312 +395,388 @@ impl Sidebar {
 
     /// `loading`: a photo is opening, whose white balance rows keep the
     /// place of the last photo's (`photo_rows`).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn show_color(
         ui: &mut Ui,
         exposure: &mut ExposureParams,
         raw: Option<&LoadedRaw>,
         loading: bool,
         white_balance_picker_active: &mut bool,
+        auto_wb_available: bool,
+        local_white_balance_active: bool,
         foldable: bool,
     ) -> ColorCardChanges {
         let mut changed = false;
         let mut show_mix = false;
+        let mut auto_wb = false;
+        let mut clear_local_white_balance = false;
         // A monochrome sensor's photo is black and white whatever the
         // treatment, has no white balance and no colours to mix; its edit
         // keeps the stored treatment.
         let monochrome_sensor = raw.is_some_and(LoadedRaw::is_monochrome_sensor);
         let card = adjustment_cards::PhotoCard::group(AdjustmentGroup::Color);
-        let action =
-            Self::adjustment_card(ui, "Color", false, foldable, card.state(exposure), |ui| {
-                if !monochrome_sensor {
-                    let mut treatment = exposure.treatment;
-                    if moduwu_design::segmented_control(
-                        ui,
-                        &mut treatment,
-                        &[
-                            (Treatment::Color, tr("Color")),
-                            (Treatment::Monochrome, tr("B&W")),
-                        ],
-                        ui.available_width(),
-                    )
-                    .changed()
+        let mut card_state = card.state(exposure);
+        if local_white_balance_active {
+            card_state.edited = Some(true);
+        }
+        let action = Self::adjustment_card(ui, "Color", false, foldable, card_state, |ui| {
+            if !monochrome_sensor {
+                let mut treatment = exposure.treatment;
+                if moduwu_design::segmented_control(
+                    ui,
+                    &mut treatment,
+                    &[
+                        (Treatment::Color, tr("Color")),
+                        (Treatment::Monochrome, tr("B&W")),
+                    ],
+                    ui.available_width(),
+                )
+                .changed()
+                {
+                    exposure.treatment = treatment;
+                    changed = true;
+                }
+                ui.add_space(moduwu_design::SPACE_XS);
+            }
+            if exposure.renders_monochrome() && !monochrome_sensor {
+                // The mix is in another card, which this leads to.
+                show_mix = moduwu_design::labelled_icon_button(
+                    ui,
+                    moduwu_design::ButtonKind::Secondary,
+                    Some(moduwu_design::Icon::Swatches),
+                    tr("B&W Mix"),
+                    Some(ui.available_width()),
+                )
+                .clicked();
+                ui.add_space(moduwu_design::SPACE_XS);
+            }
+            super::photo_rows::photo_rows(ui, "white-balance", loading, |ui| {
+                if let Some((raw, (shown_kelvin, shown_tint))) = raw.and_then(|raw| {
+                    raw.shown_white_balance(exposure.white_balance)
+                        .map(|shown| (raw, shown))
+                }) {
+                    let presets = raw.camera_white_balance_presets();
+                    let current = raw.white_balance_offsets(exposure.white_balance);
+                    let matches_current = |candidate: (f32, f32)| {
+                        (candidate.0 - current.0).abs() < 0.01
+                            && (candidate.1 - current.1).abs() < 0.01
+                    };
+                    let selection = if *white_balance_picker_active {
+                        tr("From image area").to_owned()
+                    } else if local_white_balance_active {
+                        tr("Auto (mixed lighting)").to_owned()
+                    } else if current.0.abs() < 1e-5 && current.1.abs() < 1e-5 {
+                        tr("As shot").to_owned()
+                    } else if raw
+                        .reference_white_balance_offsets()
+                        .is_some_and(&matches_current)
                     {
-                        exposure.treatment = treatment;
-                        changed = true;
-                    }
-                    ui.add_space(moduwu_design::SPACE_XS);
-                }
-                if exposure.renders_monochrome() && !monochrome_sensor {
-                    // The mix is in another card, which this leads to.
-                    show_mix = moduwu_design::labelled_icon_button(
-                        ui,
-                        moduwu_design::ButtonKind::Secondary,
-                        Some(moduwu_design::Icon::Swatches),
-                        tr("B&W Mix"),
-                        Some(ui.available_width()),
-                    )
-                    .clicked();
-                    ui.add_space(moduwu_design::SPACE_XS);
-                }
-                super::photo_rows::photo_rows(ui, "white-balance", loading, |ui| {
-                    if let Some((raw, (shown_kelvin, shown_tint))) = raw.and_then(|raw| {
-                        raw.shown_white_balance(exposure.white_balance)
-                            .map(|shown| (raw, shown))
-                    }) {
-                        let presets = raw.camera_white_balance_presets();
-                        let current = raw.white_balance_offsets(exposure.white_balance);
-                        let matches_current = |candidate: (f32, f32)| {
-                            (candidate.0 - current.0).abs() < 0.01
-                                && (candidate.1 - current.1).abs() < 0.01
-                        };
-                        let selection = if *white_balance_picker_active {
-                            tr("From image area").to_owned()
-                        } else if current.0.abs() < 1e-5 && current.1.abs() < 1e-5 {
-                            tr("As shot").to_owned()
-                        } else if raw
-                            .reference_white_balance_offsets()
+                        tr("Camera reference (D65)").to_owned()
+                    } else if let Some(preset) = presets.iter().find(|preset| {
+                        raw.white_balance_offsets_from_coefficients(preset.coefficients)
                             .is_some_and(&matches_current)
-                        {
-                            tr("Camera reference (D65)").to_owned()
-                        } else if let Some(preset) = presets.iter().find(|preset| {
-                            raw.white_balance_offsets_from_coefficients(preset.coefficients)
+                    }) {
+                        preset.name.clone()
+                    } else if let Some(temperature) = [2500.0, 3200.0, 4500.0, 6000.0, 8500.0]
+                        .into_iter()
+                        .find(|temperature| {
+                            raw.white_balance_offsets_from_temperature_tint(*temperature, 0.0)
                                 .is_some_and(&matches_current)
-                        }) {
-                            preset.name.clone()
-                        } else if let Some(temperature) = [2500.0, 3200.0, 4500.0, 6000.0, 8500.0]
-                            .into_iter()
-                            .find(|temperature| {
-                                raw.white_balance_offsets_from_temperature_tint(*temperature, 0.0)
-                                    .is_some_and(&matches_current)
-                            })
-                        {
-                            format!("{temperature:.0}K")
-                        } else {
-                            tr("User modified").to_owned()
-                        };
-                        moduwu_design::property_row(ui, tr("White balance"), |ui| {
-                            let metrics = moduwu_design::Metrics::of(ui.ctx());
-                            let picker_edge = if metrics.touch_layout {
-                                48.0
-                            } else {
-                                metrics.toolbar_icon_edge
-                            };
-                            let picker = moduwu_design::ghost_icon_toggle_button(
-                                ui,
-                                egui_phosphor::bold::EYEDROPPER,
-                                *white_balance_picker_active,
-                                egui::Vec2::splat(picker_edge),
-                                tr("Pick a neutral gray or white area in the image"),
-                            );
-                            if picker.clicked() {
-                                *white_balance_picker_active = !*white_balance_picker_active;
-                            }
-                            let combo_width = ui.available_width().clamp(1.0, 160.0);
-                            moduwu_design::combo_box(
-                                "global-white-balance-preset",
-                                selection,
-                                combo_width,
+                        })
+                    {
+                        format!("{temperature:.0}K")
+                    } else {
+                        tr("User modified").to_owned()
+                    };
+                    let metrics = moduwu_design::Metrics::of(ui.ctx());
+                    let picker_edge = if metrics.touch_layout {
+                        48.0
+                    } else {
+                        metrics.toolbar_icon_edge
+                    };
+                    let wb_label = tr("White balance");
+                    let show_auto = exposure.film.is_positive();
+                    let font_id = egui::TextStyle::Body.resolve(ui.style());
+                    let label_width = ui.fonts_mut(|fonts| {
+                        fonts
+                            .layout_no_wrap(
+                                wb_label.to_owned(),
+                                font_id.clone(),
+                                ui.visuals().text_color(),
                             )
-                            .title(tr("White balance"))
-                            .show_ui(ui, |ui| {
-                                if ui
-                                    .add(moduwu_design::MenuItem::new(tr("As shot")))
-                                    .clicked()
+                            .size()
+                            .x
+                    });
+                    let auto_width = if show_auto {
+                        ui.fonts_mut(|fonts| {
+                            fonts
+                                .layout_no_wrap(
+                                    tr("Auto").to_owned(),
+                                    font_id,
+                                    ui.visuals().text_color(),
+                                )
+                                .size()
+                                .x
+                        }) + ui.spacing().button_padding.x * 2.0
+                            + ui.spacing().item_spacing.x
+                    } else {
+                        0.0
+                    };
+                    // Keep enough width for the preset label so the combo
+                    // neither overlaps the row label nor collapses to "…"
+                    // at large font sizes or in verbose locales.
+                    let min_combo_width = 96.0;
+                    let needed_single_row = label_width
+                        + picker_edge
+                        + auto_width
+                        + min_combo_width
+                        + ui.spacing().item_spacing.x * 3.0;
+                    let single_row = ui.available_width() >= needed_single_row;
+                    let show_wb_controls = |ui: &mut Ui| {
+                        let picker = moduwu_design::ghost_icon_toggle_button(
+                            ui,
+                            egui_phosphor::bold::EYEDROPPER,
+                            *white_balance_picker_active,
+                            egui::Vec2::splat(picker_edge),
+                            tr("Pick a neutral gray or white area in the image"),
+                        );
+                        if picker.clicked() {
+                            *white_balance_picker_active = !*white_balance_picker_active;
+                        }
+                        if show_auto
+                            && moduwu_design::secondary_button_enabled(
+                                ui,
+                                auto_wb_available,
+                                tr("Auto"),
+                            )
+                            .on_hover_text(tr(
+                                "Auto white balance: detect and correct color cast or mixed lighting",
+                            ))
+                            .clicked()
+                        {
+                            auto_wb = true;
+                        }
+                        let max_combo = if single_row {
+                            160.0
+                        } else {
+                            ui.available_width()
+                        };
+                        let combo_width = ui.available_width().clamp(1.0, max_combo.max(1.0));
+                        moduwu_design::combo_box(
+                            "global-white-balance-preset",
+                            selection,
+                            combo_width,
+                        )
+                        .title(wb_label)
+                        .show_ui(ui, |ui| {
+                            if ui
+                                .add(moduwu_design::MenuItem::new(tr("As shot")))
+                                .clicked()
+                            {
+                                ui.close();
+                                exposure.white_balance = WhiteBalance::AsShot;
+                                *white_balance_picker_active = false;
+                                clear_local_white_balance = true;
+                                changed = true;
+                            }
+                            if ui
+                                .add(moduwu_design::MenuItem::new(tr("From image area")))
+                                .clicked()
+                            {
+                                ui.close();
+                                *white_balance_picker_active = true;
+                            }
+                            ui.label(
+                                egui::RichText::new(tr("Reference"))
+                                    .strong()
+                                    .color(ui.visuals().weak_text_color()),
+                            );
+                            if ui
+                                .add(moduwu_design::MenuItem::new(tr("Camera reference (D65)")))
+                                .clicked()
+                            {
+                                ui.close();
+                                if let Some(white_balance) = raw
+                                    .reference_white_balance_offsets()
+                                    .and_then(|offsets| raw.white_balance_from_offsets(offsets))
                                 {
-                                    ui.close();
-                                    exposure.white_balance = WhiteBalance::AsShot;
+                                    exposure.white_balance = white_balance;
                                     *white_balance_picker_active = false;
+                                    clear_local_white_balance = true;
                                     changed = true;
                                 }
-                                if ui
-                                    .add(moduwu_design::MenuItem::new(tr("From image area")))
-                                    .clicked()
-                                {
-                                    ui.close();
-                                    *white_balance_picker_active = true;
-                                }
-                                ui.label(
-                                    egui::RichText::new(tr("Reference"))
-                                        .strong()
-                                        .color(ui.visuals().weak_text_color()),
-                                );
-                                if ui
-                                    .add(moduwu_design::MenuItem::new(tr("Camera reference (D65)")))
-                                    .clicked()
-                                {
-                                    ui.close();
-                                    if let Some(white_balance) = raw
-                                        .reference_white_balance_offsets()
-                                        .and_then(|offsets| raw.white_balance_from_offsets(offsets))
-                                    {
-                                        exposure.white_balance = white_balance;
-                                        *white_balance_picker_active = false;
-                                        changed = true;
-                                    }
-                                }
-                                if !presets.is_empty() {
-                                    ui.separator();
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "{} {}",
-                                            raw.camera_make, raw.camera_model
-                                        ))
-                                        .strong(),
-                                    );
-                                    for preset in &presets {
-                                        if ui
-                                            .add(moduwu_design::MenuItem::new(&preset.name))
-                                            .clicked()
-                                        {
-                                            ui.close();
-                                            if let Some(white_balance) = raw
-                                                .white_balance_offsets_from_coefficients(
-                                                    preset.coefficients,
-                                                )
-                                                .and_then(|offsets| {
-                                                    raw.white_balance_from_offsets(offsets)
-                                                })
-                                            {
-                                                exposure.white_balance = white_balance;
-                                                *white_balance_picker_active = false;
-                                                changed = true;
-                                            }
-                                        }
-                                    }
-                                }
+                            }
+                            if !presets.is_empty() {
                                 ui.separator();
                                 ui.label(
-                                    egui::RichText::new(tr("Fixed temperature"))
-                                        .strong()
-                                        .color(ui.visuals().weak_text_color()),
+                                    egui::RichText::new(format!(
+                                        "{} {}",
+                                        raw.camera_make, raw.camera_model
+                                    ))
+                                    .strong(),
                                 );
-                                for temperature in [2500.0, 3200.0, 4500.0, 6000.0, 8500.0] {
-                                    if ui
-                                        .add(moduwu_design::MenuItem::new(format!(
-                                            "{temperature:.0}K"
-                                        )))
-                                        .clicked()
+                                for preset in &presets {
+                                    if ui.add(moduwu_design::MenuItem::new(&preset.name)).clicked()
                                     {
                                         ui.close();
-                                        if let Some(white_balance) =
-                                            raw.custom_white_balance(temperature, 0.0)
+                                        if let Some(white_balance) = raw
+                                            .white_balance_offsets_from_coefficients(
+                                                preset.coefficients,
+                                            )
+                                            .and_then(|offsets| {
+                                                raw.white_balance_from_offsets(offsets)
+                                            })
                                         {
                                             exposure.white_balance = white_balance;
                                             *white_balance_picker_active = false;
+                                            clear_local_white_balance = true;
                                             changed = true;
                                         }
                                     }
                                 }
-                            });
-                        });
-
-                        let (mut kelvin, mut tint) = (shown_kelvin, shown_tint);
-                        let ranges = raw
-                            .white_balance_ranges()
-                            .expect("white-balance ranges were checked above");
-                        let base_kelvin = raw.as_shot_temperature_kelvin().unwrap_or(kelvin);
-                        let kelvin_changed = ui
-                            .push_id(base_kelvin.to_bits(), |ui| {
-                                AdjustmentSlider::new(
-                                    tr("Temperature"),
-                                    &mut kelvin,
-                                    ranges.temperature.clone(),
-                                )
-                                .id_salt("Temperature (K)")
-                                .suffix(" K")
-                                .decimals(0)
-                                .step(10.0)
-                                .scale(moduwu_design::SliderScale::Reciprocal)
-                                .gradient(SliderGradient::Temperature)
-                                .reset_to(base_kelvin)
-                                .show(ui)
-                            })
-                            .inner;
-                        let base_tint = raw.as_shot_white_balance().map_or(tint, |value| value.1);
-                        let tint_range = ranges.tint;
-                        let tint_neutral_fraction = ((0.0 - tint_range.start())
-                            / (tint_range.end() - tint_range.start()).max(f32::EPSILON))
-                        .clamp(0.0, 1.0);
-                        let tint_changed = ui
-                            .push_id(base_tint.to_bits(), |ui| {
-                                AdjustmentSlider::new(tr("Tint"), &mut tint, tint_range)
-                                    .decimals(0)
-                                    .step(1.0)
-                                    .gradient(SliderGradient::CameraTint {
-                                        neutral_fraction: tint_neutral_fraction,
-                                    })
-                                    .reset_to(base_tint)
-                                    .show(ui)
-                            })
-                            .inner;
-                        if kelvin_changed || tint_changed {
-                            // Both sliders back at the as-shot values, as their reset
-                            // leaves them, is as shot again.
-                            let as_shot = raw
-                                .white_balance_offsets_from_temperature_tint(kelvin, tint)
-                                .is_some_and(|(temperature, tint)| {
-                                    temperature.abs() < 1e-5 && tint.abs() < 1e-5
-                                });
-                            let white_balance = if as_shot {
-                                Some(WhiteBalance::AsShot)
-                            } else {
-                                raw.custom_white_balance(kelvin, tint)
-                            };
-                            if let Some(white_balance) = white_balance {
-                                exposure.white_balance = white_balance;
-                                *white_balance_picker_active = false;
-                                changed = true;
                             }
-                        }
-                    } else {
-                        *white_balance_picker_active = false;
-                        if monochrome_sensor {
-                            // No white balance to show.
-                        } else if raw.is_some_and(LoadedRaw::is_display_referred_raster) {
-                            changed |= gradient_float_param_slider(
-                                ui,
-                                &mut exposure.raster_temperature,
-                                effect_params::adjustment::TEMPERATURE,
-                                SliderGradient::Temperature,
-                            );
-                        } else {
-                            ui.label(tr("White balance"));
+                            ui.separator();
                             ui.label(
-                                egui::RichText::new(tr(
-                                    "Unavailable: this image has no usable white-balance metadata",
-                                ))
-                                .small()
-                                .color(ui.visuals().weak_text_color()),
+                                egui::RichText::new(tr("Fixed temperature"))
+                                    .strong()
+                                    .color(ui.visuals().weak_text_color()),
                             );
+                            for temperature in [2500.0, 3200.0, 4500.0, 6000.0, 8500.0] {
+                                if ui
+                                    .add(moduwu_design::MenuItem::new(format!("{temperature:.0}K")))
+                                    .clicked()
+                                {
+                                    ui.close();
+                                    if let Some(white_balance) =
+                                        raw.custom_white_balance(temperature, 0.0)
+                                    {
+                                        exposure.white_balance = white_balance;
+                                        *white_balance_picker_active = false;
+                                        clear_local_white_balance = true;
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        });
+                    };
+                    if single_row {
+                        moduwu_design::property_row(ui, wb_label, show_wb_controls);
+                    } else {
+                        ui.label(wb_label);
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            show_wb_controls,
+                        );
+                    }
+
+                    let (mut kelvin, mut tint) = (shown_kelvin, shown_tint);
+                    let ranges = raw
+                        .white_balance_ranges()
+                        .expect("white-balance ranges were checked above");
+                    let base_kelvin = raw.as_shot_temperature_kelvin().unwrap_or(kelvin);
+                    let kelvin_changed = ui
+                        .push_id(base_kelvin.to_bits(), |ui| {
+                            AdjustmentSlider::new(
+                                tr("Temperature"),
+                                &mut kelvin,
+                                ranges.temperature.clone(),
+                            )
+                            .id_salt("Temperature (K)")
+                            .suffix(" K")
+                            .decimals(0)
+                            .step(10.0)
+                            .scale(moduwu_design::SliderScale::Reciprocal)
+                            .gradient(SliderGradient::Temperature)
+                            .reset_to(base_kelvin)
+                            .show(ui)
+                        })
+                        .inner;
+                    let base_tint = raw.as_shot_white_balance().map_or(tint, |value| value.1);
+                    let tint_range = ranges.tint;
+                    let tint_neutral_fraction = ((0.0 - tint_range.start())
+                        / (tint_range.end() - tint_range.start()).max(f32::EPSILON))
+                    .clamp(0.0, 1.0);
+                    let tint_changed = ui
+                        .push_id(base_tint.to_bits(), |ui| {
+                            AdjustmentSlider::new(tr("Tint"), &mut tint, tint_range)
+                                .decimals(0)
+                                .step(1.0)
+                                .gradient(SliderGradient::CameraTint {
+                                    neutral_fraction: tint_neutral_fraction,
+                                })
+                                .reset_to(base_tint)
+                                .show(ui)
+                        })
+                        .inner;
+                    if kelvin_changed || tint_changed {
+                        // Both sliders back at the as-shot values, as their reset
+                        // leaves them, is as shot again.
+                        let as_shot = raw
+                            .white_balance_offsets_from_temperature_tint(kelvin, tint)
+                            .is_some_and(|(temperature, tint)| {
+                                temperature.abs() < 1e-5 && tint.abs() < 1e-5
+                            });
+                        let white_balance = if as_shot {
+                            Some(WhiteBalance::AsShot)
+                        } else {
+                            raw.custom_white_balance(kelvin, tint)
+                        };
+                        if let Some(white_balance) = white_balance {
+                            exposure.white_balance = white_balance;
+                            *white_balance_picker_active = false;
+                            changed = true;
                         }
                     }
-                });
-                // The treatment and white balance show at the Portrait sheet's
-                // automatic height.
-                crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
-                // A black-and-white photo keeps these for a return to colour
-                // but has no colour for them to change (`Treatment::Monochrome`).
-                ui.add_enabled_ui(!exposure.renders_monochrome() && !monochrome_sensor, |ui| {
-                    changed |= hue_adjustment_slider(ui, &mut exposure.hue);
-                    changed |= AdjustmentSlider::new(
-                        tr("Vibrance"),
-                        &mut exposure.vibrance,
-                        -100.0..=100.0,
-                    )
-                    .decimals(0)
-                    .step(1.0)
-                    .show(ui);
-                    changed |= AdjustmentSlider::new(
-                        tr("Saturation"),
-                        &mut exposure.saturation,
-                        -100.0..=100.0,
-                    )
-                    .decimals(0)
-                    .step(1.0)
-                    .show(ui);
-                });
+                } else {
+                    *white_balance_picker_active = false;
+                    if monochrome_sensor {
+                        // No white balance to show.
+                    } else if raw.is_some_and(LoadedRaw::is_display_referred_raster) {
+                        changed |= gradient_float_param_slider(
+                            ui,
+                            &mut exposure.raster_temperature,
+                            effect_params::adjustment::TEMPERATURE,
+                            SliderGradient::Temperature,
+                        );
+                    } else {
+                        ui.label(tr("White balance"));
+                        ui.label(
+                            egui::RichText::new(tr(
+                                "Unavailable: this image has no usable white-balance metadata",
+                            ))
+                            .small()
+                            .color(ui.visuals().weak_text_color()),
+                        );
+                    }
+                }
             });
+            // The treatment and white balance show at the Portrait sheet's
+            // automatic height.
+            crate::ui::sheet_reveal::reveal_to(ui, ui.min_rect().bottom());
+            // A black-and-white photo keeps these for a return to colour
+            // but has no colour for them to change (`Treatment::Monochrome`).
+            ui.add_enabled_ui(!exposure.renders_monochrome() && !monochrome_sensor, |ui| {
+                changed |= hue_adjustment_slider(ui, &mut exposure.hue);
+                changed |=
+                    AdjustmentSlider::new(tr("Vibrance"), &mut exposure.vibrance, -100.0..=100.0)
+                        .decimals(0)
+                        .step(1.0)
+                        .show(ui);
+                changed |= AdjustmentSlider::new(
+                    tr("Saturation"),
+                    &mut exposure.saturation,
+                    -100.0..=100.0,
+                )
+                .decimals(0)
+                .step(1.0)
+                .show(ui);
+            });
+        });
         changed |= card.apply(action, exposure);
+        if matches!(action, adjustment_cards::CardAction::Reset) && local_white_balance_active {
+            clear_local_white_balance = true;
+            changed = true;
+        }
         if !exposure.card_on(CardSwitch::Color)
             || !matches!(action, adjustment_cards::CardAction::None)
         {
@@ -704,6 +785,8 @@ impl Sidebar {
         ColorCardChanges {
             exposure: changed,
             show_mix,
+            auto_wb,
+            clear_local_white_balance,
         }
     }
 

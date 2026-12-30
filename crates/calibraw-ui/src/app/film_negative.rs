@@ -102,6 +102,7 @@ impl CalibRawApp {
         // so its match is turned off with the change rather than left stale.
         if self.develop.exposure.film.negative().is_some() {
             self.remove_camera_match();
+            self.develop.local_white_balance = None;
         }
         // Mask sources develop the positive (`ExposureParams::source_reference`),
         // so the masks drawn from them are out of date.

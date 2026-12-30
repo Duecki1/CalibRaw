@@ -475,6 +475,8 @@ impl CalibRawApp {
         self.develop.camera_preview = None;
         self.develop.camera_match_requested = None;
         self.install_loaded_look_lut(None, None);
+        self.develop.local_white_balance = None;
+        self.develop.target_local_white_balance = None;
         self.develop.image_status = tr_fmt("Loading {label}…", &[("label", &label)]);
         self.preview.original_exposure = initial_exposure;
         self.preview.original_requested = false;
@@ -576,6 +578,7 @@ impl CalibRawApp {
                 self.develop.custom_match = loaded.custom_match;
                 self.develop.camera_preview = loaded.camera_preview;
                 self.install_loaded_look_lut(loaded.look_lut, loaded.look_lut_table);
+                self.develop.local_white_balance = loaded.local_white_balance;
                 self.develop.original_raw = Some(loaded.original_raw);
                 self.develop.loaded_raw = Some(loaded.full_raw);
                 self.develop.preview_raw = Some(loaded.preview_raw);
@@ -634,6 +637,7 @@ impl CalibRawApp {
                 // LUT switches of the photo open before.
                 self.develop.target_exposure = self.preview_exposure();
                 self.develop.target_look = self.preview_look();
+                self.develop.target_local_white_balance = self.preview_local_white_balance();
                 self.preview.pending_stage = None;
                 // The batch that opened the photo asked about its edits, or
                 // reports them.

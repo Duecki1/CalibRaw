@@ -96,8 +96,11 @@ pub(super) struct RawInputs {
 
 impl RawInputs {
     pub(super) fn new(params: &GpuParams, uploaded: &UploadedStageUniforms) -> Self {
+        let mut camera = uploaded.camera;
+        // No RAW pass reads `local_wb_map`; only Tone and Output do.
+        camera.local_wb_map = [0; 4];
         Self {
-            camera: uploaded.camera,
+            camera,
             highlight_model: params.highlight_model.clone(),
             capture_iterations: params.capture_iterations(),
         }
@@ -282,11 +285,12 @@ impl RawResume {
     }
 }
 
-/// `camera` without what only capture sharpening reads.
+/// `camera` without what only capture sharpening (or later stages) read.
 pub(super) fn camera_before_capture_sharpening(camera: &CameraUniforms) -> CameraUniforms {
     CameraUniforms {
         capture_sharpening: [0.0; 4],
         capture_clip: [0.0; 4],
+        local_wb_map: [0; 4],
         ..*camera
     }
 }

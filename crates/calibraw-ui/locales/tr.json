@@ -2782,5 +2782,22 @@
   "Show each photo at 100% where the camera focused": "Her fotoğrafı kameranın odaklandığı yerde %100 göster",
   "Shows photos that are softer than the best of their burst, or not sharp anywhere. Photos appear as they are checked.": "Serilerindeki en iyi fotoğraftan daha az keskin olan veya hiçbir yeri keskin olmayan fotoğrafları gösterir. Fotoğraflar denetlendikçe görünür.",
   "the focus check stopped unexpectedly": "odak denetimi beklenmedik şekilde durdu",
-  "the photo could not be read": "fotoğraf okunamadı"
+  "the photo could not be read": "fotoğraf okunamadı",
+  "Auto white balance": "Otomatik beyaz dengesi",
+  "estimate white balance and mixed lighting": "beyaz dengesini ve karma aydınlatmayı tahmin etmek",
+  "Auto white balance model artifact": "Otomatik beyaz dengesi model dosyası",
+  "{name} runs locally on CPU at {edge} × {edge} pixels. License: CC BY 4.0.": "{name}, CPU üzerinde {edge} × {edge} piksel boyutunda yerel olarak çalışır. Lisans: CC BY 4.0.",
+  "Estimating white balance": "Beyaz dengesi tahmin ediliyor",
+  "Auto white balance finished": "Otomatik beyaz dengesi tamamlandı",
+  "Analyzing lighting…": "Aydınlatma analiz ediliyor…",
+  "The Auto white balance worker stopped unexpectedly.": "Otomatik beyaz dengesi işlemi beklenmedik şekilde durdu.",
+  "Sampling RAW image…": "RAW görüntü örnekleniyor…",
+  "Estimating lighting…": "Aydınlatma tahmin ediliyor…",
+  "Auto white balance failed: {error}": "Otomatik beyaz dengesi başarısız oldu: {error}",
+  "White balance already looks good.": "Beyaz dengesi zaten iyi görünüyor.",
+  "Applied Auto white balance.": "Otomatik beyaz dengesi uygulandı.",
+  "Applied Auto white balance with local mixed-light correction.": "Yerel karma ışık düzeltmesiyle otomatik beyaz dengesi uygulandı.",
+  "Auto (mixed lighting)": "Otomatik (karma ışık)",
+  "Auto white balance: detect and correct color cast or mixed lighting": "Otomatik beyaz dengesi: renk kaymasını veya karma aydınlatmayı algıla ve düzelt",
+  "Auto white balance was uncertain; left unchanged.": "Otomatik beyaz dengesi belirsizdi; değiştirilmeden bırakıldı."
 }

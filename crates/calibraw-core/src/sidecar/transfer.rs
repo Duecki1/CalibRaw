@@ -254,6 +254,11 @@ pub fn transfer_edits(
             .exposure
             .copy_group_from(&source.exposure, group);
     }
+    if selection.adjustment_groups.contains(AdjustmentGroup::Color) {
+        // Local mixed-light maps belong to the photo they were estimated on;
+        // transferring another Color edit replaces its white balance instead.
+        destination.local_white_balance = None;
+    }
     if selection
         .adjustment_groups
         .contains(AdjustmentGroup::Detail)

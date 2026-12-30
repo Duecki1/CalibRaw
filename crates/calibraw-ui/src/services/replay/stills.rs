@@ -151,6 +151,7 @@ impl<'a> StillRenderer<'a> {
                 masks: &state.masks,
                 remove: &state.remove,
                 look: state.look.as_ref(),
+                local_white_balance: state.local_white_balance.as_ref(),
                 long_edge: width.max(height),
                 staging_dir: &self.staging_dir,
                 cancellation: self.cancellation,

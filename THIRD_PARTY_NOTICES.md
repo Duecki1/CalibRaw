@@ -281,6 +281,7 @@ from CalibRaw's GPL license; users must comply with the model terms for their us
 | RAW denoise | [Greycard Fast and Best, Bayer and X-Trans](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/d602d7c85d44ec9ac598c9c689b3300fa84243b9/models/greycard) | GPL-3.0-or-later |
 | People selection: finding people | [RF-DETR-Seg Medium ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/rfdetr) | Apache-2.0 |
 | People selection: body parts | [Sapiens2 0.4B body-part segmentation ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/sapiens2) | [Sapiens2 License](https://github.com/facebookresearch/sapiens2/blob/main/LICENSE.md) |
+| Auto white balance | CalibRaw Auto White Balance U-Net ONNX (trained on [SimpleCube++](https://github.com/Visillect/CubePlusPlus) and [MIT Multi-Illumination](https://projects.csail.mit.edu/illumination/)) | CC BY 4.0 |
 
 CalibRaw adapts the variance stabilizer and mosaic packing from
 [Jess Olmstead’s Greycard](https://github.com/jessolmstead/greycard/tree/8a40035f71b4e3c5a35f0f4918d3f35c8980f733)

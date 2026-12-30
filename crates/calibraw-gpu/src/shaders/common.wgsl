@@ -194,6 +194,9 @@ struct CameraUniforms {
     // clipping is read (CAPTURE_CLIP_* there).
     capture_sharpening: vec4<f32>,
     capture_clip: vec4<f32>,
+    // Local mixed-light white-balance residual grid in `profile_data`:
+    // (width, height, word_offset, 0). Zero width or height disables it.
+    local_wb_map: vec4<u32>,
 }
 
 struct SceneToneUniforms {

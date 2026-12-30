@@ -10,9 +10,10 @@ use super::ReplayRequest;
 use crate::i18n::tr;
 use crate::luts::ResolvedLook;
 use crate::pipeline::{
-    AdjustmentGroup, EffectComponent, ExposureParams, GeometryTransform, LocalMask, MaskEffect,
-    MaskStack, RemoveEditState,
+    AdjustmentGroup, EffectComponent, ExposureParams, GeometryTransform, LocalMask,
+    LocalWhiteBalanceMap, MaskEffect, MaskStack, RemoveEditState,
 };
+use std::sync::Arc;
 
 /// How a replay shows the edit; a setting, saved by its
 /// serialized name.
@@ -50,6 +51,7 @@ pub(super) struct ReplayRenderState {
     pub(super) masks: MaskStack,
     pub(super) remove: RemoveEditState,
     pub(super) look: Option<ResolvedLook>,
+    pub(super) local_white_balance: Option<Arc<crate::pipeline::LocalWhiteBalanceMap>>,
 }
 
 impl ReplayRenderState {
@@ -60,6 +62,7 @@ impl ReplayRenderState {
             masks: MaskStack::default(),
             remove: RemoveEditState::default(),
             look: None,
+            local_white_balance: None,
         }
     }
 
@@ -70,6 +73,7 @@ impl ReplayRenderState {
             masks: request.final_masks.clone(),
             remove: request.final_remove.clone(),
             look: request.final_look.clone(),
+            local_white_balance: request.final_local_white_balance.clone(),
         }
     }
 }
@@ -91,10 +95,11 @@ pub(super) fn replay_stage_plan(request: &ReplayRequest) -> Vec<ReplayStage> {
         stages: Vec::new(),
     };
     let look = request.final_look.as_ref();
+    let local_wb = request.final_local_white_balance.as_ref();
     if detailed {
-        plan.develop_cards(&request.final_exposure, look);
+        plan.develop_cards(&request.final_exposure, look, local_wb);
     } else {
-        plan.photo_wide_edit(request.final_exposure, look);
+        plan.photo_wide_edit(request.final_exposure, look, local_wb);
     }
     plan.geometry(request.final_geometry.sanitized());
     if detailed {
@@ -165,10 +170,16 @@ impl StagePlan {
     }
 
     /// One stage for every photo-wide setting. The LUT is shown with them.
-    fn photo_wide_edit(&mut self, final_exposure: ExposureParams, look: Option<&ResolvedLook>) {
-        if final_exposure != self.current.exposure || look.is_some() {
+    fn photo_wide_edit(
+        &mut self,
+        final_exposure: ExposureParams,
+        look: Option<&ResolvedLook>,
+        local_wb: Option<&Arc<LocalWhiteBalanceMap>>,
+    ) {
+        if final_exposure != self.current.exposure || look.is_some() || local_wb.is_some() {
             self.current.exposure = final_exposure;
             self.current.look = look.cloned();
+            self.current.local_white_balance = local_wb.cloned();
             self.push("Edit", None);
         }
     }
@@ -177,14 +188,29 @@ impl StagePlan {
     /// setting belongs to exactly one of the copied sections
     /// (`ExposureParams::copy_group_from`), so after them the exposure is the
     /// final one.
-    fn develop_cards(&mut self, final_exposure: &ExposureParams, look: Option<&ResolvedLook>) {
+    fn develop_cards(
+        &mut self,
+        final_exposure: &ExposureParams,
+        look: Option<&ResolvedLook>,
+        local_wb: Option<&Arc<LocalWhiteBalanceMap>>,
+    ) {
         self.exposure_step("Raw Processing", |exposure| {
             exposure.copy_raw_processing_from(final_exposure);
         });
         for group in AdjustmentGroup::ALL {
-            self.exposure_step(group.label(), |exposure| {
-                exposure.copy_group_from(final_exposure, group);
-            });
+            if group == AdjustmentGroup::Color && local_wb.is_some() {
+                let before_exp = self.current.exposure;
+                self.current.exposure.copy_group_from(final_exposure, group);
+                self.current.local_white_balance = local_wb.cloned();
+                if self.current.exposure != before_exp || self.current.local_white_balance.is_some()
+                {
+                    self.push(group.label(), None);
+                }
+            } else {
+                self.exposure_step(group.label(), |exposure| {
+                    exposure.copy_group_from(final_exposure, group);
+                });
+            }
         }
         self.exposure_step("Lens corrections", |exposure| {
             exposure.copy_lens_correction_from(final_exposure);

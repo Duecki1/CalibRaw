@@ -119,9 +119,11 @@ pub(crate) const V16_SCHEMA_VERSION: u32 = 16;
 /// Last schema whose Camera match looks are all fitted to the embedded
 /// preview, and the oldest with snapshots.
 pub(crate) const V17_SCHEMA_VERSION: u32 = 17;
-/// The newest schema an edit needs: the first whose Camera match can be fitted
-/// to an image the user chose.
+/// Last schema without a local mixed-light white-balance map.
 pub(crate) const V18_SCHEMA_VERSION: u32 = 18;
+/// The newest schema an edit needs: the first with a spatial mixed-light
+/// white-balance map (`local_white_balance`).
+pub(crate) const V19_SCHEMA_VERSION: u32 = 19;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
 /// Effects-card sliders at rest.
@@ -216,6 +218,9 @@ pub(crate) fn schema_version(edits: &EditState) -> u32 {
         .map(|component| &component.settings)
         .chain(masks.masks.iter().map(|mask| &mask.effect_settings))
         .any(|settings| settings.styled_glow.style == GlowStyle::Shape);
+    if edits.local_white_balance.is_some() {
+        return V19_SCHEMA_VERSION;
+    }
     if edits.camera_match.reference_image().is_some() {
         return V18_SCHEMA_VERSION;
     }

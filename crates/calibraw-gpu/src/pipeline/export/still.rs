@@ -18,6 +18,8 @@ pub struct StillExportJob<'a> {
     pub remove: &'a RemoveEditState,
     /// The edit's LUT, applied after tone mapping.
     pub look: Option<&'a ResolvedLook>,
+    /// Optional spatial mixed-light white-balance map.
+    pub local_white_balance: Option<&'a Arc<calibraw_core::pipeline::LocalWhiteBalanceMap>>,
     /// The still's long edge in pixels, which a smaller photo is enlarged to.
     pub long_edge: u32,
     /// Where intermediates larger than the memory allowance are staged.
@@ -104,6 +106,7 @@ fn render_still(
             masks: job.masks,
             remove: job.remove,
             look: job.look,
+            local_white_balance: job.local_white_balance,
             outputs: &[ExportOutput {
                 // No file is written; only the staging fields are read.
                 path: job.staging_dir,

@@ -1,0 +1,43 @@
+{
+  "edited": true,
+  "migrated": true,
+  "saved": {
+    "edit_fingerprint": "3370a74982407bb8",
+    "edits": {
+      "exposure": {
+        "contrast": 15.0,
+        "exposure": 0.5,
+        "highlights": -40.0,
+        "hsl_saturation": [0.0,-12.0,0.0,0.0,0.0,0.0,0.0,0.0],
+        "profile_tone_curve": "ignored",
+        "scene_rendering": "hue_preserving",
+        "shadows": 30.0,
+        "sharpen_amount": 40.0,
+        "sharpen_method": "legacy",
+        "sharpen_radius": 1.0,
+        "tone_curve": {
+          "len": 3,
+          "points": [[0.0,0.0],[0.5,0.56],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0]]
+        },
+        "tone_curve_response": "luminance",
+        "vibrance": 12.0,
+        "white_balance": {
+          "custom": {
+            "kelvin": 5200.0,
+            "tint": 4.0
+          }
+        }
+      },
+      "geometry": {
+        "crop": [0.05,0.1,0.95,0.9],
+        "rotation_degrees": 2.5
+      },
+      "local_white_balance": {
+        "height": 2,
+        "uv": "rA1U8lTyrA2sDVTyVPKsDQ==",
+        "width": 2
+      }
+    },
+    "schema_version": 19
+  }
+}

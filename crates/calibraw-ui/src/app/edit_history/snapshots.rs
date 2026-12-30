@@ -387,6 +387,7 @@ impl EditSnapshot {
             lens: LensEditState::from_saved(edits.lens),
             look_lut: edits.look_lut,
             camera_match: edits.camera_match,
+            local_white_balance: edits.local_white_balance,
             remove: edits.remove,
         }
     }
@@ -401,6 +402,7 @@ impl EditSnapshot {
             camera_profile_unchecked: false,
             look_lut: self.look_lut.clone(),
             camera_match: self.camera_match.clone(),
+            local_white_balance: self.local_white_balance.clone(),
             subject_refinement: (!refinement.is_empty()).then(|| refinement.clone()),
             masks: Arc::clone(&self.masks),
             lens: self.lens.to_saved(),

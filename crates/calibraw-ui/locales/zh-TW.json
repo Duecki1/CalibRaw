@@ -2782,5 +2782,22 @@
   "Show each photo at 100% where the camera focused": "以 100% 顯示每張照片的對焦位置",
   "Shows photos that are softer than the best of their burst, or not sharp anywhere. Photos appear as they are checked.": "顯示不如同組連拍中最佳照片清晰，或沒有任何清晰部分的照片。照片會在檢查後陸續出現。",
   "the focus check stopped unexpectedly": "對焦檢查意外停止",
-  "the photo could not be read": "無法讀取照片"
+  "the photo could not be read": "無法讀取照片",
+  "Auto white balance": "自動白平衡",
+  "estimate white balance and mixed lighting": "估算白平衡與混合光源",
+  "Auto white balance model artifact": "自動白平衡模型檔案",
+  "{name} runs locally on CPU at {edge} × {edge} pixels. License: CC BY 4.0.": "{name} 在本機 CPU 上以 {edge} × {edge} 像素執行。授權條款：CC BY 4.0。",
+  "Estimating white balance": "正在估算白平衡",
+  "Auto white balance finished": "自動白平衡完成",
+  "Analyzing lighting…": "正在分析光線…",
+  "The Auto white balance worker stopped unexpectedly.": "自動白平衡背景作業意外中止。",
+  "Sampling RAW image…": "正在取樣 RAW 影像…",
+  "Estimating lighting…": "正在估算光線…",
+  "Auto white balance failed: {error}": "自動白平衡失敗：{error}",
+  "White balance already looks good.": "白平衡已經很合適。",
+  "Applied Auto white balance.": "已套用自動白平衡。",
+  "Applied Auto white balance with local mixed-light correction.": "已套用自動白平衡及局部混合光源校正。",
+  "Auto (mixed lighting)": "自動（混合光源）",
+  "Auto white balance: detect and correct color cast or mixed lighting": "自動白平衡：偵測並校正色偏或混合光源",
+  "Auto white balance was uncertain; left unchanged.": "自動白平衡判斷不確定，已保持原樣。"
 }

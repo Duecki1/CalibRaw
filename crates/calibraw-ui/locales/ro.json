@@ -2782,5 +2782,22 @@
   "Show each photo at 100% where the camera focused": "Afișează fiecare fotografie la 100% acolo unde a focalizat aparatul",
   "Shows photos that are softer than the best of their burst, or not sharp anywhere. Photos appear as they are checked.": "Afișează fotografiile mai puțin clare decât cea mai bună din rafala lor sau care nu sunt clare nicăieri. Fotografiile apar pe măsură ce sunt verificate.",
   "the focus check stopped unexpectedly": "verificarea focalizării s-a oprit neașteptat",
-  "the photo could not be read": "fotografia nu a putut fi citită"
+  "the photo could not be read": "fotografia nu a putut fi citită",
+  "Auto white balance": "Balans de alb automat",
+  "estimate white balance and mixed lighting": "estima balansul de alb și iluminarea mixtă",
+  "Auto white balance model artifact": "Fișierul modelului de balans de alb automat",
+  "{name} runs locally on CPU at {edge} × {edge} pixels. License: CC BY 4.0.": "{name} rulează local pe CPU la {edge} × {edge} pixeli. Licență CC BY 4.0.",
+  "Estimating white balance": "Se estimează balansul de alb",
+  "Auto white balance finished": "Balansul de alb automat s-a finalizat",
+  "Analyzing lighting…": "Se analizează iluminarea…",
+  "The Auto white balance worker stopped unexpectedly.": "Procesul de balans de alb automat s-a oprit neașteptat.",
+  "Sampling RAW image…": "Se eșantionează imaginea RAW…",
+  "Estimating lighting…": "Se estimează iluminarea…",
+  "Auto white balance failed: {error}": "Balansul de alb automat a eșuat: {error}",
+  "White balance already looks good.": "Balansul de alb arată deja bine.",
+  "Applied Auto white balance.": "S-a aplicat balansul de alb automat.",
+  "Applied Auto white balance with local mixed-light correction.": "S-a aplicat balansul de alb automat cu corecție locală pentru lumină mixtă.",
+  "Auto (mixed lighting)": "Auto (lumină mixtă)",
+  "Auto white balance: detect and correct color cast or mixed lighting": "Balans de alb automat: detectează și corectează dominantele de culoare sau iluminarea mixtă",
+  "Auto white balance was uncertain; left unchanged.": "Balansul de alb automat a fost incert; a rămas neschimbat."
 }

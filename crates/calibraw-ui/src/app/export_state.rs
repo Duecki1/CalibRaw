@@ -485,6 +485,7 @@ pub(super) struct PreparedExportSource {
     pub(super) masks: MaskStack,
     pub(super) remove: RemoveEditState,
     pub(super) look: Option<crate::luts::ResolvedLook>,
+    pub(super) local_white_balance: Option<Arc<crate::pipeline::LocalWhiteBalanceMap>>,
     pub(super) source_file_name: Option<String>,
     /// Embedded where the export settings include the rating.
     pub(super) review: crate::sidecar::PhotoReview,

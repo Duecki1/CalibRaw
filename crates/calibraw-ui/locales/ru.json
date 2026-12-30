@@ -2782,5 +2782,22 @@
   "Show each photo at 100% where the camera focused": "Показывать каждую фотографию в масштабе 100 % там, где камера сфокусировалась",
   "Shows photos that are softer than the best of their burst, or not sharp anywhere. Photos appear as they are checked.": "Показывает фотографии, менее резкие, чем лучшая в их серии, или нерезкие везде. Фотографии появляются по мере проверки.",
   "the focus check stopped unexpectedly": "проверка фокуса неожиданно прекратилась",
-  "the photo could not be read": "не удалось прочитать фотографию"
+  "the photo could not be read": "не удалось прочитать фотографию",
+  "Auto white balance": "Автобаланс белого",
+  "estimate white balance and mixed lighting": "оценить баланс белого и смешанное освещение",
+  "Auto white balance model artifact": "Файл модели автобаланса белого",
+  "{name} runs locally on CPU at {edge} × {edge} pixels. License: CC BY 4.0.": "{name} работает локально на ЦП с разрешением {edge} × {edge} пикселей. Лицензия: CC BY 4.0.",
+  "Estimating white balance": "Оценивается баланс белого",
+  "Auto white balance finished": "Автобаланс белого завершён",
+  "Analyzing lighting…": "Анализ освещения…",
+  "The Auto white balance worker stopped unexpectedly.": "Процесс автобаланса белого неожиданно завершился.",
+  "Sampling RAW image…": "Сэмплирование RAW-изображения…",
+  "Estimating lighting…": "Оценка освещения…",
+  "Auto white balance failed: {error}": "Не удалось выполнить автобаланс белого: {error}",
+  "White balance already looks good.": "Баланс белого уже выглядит правильно.",
+  "Applied Auto white balance.": "Применён автобаланс белого.",
+  "Applied Auto white balance with local mixed-light correction.": "Применён автобаланс белого с локальной коррекцией смешанного освещения.",
+  "Auto (mixed lighting)": "Авто (смешанный свет)",
+  "Auto white balance: detect and correct color cast or mixed lighting": "Автобаланс белого: обнаружение и исправление цветового оттенка или смешанного освещения",
+  "Auto white balance was uncertain; left unchanged.": "Автобаланс белого оказался неуверенным; оставлено без изменений."
 }

@@ -257,7 +257,7 @@ fn haze_guide_scene_at(pos: vec2<i32>, reference_luminance: f32) -> vec3<f32> {
             total = total + weight;
         }
     }
-    return SceneSource::profiled_from_camera(sum / total);
+    return SceneSource::profiled_from_camera_at(sum / total, pos);
 }
 
 // Grid coordinates of a tile pixel's centre, with cell centres at integers.

@@ -332,6 +332,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             mut masks,
             remove,
             look_lut,
+            local_white_balance,
             saved_lens,
             ai_masks_need_update,
             geometry,
@@ -511,10 +512,14 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             geometry,
             masks.masks.len(),
         );
+        let rendered_local_wb = local_white_balance
+            .as_ref()
+            .filter(|_| exposure.card_on(CardSwitch::Color));
         let initial_look = rendered_look(creative_look.clone(), camera_match.look());
         let initial_params = GpuParams::new(&rendered_exposure, &masks, &preview_raw)
             .with_vignette_geometry(geometry)
-            .with_look_lut(initial_look.as_ref());
+            .with_look_lut(initial_look.as_ref())
+            .with_local_white_balance(rendered_local_wb);
         stop_if_replaced()?;
         let pipeline = create_preview_pipeline(
             &device,
@@ -590,7 +595,8 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         ));
         let params = GpuParams::new(&rendered_exposure, rendered_masks, &preview_raw)
             .with_vignette_geometry(geometry)
-            .with_look_lut(look.as_ref());
+            .with_look_lut(look.as_ref())
+            .with_local_white_balance(rendered_local_wb);
         stop_if_replaced()?;
         let render_started = Instant::now();
         pipeline
@@ -643,6 +649,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             selected_camera_profile,
             look_lut,
             look_lut_table,
+            local_white_balance,
             camera_match,
             custom_match,
             camera_preview,
@@ -932,6 +939,7 @@ struct InitialEdits {
     masks: MaskStack,
     remove: RemoveEditState,
     look_lut: Option<crate::luts::LookLut>,
+    local_white_balance: Option<Arc<crate::pipeline::LocalWhiteBalanceMap>>,
     saved_lens: Option<crate::sidecar::LensEditState>,
     ai_masks_need_update: bool,
     geometry: GeometryTransform,
@@ -1015,6 +1023,7 @@ impl InitialEdits {
             masks: Arc::unwrap_or_clone(edits.masks),
             remove: Arc::unwrap_or_clone(edits.remove),
             look_lut: edits.look_lut,
+            local_white_balance: edits.local_white_balance,
             camera_match: edits.camera_match,
             saved_lens: Some(edits.lens),
             ai_masks_need_update: edits.ai_masks_need_update,
@@ -1036,6 +1045,7 @@ impl InitialEdits {
             masks: MaskStack::default(),
             remove: RemoveEditState::default(),
             look_lut: None,
+            local_white_balance: None,
             camera_match: CameraMatch::Off,
             saved_lens: None,
             ai_masks_need_update: false,

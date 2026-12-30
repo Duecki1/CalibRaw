@@ -2782,5 +2782,22 @@
   "Show each photo at 100% where the camera focused": "Jedes Foto bei 100 % dort zeigen, wo die Kamera fokussiert hat",
   "Shows photos that are softer than the best of their burst, or not sharp anywhere. Photos appear as they are checked.": "Zeigt Fotos, die unschärfer sind als das beste ihrer Serie oder nirgends scharf sind. Fotos erscheinen, sobald sie geprüft sind.",
   "the focus check stopped unexpectedly": "die Fokusprüfung wurde unerwartet beendet",
-  "the photo could not be read": "das Foto konnte nicht gelesen werden"
+  "the photo could not be read": "das Foto konnte nicht gelesen werden",
+  "Auto white balance": "Automatischer Weißabgleich",
+  "estimate white balance and mixed lighting": "Weißabgleich und Mischlicht zu schätzen",
+  "Auto white balance model artifact": "Modelldatei für automatischen Weißabgleich",
+  "{name} runs locally on CPU at {edge} × {edge} pixels. License: CC BY 4.0.": "{name} wird lokal auf der CPU mit {edge} × {edge} Pixeln ausgeführt. Lizenz: CC BY 4.0.",
+  "Estimating white balance": "Weißabgleich wird geschätzt",
+  "Auto white balance finished": "Automatischer Weißabgleich abgeschlossen",
+  "Analyzing lighting…": "Beleuchtung wird analysiert…",
+  "The Auto white balance worker stopped unexpectedly.": "Der Hintergrundprozess für den automatischen Weißabgleich wurde unerwartet beendet.",
+  "Sampling RAW image…": "RAW-Bild wird abgetastet…",
+  "Estimating lighting…": "Beleuchtung wird geschätzt…",
+  "Auto white balance failed: {error}": "Automatischer Weißabgleich fehlgeschlagen: {error}",
+  "White balance already looks good.": "Der Weißabgleich sieht bereits gut aus.",
+  "Applied Auto white balance.": "Automatischer Weißabgleich angewendet.",
+  "Applied Auto white balance with local mixed-light correction.": "Automatischer Weißabgleich mit lokaler Mischlichtkorrektur angewendet.",
+  "Auto (mixed lighting)": "Auto (Mischlicht)",
+  "Auto white balance: detect and correct color cast or mixed lighting": "Automatischer Weißabgleich: Farbstich oder Mischlicht erkennen und korrigieren",
+  "Auto white balance was uncertain; left unchanged.": "Automatischer Weißabgleich war unsicher; unverändert gelassen."
 }

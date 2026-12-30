@@ -913,6 +913,11 @@ pub(crate) struct DevelopState {
     pub(crate) camera_match_requested: Option<crate::app::camera_match::CameraMatchRequest>,
     /// The LUT the previews render, kept like `target_exposure`.
     pub(crate) target_look: Option<crate::luts::ResolvedLook>,
+    /// Optional spatial mixed-light white-balance map produced by Auto white
+    /// balance, saved with the edit.
+    pub(crate) local_white_balance: Option<Arc<crate::pipeline::LocalWhiteBalanceMap>>,
+    /// The local white-balance map the previews render, kept like `target_look`.
+    pub(crate) target_local_white_balance: Option<Arc<crate::pipeline::LocalWhiteBalanceMap>>,
     /// Another camera profile's colour the shown previews render instead of
     /// the photo's own: a previewed profile.
     pub(crate) target_profile_color: Option<Arc<crate::pipeline::ProfileColor>>,

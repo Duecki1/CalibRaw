@@ -2782,5 +2782,22 @@
   "Show each photo at 100% where the camera focused": "Mostra ogni foto al 100% dove la fotocamera ha messo a fuoco",
   "Shows photos that are softer than the best of their burst, or not sharp anywhere. Photos appear as they are checked.": "Mostra le foto meno nitide della migliore della loro raffica o non nitide in nessun punto. Le foto compaiono man mano che vengono controllate.",
   "the focus check stopped unexpectedly": "il controllo della messa a fuoco si è interrotto inaspettatamente",
-  "the photo could not be read": "non è stato possibile leggere la foto"
+  "the photo could not be read": "non è stato possibile leggere la foto",
+  "Auto white balance": "Bilanciamento del bianco automatico",
+  "estimate white balance and mixed lighting": "stimare il bilanciamento del bianco e l’illuminazione mista",
+  "Auto white balance model artifact": "File del modello di bilanciamento del bianco automatico",
+  "{name} runs locally on CPU at {edge} × {edge} pixels. License: CC BY 4.0.": "{name} viene eseguito localmente su CPU a {edge} × {edge} pixel. Licenza: CC BY 4.0.",
+  "Estimating white balance": "Stima del bilanciamento del bianco",
+  "Auto white balance finished": "Bilanciamento del bianco automatico completato",
+  "Analyzing lighting…": "Analisi dell’illuminazione…",
+  "The Auto white balance worker stopped unexpectedly.": "Il processo di bilanciamento del bianco automatico si è interrotto in modo imprevisto.",
+  "Sampling RAW image…": "Campionamento dell’immagine RAW…",
+  "Estimating lighting…": "Stima dell’illuminazione…",
+  "Auto white balance failed: {error}": "Bilanciamento del bianco automatico non riuscito: {error}",
+  "White balance already looks good.": "Il bilanciamento del bianco sembra già corretto.",
+  "Applied Auto white balance.": "Bilanciamento del bianco automatico applicato.",
+  "Applied Auto white balance with local mixed-light correction.": "Bilanciamento del bianco automatico applicato con correzione locale della luce mista.",
+  "Auto (mixed lighting)": "Auto (luce mista)",
+  "Auto white balance: detect and correct color cast or mixed lighting": "Bilanciamento del bianco automatico: rileva e correggi dominanti di colore o illuminazione mista",
+  "Auto white balance was uncertain; left unchanged.": "Il bilanciamento del bianco automatico era incerto; lasciato invariato."
 }

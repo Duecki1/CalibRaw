@@ -69,9 +69,10 @@ pub use virtual_copy::{
 // Schema 16 adds the scale of Depth Range masks (`migrations::depth_range_scale`).
 // Schema 17 adds the snapshots (`snapshots`).
 // Schema 18 adds the image a Camera match look is fitted to in place of the embedded preview.
+// Schema 19 adds the spatial mixed-light white-balance map (`local_white_balance`).
 // A sidecar uses the oldest schema that holds its edits, and at least 17 with snapshots
 // (`migrations::older_readers`).
-pub const SIDECAR_SCHEMA_VERSION: u32 = 18;
+pub const SIDECAR_SCHEMA_VERSION: u32 = 19;
 /// Mixed into a developed thumbnail's saved fingerprint. Changing it renders
 /// every edited thumbnail again, so a rendering change that is slight at
 /// thumbnail size, or limited to some photos, keeps it and decides per photo
@@ -442,6 +443,11 @@ pub struct EditState {
     /// (`transfer_edits`).
     #[serde(flatten)]
     pub camera_match: CameraMatch,
+    /// Optional spatial white-balance residual map produced by Auto white
+    /// balance on mixed-lighting scenes. Specific to this photo; presets and
+    /// copied adjustments do not carry it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_white_balance: Option<Arc<crate::pipeline::LocalWhiteBalanceMap>>,
     pub masks: Arc<MaskStack>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject_refinement: Option<SubjectRefinement>,
@@ -467,6 +473,9 @@ impl EditState {
         }
         if !stored.card_on(CardSwitch::CameraMatch) {
             self.camera_match = CameraMatch::Off;
+        }
+        if !stored.card_on(CardSwitch::Color) {
+            self.local_white_balance = None;
         }
         if self.masks.has_cards_off() {
             Arc::make_mut(&mut self.masks).apply_card_switches();
@@ -494,6 +503,7 @@ pub fn default_edit_state() -> EditState {
         camera_profile_unchecked: false,
         look_lut: None,
         camera_match: CameraMatch::Off,
+        local_white_balance: None,
         masks: Arc::new(MaskStack::default()),
         subject_refinement: None,
         lens: LensEditState::default(),
@@ -535,6 +545,7 @@ pub fn edit_state_has_adjustments(edits: &EditState) -> bool {
         || edits.subject_refinement != default.subject_refinement
         || edits.lens != default.lens
         || edits.remove != default.remove
+        || edits.local_white_balance != default.local_white_balance
         || edits.camera_match.reference_image().is_some()
 }
 
@@ -939,6 +950,7 @@ fn decode_versioned_document(
         | migrations::older_readers::V15_SCHEMA_VERSION
         | migrations::older_readers::V16_SCHEMA_VERSION
         | migrations::older_readers::V17_SCHEMA_VERSION
+        | migrations::older_readers::V18_SCHEMA_VERSION
         | SIDECAR_SCHEMA_VERSION => Ok((document()?, None)),
         version if version > SIDECAR_SCHEMA_VERSION => Err(SidecarError::Unsupported(format!(
             "sidecar schema {version} is newer than supported schema {SIDECAR_SCHEMA_VERSION}"

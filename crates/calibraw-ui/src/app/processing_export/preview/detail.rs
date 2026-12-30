@@ -336,6 +336,7 @@ impl CalibRawApp {
                 self.preview_profile_color(&detail_raw),
             )
             .with_look_lut(self.develop.target_look.as_ref())
+            .with_local_white_balance(self.develop.target_local_white_balance.as_ref())
             .with_render_tier(render_tier);
         self.note_sharp_render_tier(&params, render_tier);
 

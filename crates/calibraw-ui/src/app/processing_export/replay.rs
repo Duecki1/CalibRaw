@@ -117,6 +117,11 @@ impl CalibRawApp {
             final_masks: self.applied_masks(),
             final_remove: self.inpaint.edits.as_ref().clone(),
             final_look,
+            final_local_white_balance: self.develop.local_white_balance.clone().filter(|_| {
+                self.develop
+                    .exposure
+                    .card_on(crate::pipeline::CardSwitch::Color)
+            }),
             detail: self.preferences.edit_replay_detail,
             gpu_export_prewarm: self.export.gpu_prewarm.as_ref().map(Arc::clone),
             platform: Arc::clone(&self.platform),

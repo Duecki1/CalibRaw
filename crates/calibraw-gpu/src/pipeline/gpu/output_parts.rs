@@ -200,6 +200,7 @@ pub(super) struct OutputInputs {
     shape: SceneShape,
     depth: Option<SceneDepth>,
     profile: Arc<ProfileColor>,
+    local_white_balance: Option<Arc<calibraw_core::pipeline::LocalWhiteBalanceMap>>,
     highlight_model: Option<Arc<HighlightModel>>,
     render_tier: RenderTier,
     /// The parts that read `render_tier`, by [`OutputPart`].
@@ -224,6 +225,7 @@ impl OutputInputs {
             shape: SceneShape::of(params),
             depth: params.depth_result.clone(),
             profile: Arc::clone(&params.profile_color),
+            local_white_balance: params.local_white_balance.clone(),
             highlight_model: params.highlight_model.clone(),
             render_tier: params.render_tier(),
             tier_parts: parts_reading_tier(params.mask_slots()),
@@ -277,6 +279,10 @@ impl OutputInputs {
             && self.shape == next.shape
             && same_depth_result(self.depth.as_ref(), next.depth.as_ref())
             && Arc::ptr_eq(&self.profile, &next.profile)
+            && same_arc(
+                self.local_white_balance.as_ref(),
+                next.local_white_balance.as_ref(),
+            )
             && same_arc(self.highlight_model.as_ref(), next.highlight_model.as_ref())
             && self.defocus_map == next.defocus_map
             && self.slots.len() == next.slots.len()

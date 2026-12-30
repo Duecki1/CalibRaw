@@ -171,6 +171,7 @@ fn run() -> Result<()> {
                     geometry: GeometryTransform::default(),
                     remove: RemoveEditState::default(),
                     look: None,
+                    local_white_balance: None,
                 },
                 &output,
             )?;
@@ -186,6 +187,7 @@ fn run() -> Result<()> {
             geometry: GeometryTransform::default(),
             remove: RemoveEditState::default(),
             look: None,
+            local_white_balance: None,
         },
     };
     for (name, value) in &args.adjustments {
@@ -205,6 +207,7 @@ struct Edit {
     geometry: GeometryTransform,
     remove: RemoveEditState,
     look: Option<ResolvedLook>,
+    local_white_balance: Option<Arc<calibraw_core::pipeline::LocalWhiteBalanceMap>>,
 }
 
 /// The edit a CalibRaw sidecar stores, as the app renders it: with the cards
@@ -233,6 +236,7 @@ fn saved_edits(path: &Path, raw: &mut LoadedRaw) -> Result<Edit> {
         look: ResolvedLook::of_edit(None, edits.camera_match.look()),
         masks: Arc::unwrap_or_clone(edits.masks),
         remove: Arc::unwrap_or_clone(edits.remove),
+        local_white_balance: edits.local_white_balance,
     })
 }
 
@@ -260,6 +264,7 @@ impl ExportHarness<'_> {
                 masks: edit.masks,
                 remove: edit.remove,
                 look: edit.look,
+                local_white_balance: edit.local_white_balance,
                 files: ExportFiles::Single(ExportTarget::File(output.to_owned())),
                 tile_spec: TileSpec::default(),
                 settings: self.settings.clone(),

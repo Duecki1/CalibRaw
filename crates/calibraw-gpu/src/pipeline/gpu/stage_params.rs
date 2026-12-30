@@ -243,6 +243,8 @@ pub(super) fn pack_camera_params(
         film_gains,
         capture_sharpening,
         capture_clip,
+        // Populated when the pipeline uploads `params.local_white_balance`.
+        local_wb_map: [0; 4],
     };
     (camera, highlight_model)
 }
