@@ -2,8 +2,8 @@
     {
         "type": "git",
         "url": "https://github.com/duecki1/moduwu",
-        "commit": "86ba5e7668e2e04e7fdf06fe6567b5ecb1c5db6c",
-        "dest": "flatpak-cargo/git/moduwu-86ba5e7"
+        "commit": "2738f03e7237367c2fa0bf68834e4c9dcf3857ee",
+        "dest": "flatpak-cargo/git/moduwu-2738f03"
     },
     {
         "type": "archive",
@@ -3336,7 +3336,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/moduwu-86ba5e7/.\" \"cargo/vendor/moduwu-design\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/moduwu-2738f03/.\" \"cargo/vendor/moduwu-design\""
         ]
     },
     {
@@ -7305,7 +7305,7 @@
     },
     {
         "type": "inline",
-        "contents": "[source.vendored-sources]\ndirectory = \"cargo/vendor\"\n\n[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.\"https://github.com/duecki1/moduwu\"]\ngit = \"https://github.com/duecki1/moduwu\"\nreplace-with = \"vendored-sources\"\nrev = \"86ba5e7668e2e04e7fdf06fe6567b5ecb1c5db6c\"\n",
+        "contents": "[source.vendored-sources]\ndirectory = \"cargo/vendor\"\n\n[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.\"https://github.com/duecki1/moduwu\"]\ngit = \"https://github.com/duecki1/moduwu\"\nreplace-with = \"vendored-sources\"\nrev = \"2738f03e7237367c2fa0bf68834e4c9dcf3857ee\"\n",
         "dest": "cargo",
         "dest-filename": "config"
     }
