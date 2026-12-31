@@ -221,8 +221,8 @@ pub(crate) struct UiState {
     /// it is asked once more, as a minimized window takes focus only once
     /// it has been restored.
     pub(in crate::app) focus_after_open_request: bool,
-    /// The platform was last asked for the soft keyboard's number layout.
-    pub(in crate::app) numeric_keyboard: bool,
+    /// What the on-screen keyboard is shown for.
+    pub(in crate::app) soft_keyboard: crate::ui::soft_keyboard::SoftKeyboardFocus,
     /// The confirmation of the last rating or flag key, while it shows.
     pub(crate) review_feedback: Option<crate::ui::library::ReviewFeedback>,
     /// The recent frames the performance statistics strip averages.

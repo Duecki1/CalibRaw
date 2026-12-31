@@ -52,7 +52,7 @@ pub(crate) use service::{
     CameraProfileFolderResult, DocumentSaveResult, EditInSupport, ExportPublishResult, FolderPick,
     ImportProgress, ImportedLibraryDocument, LibraryDocument, LibraryFolder, LinkFolderResult,
     LinkedFolder, ListedSidecar, OpenRequest, PhotoFolderAccess, PickedFolder, PickerResult,
-    Platform, PublishFolder, PublishedExport, ReplayVideoEncoder, StagedFilesResult,
+    Platform, PublishFolder, PublishedExport, ReplayVideoEncoder, SoftKeyboard, StagedFilesResult,
     TaskNotification, TaskOutcome,
 };
 
