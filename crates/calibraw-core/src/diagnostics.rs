@@ -24,6 +24,7 @@
 //! the process is about to end: a GPU device loss, a panic and a clean exit.
 
 use crate::pipeline::{CompactPixelMap, LoadedRaw};
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
@@ -203,6 +204,35 @@ impl ProcessExit {
 /// system's record has relative to no session.
 const PROCESS_EXIT_LINE: &str = "[system] Process exit reported by the system: ";
 
+/// Starts the line of a panic, followed by its thread ([`PanickedThread`]).
+const PANIC_LINE: &str = "PANIC in thread ";
+/// Starts the line saying that the app survived the panics of the thread named
+/// after it.
+const PANIC_SURVIVED_LINE: &str = "The app survived the panic in thread ";
+
+/// A thread that panicked, as its lines name it: `name (ThreadId(1))`, as
+/// threads can share a name. Kept in the thread's local storage, which is
+/// dropped when the thread ends but not when the panic aborts the process, so
+/// dropping it records that the app survived.
+///
+/// Such a drop must not wait for another thread, as Windows holds its loader
+/// lock meanwhile (<https://doc.rust-lang.org/std/thread/struct.LocalKey.html>),
+/// and a logger's own thread-local storage can be gone. So the line goes to
+/// the writer alone, as the panic's did.
+struct PanickedThread(String);
+
+impl Drop for PanickedThread {
+    fn drop(&mut self) {
+        send_to_writer(Message::Line(format!("{PANIC_SURVIVED_LINE}{}", self.0)));
+    }
+}
+
+thread_local! {
+    static PANICKED: OnceCell<PanickedThread> = const { OnceCell::new() };
+    /// The app ends with this thread, however it ends ([`persist_to`]).
+    static UI_THREAD: Cell<bool> = const { Cell::new(false) };
+}
+
 /// Keeps this session's events in `directory` from now on, and reads what the
 /// previous session left there ([`previous_session`]), with `previous_exit`,
 /// the system's record of the app's last process, where the platform keeps
@@ -210,8 +240,15 @@ const PROCESS_EXIT_LINE: &str = "[system] Process exit reported by the system: "
 /// any I/O failure do nothing.
 ///
 /// Also installs a panic hook that writes the panic to the file and flushes it
-/// before the previous hook runs.
+/// before the previous hook runs. A thread that ends after its panic without
+/// ending the app adds a line saying so. Call this on the UI thread, whose
+/// panic always counts as the end of the app: android-activity 0.6.1 catches
+/// it, closes the activity and lets the thread return (`rust_glue_entry` in
+/// its `native_activity/glue.rs`), and the process can live on without a window.
 pub fn persist_to(directory: &Path, previous_exit: Option<ProcessExit>) {
+    // Before the return below: on Android a second activity of the process has
+    // a UI thread of its own.
+    UI_THREAD.set(true);
     if WRITER.get().is_some() || fs::create_dir_all(directory).is_err() {
         return;
     }
@@ -260,10 +297,14 @@ pub fn persist_to(directory: &Path, previous_exit: Option<ProcessExit>) {
         // Not through `record`: the panic may have happened while this thread
         // held the report's lock.
         let thread = std::thread::current();
-        send_to_writer(Message::Line(format!(
-            "PANIC in thread {}: {info}",
-            thread.name().unwrap_or("unnamed")
-        )));
+        let name = thread.name().unwrap_or("unnamed");
+        let label = format!("{name} ({:?})", thread.id());
+        send_to_writer(Message::Line(format!("{PANIC_LINE}{label}: {info}")));
+        if !UI_THREAD.get() {
+            let _ = PANICKED.try_with(|panicked| {
+                panicked.get_or_init(|| PanickedThread(label));
+            });
+        }
         send_to_writer(Message::Line(logging::bounded(format!(
             "panic backtrace: {}",
             std::backtrace::Backtrace::force_capture()
@@ -420,9 +461,10 @@ impl PreviousSession {
     fn from_log(raw: &str) -> Self {
         // A crash can cut the last line short; only lines with their newline count.
         let complete = raw.rfind('\n').map_or("", |end| &raw[..=end]);
+        // A thread that panicked earlier can end after the clean exit.
         let ended_normally = complete
             .lines()
-            .next_back()
+            .rfind(|line| !recorded(line).starts_with(PANIC_SURVIVED_LINE))
             .is_some_and(|line| line.ends_with(CLEAN_EXIT_LINE));
         Self {
             text: complete.to_owned(),
@@ -456,9 +498,32 @@ impl PreviousSession {
         Some((reason, fields))
     }
 
+    /// The last line of a panic the app `survived`, or of one it did not.
+    fn last_panic(&self, survived: bool) -> Option<(usize, &str)> {
+        let lines: Vec<&str> = self.text.lines().map(recorded).collect();
+        // From the end, as the line of a thread stands for its panics before it.
+        let mut survivors = Vec::new();
+        for (index, line) in lines.into_iter().enumerate().rev() {
+            if let Some(thread) = line.strip_prefix(PANIC_SURVIVED_LINE) {
+                survivors.push(thread);
+            } else if let Some(panic) = line.strip_prefix(PANIC_LINE) {
+                let of_survivor = survivors.iter().any(|thread| {
+                    panic
+                        .strip_prefix(thread)
+                        .is_some_and(|rest| rest.starts_with(':'))
+                });
+                if of_survivor == survived {
+                    return Some((index, line));
+                }
+            }
+        }
+        None
+    }
+
     /// Whether the session's end is worth telling the user about: a GPU
-    /// device loss, a panic, or an export that never finished. A session
-    /// merely closed by the system in the background is not.
+    /// device loss, a panic that ended the app, or an export that never
+    /// finished. A session merely closed by the system in the background is
+    /// not, nor is a panic the app survived, which only ended a job.
     pub fn is_noteworthy(&self) -> bool {
         !self.ended_normally && !self.text.contains(REPORTED_LINE) && self.cause().is_some()
     }
@@ -467,11 +532,7 @@ impl PreviousSession {
     /// shows nothing out of the ordinary.
     pub fn cause(&self) -> Option<String> {
         let lines: Vec<&str> = self.text.lines().collect();
-        let after = |index: usize| {
-            lines[index]
-                .split_once("] ")
-                .map_or(lines[index], |parts| parts.1)
-        };
+        let after = |index: usize| recorded(lines[index]);
         // A logged error dialog can quote a previous session's events. Only
         // direct records describe this session; quoted failures must not
         // recreate themselves on every launch.
@@ -481,7 +542,7 @@ impl PreviousSession {
         let during = export
             .as_ref()
             .map_or_else(String::new, |step| format!(" while exporting ({step})"));
-        let panic = find("PANIC in thread");
+        let panic = self.last_panic(false).map(|(index, _)| index);
         let device_lost = find("GPU device lost: ");
         // wgpu panics in any wait on a device that was lost, so a loss before
         // the panic is the cause and the panic only its symptom.
@@ -560,6 +621,14 @@ impl PreviousSession {
     }
 }
 
+/// A line of the log without the time it was recorded at, which the lines of a
+/// panic do not have.
+fn recorded(line: &str) -> &str {
+    line.strip_prefix('[')
+        .and_then(|line| line.split_once("] "))
+        .map_or(line, |parts| parts.1)
+}
+
 /// The session before this one, if [`persist_to`] found one.
 pub fn previous_session() -> Option<&'static PreviousSession> {
     PREVIOUS.get().filter(|previous| !previous.text.is_empty())
@@ -597,6 +666,9 @@ fn build_previous_report(directory: &Path) -> Option<String> {
             .to_owned(),
     });
     let _ = writeln!(output, "cause: {cause}");
+    if let Some((_, panic)) = session.last_panic(true) {
+        let _ = writeln!(output, "panic the app survived: {panic}");
+    }
     // Steps repeat once per tile and stage; only the last ones say where it ended.
     let (steps, events): (Vec<&str>, Vec<&str>) = session
         .text

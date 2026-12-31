@@ -2,6 +2,7 @@ use super::*;
 use crate::pipeline::{BinnedClipping, LensShadingMap, PixelLayout, TONE_GUIDE_CELL_SIZE};
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 use wgpu::util::DeviceExt;
 
@@ -1489,14 +1490,17 @@ pub(super) fn compile_compute_pipeline(
     ));
     calibraw_core::diagnostics::flush();
     let started = Instant::now();
-    let pipeline = device.create_compute_pipeline(&descriptor);
+    // Unwind safety: a panic goes on below, once it is recorded as a return.
+    let pipeline = catch_unwind(AssertUnwindSafe(|| {
+        device.create_compute_pipeline(&descriptor)
+    }));
     // Returning does not establish successful validation: the caller's error
     // scope owns that result. A native crash has no matching return record.
     calibraw_core::diagnostics::record(format!(
         "GPU program compilation returned #{id} in {:.3}s",
         started.elapsed().as_secs_f64()
     ));
-    pipeline
+    pipeline.unwrap_or_else(|panic| resume_unwind(panic))
 }
 
 /// Copies the whole of `source` into `destination`, a texture of the same
