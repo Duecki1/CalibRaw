@@ -521,7 +521,7 @@ impl CalibRawApp {
                 shortcut_feedback: None,
                 settings_dialog: None,
                 label_name_drafts: Default::default(),
-                numeric_keyboard: false,
+                soft_keyboard: Default::default(),
                 review_feedback: None,
                 performance_stats: Default::default(),
                 panel_widths: performance.panel_widths,

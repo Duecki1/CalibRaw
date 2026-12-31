@@ -28,6 +28,7 @@ pub(crate) mod sheet_reveal;
 pub(crate) mod side_panel;
 pub(crate) mod sidebar;
 pub(crate) mod snapshots;
+pub(crate) mod soft_keyboard;
 pub(crate) mod swipe;
 pub(crate) mod tab_transition;
 pub(crate) mod theme;

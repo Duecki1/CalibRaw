@@ -140,8 +140,8 @@ impl CalibRawApp {
     }
 
     /// Picker and publish results, the back button, the Touch & hold delay,
-    /// system-bar safe areas, the soft keyboard's height, which dialogs stay
-    /// above, and its layout.
+    /// system-bar safe areas, and the soft keyboard's height, which dialogs
+    /// stay above.
     fn handle_android_platform_events(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.poll_android_picker(frame);
         self.poll_android_export_publish();
@@ -189,13 +189,6 @@ impl CalibRawApp {
             moduwu_design::set_long_press_duration(ui.ctx(), self.platform.long_press_duration());
         }
 
-        let numeric_keyboard = moduwu_design::numeric_keyboard_requested(ui.ctx());
-        if numeric_keyboard != self.ui.numeric_keyboard {
-            self.ui.numeric_keyboard = numeric_keyboard;
-            if let Err(error) = self.platform.set_numeric_keyboard(numeric_keyboard) {
-                log::warn!("{error}");
-            }
-        }
         let pixels_per_point = ui.ctx().pixels_per_point();
         let [left, top, right, bottom] = self.platform.system_bar_insets_points(pixels_per_point);
         // egui's content rect does not shrink for Android's system bars, so menus and
@@ -236,6 +229,16 @@ impl CalibRawApp {
                 .show_separator_line(false)
                 .exact_size(right)
                 .show(ui, |_| {});
+        }
+    }
+
+    /// Shows the soft keyboard for the text field that has the focus.
+    fn sync_soft_keyboard(&mut self, ctx: &egui::Context) {
+        let covered = self.platform.keyboard_inset_points(ctx.pixels_per_point());
+        if let Some(keyboard) = self.ui.soft_keyboard.end_frame(ctx, covered) {
+            if let Err(error) = self.platform.set_soft_keyboard(keyboard) {
+                log::warn!("{error}");
+            }
         }
     }
 
@@ -804,6 +807,10 @@ impl eframe::App for CalibRawApp {
             self.sync_task_service(ui.ctx(), shown_progress);
         }
         self.copy_to_system_clipboard(ui.ctx());
+        // Before Tab moves the focus from the field that asked for a keyboard.
+        if caps.is_mobile() {
+            self.sync_soft_keyboard(ui.ctx());
+        }
         crate::ui::keyboard_focus::end_frame(ui.ctx());
         // The only place the system back-press routing is published: after
         // every view and handler has run, so it reflects this frame's state.

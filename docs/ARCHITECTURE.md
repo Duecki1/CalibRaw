@@ -324,6 +324,8 @@ change that establishes a boundary, not in advance.
   persistence and background work. `ui/keyboard_focus.rs` owns where the
   keyboard is: where Tab and the arrows move the focus, the screen regions
   Tab moves between, the key surfaces, and the `KeyFocus` the shortcuts read.
+  `ui/soft_keyboard.rs` owns Android's on-screen keyboard: which layout shows
+  for the focused field, and keeping that field in view above it.
 - `services/` — presentation-independent workflows (no egui/eframe): edit
   replay, and the AI denoise of photos not open in Develop (exports,
   merges). Progress is reported through callbacks and failures through
@@ -902,7 +904,9 @@ production `ShaderManager` composes.
     shows the Keyboard settings, and its layout for shortcut labels) and the
     system clipboard that text fields copy and paste through, as egui-winit
     keeps egui's clipboard inside the app there (`app/text_clipboard.rs`),
-    and the game controller input the `vendor/winit` patch hands over;
+    the game controller input the `vendor/winit` patch hands over, and the
+    on-screen keyboard (`set_soft_keyboard`), which Java's `SoftKeyboard`
+    shows for an input view of its own; `vendor/winit` leaves it alone;
     `platform/desktop/` holds the
     window entry point, the Flatpak portal, Discord IPC, on macOS the menu
     bar (`macos_menu`, whose Settings… reaches the app through

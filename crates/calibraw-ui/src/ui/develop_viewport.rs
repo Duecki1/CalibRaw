@@ -8,6 +8,7 @@ use crate::ui::photo_flight;
 use crate::ui::preview::PhotoArea;
 use crate::ui::sheet_reveal::Revealed;
 use crate::ui::sidebar::{ContextBar, Sidebar};
+use crate::ui::soft_keyboard::{above_keyboard, FIELD_ROOM};
 use crate::ui::top_bar::TopBar;
 use eframe::egui::{self, Color32, ColorImage, Rect, Sense, TextureHandle, TextureOptions, Ui};
 use moduwu_design::ScreenLayout;
@@ -23,6 +24,8 @@ const MIN_PHOTO_HEIGHT: f32 = 160.0;
 /// leave the photo room. Every tab's sheet reaches at least as high as that
 /// one.
 const AUTO_ROWS: f32 = 3.0;
+/// Space around the tools beside the photo on a sideways screen.
+const TOOLS_MARGIN: f32 = 8.0;
 /// Height of a one-line slider row on touch layouts.
 const SLIDER_ROW_HEIGHT: f32 = 48.0;
 /// The largest share of the screen height Edit's automatic height takes.
@@ -184,6 +187,19 @@ impl SheetHeights {
         }
     }
 
+    /// These heights with a keyboard under the sheet: open, it shows a field
+    /// and the space around it at least, as far as the `room` above the bars
+    /// goes, and the photo gets what is left.
+    fn with_field_room(self, room: f32) -> Self {
+        let least = (self.collapsed + FIELD_ROOM).min(room).max(self.collapsed);
+        Self {
+            min_open: self.min_open.max(least),
+            auto: self.auto.max(least),
+            max: self.max.max(least),
+            ..self
+        }
+    }
+
     /// The height of a sheet open at `size`.
     fn open(self, size: SheetSize) -> f32 {
         match size {
@@ -243,8 +259,9 @@ impl SheetHeights {
 
 /// The sheet and the photo on their way to where they rest. Both are reaches,
 /// measured from the bottom of the Develop area rather than from the bars,
-/// which change height with the tool: the sheet's top moves on from where it
-/// is when a tool brings or drops its tabs.
+/// which change height with the tool, or from an on-screen keyboard: the
+/// sheet's top moves on from where it is when a tool brings or drops its tabs
+/// and when the keyboard opens or closes.
 #[derive(Clone, Copy)]
 struct SheetMotion {
     sheet: Spring,
@@ -374,13 +391,10 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         return;
     }
     let context = ui.ctx().clone();
-    let mut canvas = ui.available_rect_before_wrap();
+    let screen = ui.available_rect_before_wrap();
     // The bars and the sheet rise above an on-screen keyboard.
-    canvas.max.y = canvas
-        .max
-        .y
-        .min(moduwu_design::unobscured_content_rect(&context).bottom())
-        .max(canvas.min.y);
+    let canvas = above_keyboard(&context, screen);
+    let covered = screen.bottom() - canvas.bottom();
     let top = Rect::from_min_size(
         canvas.min,
         egui::vec2(canvas.width(), portrait_top_bar_height(&context)),
@@ -399,11 +413,14 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
             revealed,
         )
     };
-    let heights = sheet_heights(
+    let mut heights = sheet_heights(
         bars_height,
         SheetTop::of(&context, app, bar),
         crate::ui::sheet_reveal::measured(&context),
     );
+    if covered > 0.0 {
+        heights = heights.with_field_room(canvas.bottom() - bars_height - top.bottom());
+    }
     let whole_photo = app.ui.sidebar_tab.fits_whole_photo();
     let photo_heights = if whole_photo {
         heights
@@ -429,10 +446,12 @@ pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         &context,
         sheet_motion_id(),
         app.ui.sidebar_tab,
-        reaches,
+        reaches.map(|reach| reach + covered),
         dragged.is_some(),
     );
-    let (reach, photo_reach) = (motion.sheet.value(), motion.photo.value());
+    // A keyboard that just opened may cover more than they reached.
+    let [reach, photo_reach] =
+        [motion.sheet, motion.photo].map(|reach| (reach.value() - covered).max(0.0));
     // The sheet keeps its handle above the bars: under a folded one the tabs
     // slide out from behind the tools as it rises to make room for them.
     let bars_shown = bars_height
@@ -696,7 +715,8 @@ pub(crate) fn transparency(app: &CalibRawApp) -> bool {
 /// [`moduwu_design::ScrollFade::show_faded`] for the sheet's controls over
 /// its see-through top: their lower edge fades into the colour behind them
 /// as usual, but controls scrolled up are cut off at the top, where a fade in
-/// the panel colour would cover what shows through.
+/// the panel colour would cover what shows through. It brings the focused
+/// control into view when asked to, as Moduwu's faded areas do.
 pub(crate) fn show_without_top_fade<R>(
     area: egui::ScrollArea,
     ui: &mut Ui,
@@ -707,6 +727,7 @@ pub(crate) fn show_without_top_fade<R>(
     let mut slot = None;
     let output = area.show(ui, |ui| {
         let inner = add_contents(ui);
+        scroll_to_requested_focus(ui);
         let painter = ui.painter().clone();
         slot = Some((
             painter.add(egui::Shape::Noop),
@@ -728,6 +749,23 @@ pub(crate) fn show_without_top_fade<R>(
         }
     }
     output
+}
+
+/// Scrolls the focused control into view if
+/// [`moduwu_design::request_scroll_into_view`] asked for it and `ui`, the
+/// content of a scroll area that has not ended yet, holds it.
+fn scroll_to_requested_focus(ui: &Ui) {
+    let Some(focused) = ui.memory(|memory| memory.focused()) else {
+        return;
+    };
+    let rect = ui.ctx().viewport(|viewport| {
+        let widget = viewport.this_pass.widgets.get(focused)?;
+        (widget.layer_id == ui.layer_id()).then_some(widget.rect)
+    });
+    if let Some(rect) = rect.filter(|rect| ui.min_rect().contains_rect(*rect)) {
+        let clear_of_fades = rect.expand(moduwu_design::SCROLL_FADE_REACH);
+        moduwu_design::scroll_into_view_on_draw(ui, focused, clear_of_fades);
+    }
 }
 
 /// A column of white texels whose alpha eases from [`SHEET_TOP_OPACITY`] to
@@ -1075,7 +1113,7 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     );
     show_top_controls(&context, top, TopBackground::Solid, app, frame);
     let rail_width = Sidebar::ANDROID_LANDSCAPE_TOOL_RAIL_WIDTH;
-    let rail = Rect::from_min_max(
+    let mut rail = Rect::from_min_max(
         egui::pos2(canvas.right() - rail_width, top.bottom()),
         canvas.max,
     );
@@ -1086,10 +1124,21 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
     } else {
         0.0
     };
-    let tools = Rect::from_min_max(
+    let mut tools = Rect::from_min_max(
         egui::pos2(rail.left() - tools_width, top.bottom()),
         rail.left_bottom(),
     );
+    // An on-screen keyboard leaves a low screen too little for a field below
+    // the panel's header: the tools and their rail then rise over the top bar.
+    let keyboard_open = above_keyboard(&context, canvas) != canvas;
+    let header_and_field = crate::ui::layout::panel_header_height(&context) + FIELD_ROOM;
+    let over_top_bar = keyboard_open
+        && app.develop_ui.sidebar_open
+        && above_keyboard(&context, tools).height() < header_and_field + 2.0 * TOOLS_MARGIN;
+    if over_top_bar {
+        rail.min.y = canvas.top();
+        tools.min.y = canvas.top();
+    }
     egui::Area::new(egui::Id::new("landscape-overlay-tool-rail"))
         .order(egui::Order::Middle)
         .fixed_pos(rail.min)
@@ -1125,15 +1174,27 @@ fn show_landscape(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
                 ui.set_min_size(tools.size());
                 ui.set_max_size(tools.size());
                 ui.set_clip_rect(tools);
-                ui.painter()
-                    .rect_filled(tools, 0.0, ui.visuals().panel_fill.gamma_multiply(0.97));
-                let mut body = tools.shrink(8.0);
+                let opacity = if over_top_bar { 1.0 } else { 0.97 };
+                ui.painter().rect_filled(
+                    tools,
+                    0.0,
+                    ui.visuals().panel_fill.gamma_multiply(opacity),
+                );
+                let tools = above_keyboard(ui.ctx(), tools);
+                ui.set_clip_rect(tools);
+                let mut body = tools.shrink(TOOLS_MARGIN);
                 // The side sheet starts with the mask selector, which spans
                 // its width as it does the sheet's.
                 if let Some(bar @ ContextBar::MaskSelector) = ContextBar::of(app) {
+                    let mut height = bar.height(ui.ctx(), app);
+                    // Without height rather than left out, as the ids of the
+                    // fields below must not change.
+                    if keyboard_open && body.height() - height < header_and_field {
+                        height = 0.0;
+                    }
                     let rect = Rect::from_x_y_ranges(
                         tools.x_range(),
-                        body.top()..=(body.top() + bar.height(ui.ctx(), app)).min(body.bottom()),
+                        body.top()..=(body.top() + height).min(body.bottom()),
                     );
                     let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                     bar_ui.set_clip_rect(rect);

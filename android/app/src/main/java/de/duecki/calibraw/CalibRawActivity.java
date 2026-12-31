@@ -19,10 +19,8 @@ import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.ViewConfiguration;
-import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.Toast;
 import android.util.Log;
 import android.window.OnBackInvokedDispatcher;
@@ -79,9 +77,7 @@ public final class CalibRawActivity extends NativeActivity {
     private TaskNotificationController taskNotificationController;
     // Created on first use; UI thread only.
     private HardwareKeyboard hardwareKeyboard;
-    private NumericInputView numericInputView;
-    // The view that had input focus before the number layout took it.
-    private View focusBeforeNumericInput;
+    private SoftKeyboard softKeyboard;
     // Full screen hides the system bars. UI thread only.
     private boolean systemBarsHidden;
     // Whether this process was started by GpuLossRestartActivity. Kept for the
@@ -211,6 +207,7 @@ public final class CalibRawActivity extends NativeActivity {
                 CalibRawActivity::nativeOnExportPublished,
                 CalibRawActivity::nativeOnExportFolderPicked);
 
+        softKeyboard = new SoftKeyboard(this);
         configureSystemBarsAndInsets();
         scavengeTemporaryFilesAsync();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -401,7 +398,7 @@ public final class CalibRawActivity extends NativeActivity {
         });
     }
 
-    @SuppressWarnings("deprecation") // Required on API 30–34; API 35+ is always edge-to-edge.
+    @SuppressWarnings("deprecation") // Required below API 35, which is always edge-to-edge.
     private void configureSystemBarsAndInsets() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
@@ -422,6 +419,17 @@ public final class CalibRawActivity extends NativeActivity {
             decorView.requestApplyInsets();
         } else {
             nativeOnSystemInsetsChanged(0, 0, 0, 0);
+            // Before API 30 an ADJUST_RESIZE window, which NativeActivity's is, gets the keyboard as
+            // part of the system window insets; what the system bars never take is the keyboard's.
+            // Source: androidx.core WindowInsetsCompat.Impl20.getInsetsForType, Type.IME.
+            View decorView = getWindow().getDecorView();
+            decorView.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+                int bottom = windowInsets.getSystemWindowInsetBottom();
+                nativeOnKeyboardInsetChanged(
+                        bottom > windowInsets.getStableInsetBottom() ? bottom : 0);
+                return view.onApplyWindowInsets(windowInsets);
+            });
+            decorView.requestApplyInsets();
         }
     }
 
@@ -491,35 +499,10 @@ public final class CalibRawActivity extends NativeActivity {
         }
     }
 
-    // Shows the soft keyboard's number layout while the UI edits a number. Showing and hiding the
-    // keyboard stays with winit; this only moves input focus between NativeActivity's view, which
-    // gets the text layout, and NumericInputView.
-    public void setNumericKeyboard(int numericFlag) {
-        final boolean numeric = numericFlag != 0;
-        runOnUiThread(() -> {
-            InputMethodManager inputMethods = getSystemService(InputMethodManager.class);
-            if (numeric) {
-                if (numericInputView == null) {
-                    numericInputView = new NumericInputView(this);
-                    addContentView(numericInputView, new ViewGroup.LayoutParams(1, 1));
-                }
-                if (numericInputView.hasFocus()) {
-                    return;
-                }
-                focusBeforeNumericInput = getWindow().getCurrentFocus();
-                numericInputView.requestFocus();
-                inputMethods.restartInput(numericInputView);
-                inputMethods.showSoftInput(numericInputView, 0);
-            } else if (numericInputView != null && numericInputView.hasFocus()) {
-                View previous = focusBeforeNumericInput;
-                focusBeforeNumericInput = null;
-                if (previous != null && previous.requestFocus()) {
-                    inputMethods.restartInput(previous);
-                } else {
-                    numericInputView.clearFocus();
-                }
-            }
-        });
+    // Shows the soft keyboard with one of SoftKeyboard's layouts, or hides it. Called from the Rust
+    // thread, which may run before onCreate has made softKeyboard; the posted call runs after it.
+    public void setSoftKeyboard(int layout) {
+        runOnUiThread(() -> softKeyboard.show(layout));
     }
 
     @SuppressWarnings("deprecation")
