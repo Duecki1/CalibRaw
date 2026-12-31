@@ -503,8 +503,22 @@ impl LoadedRaw {
             .min(self.wb_coeffs[2])
             .max(1e-4);
         let neutral_white_cap = clip_level * min_wb;
-        let to_srgb = |cam_balanced: [f32; 3]| -> [f32; 3] {
-            let rec2020 = crate::matrix::transform(cam_to_working, cam_balanced);
+        let shading_at = |ox: usize, oy: usize| -> [f32; 3] {
+            let Some(map) = self.lens_shading.as_ref() else {
+                return [1.0; 3];
+            };
+            let u = (ox as f32 + 0.5) / out_w as f32;
+            let v = (oy as f32 + 0.5) / out_h as f32;
+            map.sample_rgb(u, v)
+        };
+        let to_srgb = |cam_balanced: [f32; 3], ox: usize, oy: usize| -> [f32; 3] {
+            let shading = shading_at(ox, oy);
+            let shaded = [
+                cam_balanced[0] * shading[0],
+                cam_balanced[1] * shading[1],
+                cam_balanced[2] * shading[2],
+            ];
+            let rec2020 = crate::matrix::transform(cam_to_working, shaded);
             let srgb = crate::color_math::rec2020_to_linear_srgb(rec2020);
             [srgb[0].max(0.0), srgb[1].max(0.0), srgb[2].max(0.0)]
         };
@@ -558,7 +572,7 @@ impl LoadedRaw {
                         (sums[1] * inv) as f32,
                         (sums[2] * inv) as f32,
                     ];
-                    grid.push(to_srgb(cam_balanced));
+                    grid.push(to_srgb(cam_balanced, ox, oy));
                 }
             }
         };
@@ -672,7 +686,7 @@ impl LoadedRaw {
                     (sums[1] * inv) as f32,
                     (sums[2] * inv) as f32,
                 ];
-                grid.push(to_srgb(cam_balanced));
+                grid.push(to_srgb(cam_balanced, ox, oy));
             }
         }
         Some(grid)
