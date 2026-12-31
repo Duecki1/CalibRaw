@@ -456,11 +456,10 @@ fn decide_and_build(
     let is_mixed = mixed_p90 >= MIXED_P90_DEG && mixed_p90 >= MIXED_SNR * mean_sigma;
 
     if is_mixed {
-        let g2 = global_shift_deg * global_shift_deg;
-        let g_shrink = g2 / (g2 + GLOBAL_JS_C * mean_sigma * mean_sigma + 1e-6);
+        let g_shrink = js_shrink(global_shift_deg, mean_sigma, GLOBAL_JS_C);
         let g_applied = [global_u * g_shrink, global_v * g_shrink];
         let white_balance = if uv_to_repro_deg(g_applied[0], g_applied[1]) >= 0.5 {
-            raw.white_balance_from_as_shot_srgb_illuminant(g_applied)
+            shrunk_global_white_balance(raw, [global_u, global_v], g_shrink, mean_sigma)
                 .unwrap_or(WhiteBalance::AsShot)
         } else {
             WhiteBalance::AsShot
@@ -469,8 +468,7 @@ fn decide_and_build(
         let mut shrunk_resid = Vec::with_capacity(n);
         for i in 0..n {
             let sig = (pred_sigma[i] * SIGMA_SCALE).max(0.25);
-            let loc_sig2 = resid_deg[i] * resid_deg[i];
-            let shrink = loc_sig2 / (loc_sig2 + LOCAL_JS_C * sig * sig + 1e-6);
+            let shrink = js_shrink(resid_deg[i], sig, LOCAL_JS_C);
             shrunk_resid.push([
                 (u_plane[i] - global_u) * shrink,
                 (v_plane[i] - global_v) * shrink,
@@ -514,10 +512,9 @@ fn decide_and_build(
         };
     }
 
-    let g2 = global_shift_deg * global_shift_deg;
-    let g_shrink = g2 / (g2 + GLOBAL_JS_C * mean_sigma * mean_sigma + 1e-6);
-    let g_applied = [global_u * g_shrink, global_v * g_shrink];
-    let white_balance = raw.white_balance_from_as_shot_srgb_illuminant(g_applied);
+    let g_shrink = js_shrink(global_shift_deg, mean_sigma, GLOBAL_JS_C);
+    let white_balance =
+        shrunk_global_white_balance(raw, [global_u, global_v], g_shrink, mean_sigma);
     let mode = if white_balance.is_some() {
         AutoWbMode::Global
     } else {
@@ -531,6 +528,92 @@ fn decide_and_build(
         mean_sigma_deg: mean_sigma,
         mixed_p90_deg: mixed_p90,
     }
+}
+
+/// Empirical-Bayes James-Stein shrinkage factor `s^2 / (s^2 + c * sigma^2)`.
+fn js_shrink(signal_deg: f32, sigma_deg: f32, c: f32) -> f32 {
+    let s2 = signal_deg * signal_deg;
+    s2 / (s2 + c * sigma_deg * sigma_deg + 1e-6)
+}
+
+/// Converts the raw global illuminant prediction `raw_uv` to a camera
+/// [`WhiteBalance`], applying James-Stein shrinkage both radially (`g_shrink`)
+/// and conservatively along the perpendicular tint axis.
+///
+/// A large temperature shift (e.g. 10° in blue shade) produces a high radial
+/// shrinkage factor, which would otherwise drag along a small sub-sigma tint
+/// component (`1–2° < sigma`) at near-full strength and introduce a spurious
+/// green cast. Measuring the exact reproduction angle of the unshrunk tint
+/// shift at `target_k` and damping it against the full 2D `mean_sigma`
+/// (`GLOBAL_JS_C * mean_sigma^2`, ~2x more conservative than isotropic 1D
+/// variance) suppresses noisy tint drifts and avoids chord-curvature tint bias
+/// on large warm/cool shifts, while preserving strong fluorescent green or
+/// magenta casts.
+fn shrunk_global_white_balance(
+    raw: &LoadedRaw,
+    raw_uv: [f32; 2],
+    g_shrink: f32,
+    mean_sigma: f32,
+) -> Option<WhiteBalance> {
+    let g_applied = [raw_uv[0] * g_shrink, raw_uv[1] * g_shrink];
+    let wb = raw.white_balance_from_as_shot_srgb_illuminant(g_applied)?;
+    let WhiteBalance::Custom {
+        kelvin: target_k,
+        tint: shrunk_t,
+        ..
+    } = wb
+    else {
+        return Some(wb);
+    };
+    let Some((_, base_t)) = raw.as_shot_white_balance() else {
+        return Some(wb);
+    };
+    let raw_t = match raw.white_balance_from_as_shot_srgb_illuminant(raw_uv) {
+        Some(WhiteBalance::Custom { tint, .. }) => tint,
+        _ => base_t + (shrunk_t - base_t) / g_shrink.max(1e-3),
+    };
+    let Some(tint_deg) = tint_shift_repro_deg(raw, target_k, base_t, raw_t) else {
+        return Some(wb);
+    };
+    let t_shrink = js_shrink(tint_deg, mean_sigma, GLOBAL_JS_C);
+    let final_t = base_t + (raw_t - base_t) * t_shrink.min(g_shrink);
+    raw.custom_white_balance(target_k, final_t).or(Some(wb))
+}
+
+/// Exact reproduction angular difference (in degrees, linear sRGB) between
+/// `(kelvin, base_t)` and `(kelvin, target_t)` under `raw`'s camera model.
+fn tint_shift_repro_deg(raw: &LoadedRaw, kelvin: f32, base_t: f32, target_t: f32) -> Option<f32> {
+    let base_offsets = raw.white_balance_offsets_from_temperature_tint(kelvin, base_t)?;
+    let target_offsets = raw.white_balance_offsets_from_temperature_tint(kelvin, target_t)?;
+    let (wb_base, cam_to_working, _) =
+        raw.adjusted_white_balance_and_camera_transform(base_offsets.0, base_offsets.1);
+    let (wb_target, _, _) =
+        raw.adjusted_white_balance_and_camera_transform(target_offsets.0, target_offsets.1);
+    let green = |wb: [f32; 4]| {
+        if raw.noise_profile.green2_present {
+            0.5 * (wb[1] + wb[3])
+        } else {
+            wb[1]
+        }
+    };
+    let [rb, gb, bb] = [wb_base[0], green(wb_base), wb_base[2]];
+    let [rt, gt, bt] = [wb_target[0], green(wb_target), wb_target[2]];
+    if [rb, gb, bb, rt, gt, bt]
+        .iter()
+        .any(|&v| !v.is_finite() || v <= 1e-6)
+    {
+        return None;
+    }
+    let m: [[f32; 3]; 3] = cam_to_working.map(|row| [row[0], row[1], row[2]]);
+    let rec2020 = calibraw_core::matrix::transform(m, [rb / rt, gb / gt, bb / bt]);
+    let srgb = calibraw_core::color_math::rec2020_to_linear_srgb(rec2020);
+    if srgb.iter().any(|&v| !v.is_finite() || v <= 1e-6) {
+        return None;
+    }
+    Some(uv_to_repro_deg(
+        (srgb[0] / srgb[1]).ln(),
+        (srgb[2] / srgb[1]).ln(),
+    ))
 }
 
 /// Box-averages a `[width × height]` residual `(u, v)` field into a smooth
