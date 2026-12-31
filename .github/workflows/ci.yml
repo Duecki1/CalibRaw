@@ -60,7 +60,7 @@ jobs:
           components: clippy, rustfmt
 
       - name: Cache Rust build
-        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        uses: Swatinem/rust-cache@40880b8e0c0c94957362ab1608d2c2b424e2f026 # v2
 
       - name: Check dependency licenses
         uses: EmbarkStudios/cargo-deny-action@17aeb3c839e42274e2b8adf721c8c65edfdc74dd # v2.1.3
