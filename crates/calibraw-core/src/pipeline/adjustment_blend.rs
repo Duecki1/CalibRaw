@@ -3,8 +3,8 @@
 //! fade; switches and choices keep the newer edit's value.
 use super::{
     AdjustmentGroupSet, Calibration, ColorGradeWheel, ColorGrading, ExposureParams, LoadedRaw,
-    PointColor, PointColorRange, PointColors, PointCurve, PrimaryCalibration, WhiteBalance,
-    MAX_POINT_CURVE_POINTS,
+    ParametricCurve, PointColor, PointColorRange, PointColors, PointCurve, PrimaryCalibration,
+    WhiteBalance, MAX_POINT_CURVE_POINTS,
 };
 
 impl ExposureParams {
@@ -60,6 +60,7 @@ impl ExposureParams {
             vibrance,
             treatment: _,
             brightness,
+            parametric_curve,
             tone_curve,
             tone_curve_response: _,
             tone_curve_red,
@@ -136,6 +137,7 @@ impl ExposureParams {
             vibrance: vibrance.blend(target.vibrance, amount),
             treatment: target.treatment,
             brightness: brightness.blend(target.brightness, amount),
+            parametric_curve: parametric_curve.blend(target.parametric_curve, amount),
             tone_curve: tone_curve.blend(target.tone_curve, amount),
             tone_curve_response: target.tone_curve_response,
             tone_curve_red: tone_curve_red.blend(target.tone_curve_red, amount),
@@ -241,6 +243,30 @@ impl Blend for f32 {
 impl<const N: usize> Blend for [f32; N] {
     fn blend(self, target: Self, amount: f32) -> Self {
         std::array::from_fn(|index| self[index].blend(target[index], amount))
+    }
+}
+
+impl Blend for ParametricCurve {
+    /// The splits of a curve at rest shape nothing, so on the way from or to
+    /// one the other's hold.
+    fn blend(self, target: Self, amount: f32) -> Self {
+        if amount <= 0.0 {
+            return self;
+        }
+        if amount >= 1.0 {
+            return target;
+        }
+        let splits = if self.is_identity() {
+            target.splits
+        } else if target.is_identity() {
+            self.splits
+        } else {
+            self.splits.blend(target.splits, amount)
+        };
+        Self {
+            amounts: self.amounts.blend(target.amounts, amount),
+            splits,
+        }
     }
 }
 

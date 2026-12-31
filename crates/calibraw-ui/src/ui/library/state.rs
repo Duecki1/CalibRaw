@@ -2,11 +2,13 @@ use super::*;
 use crate::i18n::tr;
 
 mod grid_anchor;
+mod hdd_mode;
 mod reviews;
 mod scan;
 mod selection;
 
 pub(super) use grid_anchor::{GridAnchor, GridPass};
+pub(crate) use hdd_mode::HddMode;
 pub(crate) use reviews::ReviewSave;
 pub(super) use reviews::ReviewWriter;
 pub(super) use selection::LibrarySelection;
@@ -17,6 +19,8 @@ pub(crate) struct LibraryPreferences {
     /// The manual worker limit, used while `automatic_thumbnail_workers` is off.
     pub(crate) thumbnail_workers: usize,
     pub(crate) automatic_thumbnail_workers: bool,
+    /// Folder storage only.
+    pub(crate) hdd_mode: HddMode,
     pub(crate) view: LibraryView,
     pub(crate) sort_order: LibrarySortOrder,
     pub(crate) stack_raw_companions: bool,
@@ -58,6 +62,7 @@ impl LibraryState {
         preferences: LibraryPreferences,
         folder_sidebar_open: bool,
     ) -> Self {
+        preferences.hdd_mode.apply();
         Self::with_preferences(
             preferences,
             None,
@@ -154,6 +159,7 @@ impl LibraryState {
             sort_order,
             stack_raw_companions,
             automatic_thumbnail_workers,
+            hdd_mode,
             ..
         } = preferences;
         let thumbnail_workers = preferences.thumbnail_workers();
@@ -184,6 +190,7 @@ impl LibraryState {
             usage_clock: 0,
             thumbnail_workers,
             automatic_thumbnail_workers,
+            hdd_mode,
             sort_order,
             view,
             search_query: String::new(),
@@ -208,6 +215,7 @@ impl LibraryState {
             delete_confirmation: None,
             permanent_delete_confirmation: None,
             raw_name_dialog: None,
+            select_by_list: None,
             export_dialog: None,
             adjustment_copy_dialog: None,
             adjustment_paste_dialog: None,
@@ -285,9 +293,12 @@ impl LibraryState {
         self.asset_transfer_receiver.is_some()
     }
 
-    pub(crate) fn dismiss_adjustment_dialog(&mut self) -> bool {
+    /// Closes the dialog Android's Back closes before it leaves the
+    /// selection.
+    pub(crate) fn dismiss_selection_dialog(&mut self) -> bool {
         self.adjustment_copy_dialog.take().is_some()
             || self.adjustment_paste_dialog.take().is_some()
+            || self.select_by_list.take().is_some()
             || self.batch_edit_dialog.take().is_some()
     }
 
@@ -295,6 +306,7 @@ impl LibraryState {
         let common = self.delete_confirmation.is_some()
             || self.permanent_delete_confirmation.is_some()
             || self.raw_name_dialog.is_some()
+            || self.select_by_list.is_some()
             || self.export_dialog.is_some()
             || self.asks_about_adjustments()
             || self.ai_mask_refresh_prompt.is_some()

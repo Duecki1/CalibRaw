@@ -3,6 +3,7 @@
 use super::super::files::FileDialog;
 use std::path::{Path, PathBuf};
 
+pub(in crate::platform) use super::hard_drive::is_on_hard_drive;
 pub(in crate::platform) use super::portal::is_flatpak;
 
 fn async_dialog(dialog: FileDialog) -> rfd::AsyncFileDialog {

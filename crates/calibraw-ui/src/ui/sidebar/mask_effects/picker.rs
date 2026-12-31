@@ -321,13 +321,14 @@ fn effect_tile(ui: &mut Ui, tile: &Tile, width: f32) -> egui::Response {
     ui.add_enabled(tile.enabled, icon_tile)
 }
 
-/// The effect's icon: Moduwu's, or a Phosphor glyph for Text, which Moduwu
-/// has no icon for.
+/// The effect's icon: Moduwu's, or a Phosphor glyph for Text and Surface,
+/// which Moduwu has no icon for.
 pub(in crate::ui::sidebar) fn effect_icon(effect: MaskEffect) -> moduwu_design::Glyph<'static> {
     use moduwu_design::Icon;
 
     let icon = match effect {
         MaskEffect::Text => return moduwu_design::Glyph::Text(egui_phosphor::bold::TEXT_T),
+        MaskEffect::Surface => return moduwu_design::Glyph::Text(egui_phosphor::bold::SPHERE),
         MaskEffect::Image => Icon::Image,
         MaskEffect::Adjustment => Icon::Sliders,
         MaskEffect::Blur => Icon::Blur,

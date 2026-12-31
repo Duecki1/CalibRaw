@@ -13,7 +13,9 @@
 use super::*;
 use crate::pipeline::lanczos::ImageResampler;
 use calibraw_core::color_math::{linear_srgb_to_rec2020, srgb_decode};
-use calibraw_core::pipeline::graphics::{text_layout, Coverage, FontId, GraphicImage, TextAlign};
+use calibraw_core::pipeline::graphics::{
+    text_layout, Coverage, FontId, GraphicImage, ImageView, TextAlign,
+};
 use std::ops::{Range, RangeInclusive};
 
 /// The side or corner of the output a watermark is placed against.
@@ -318,7 +320,7 @@ impl WatermarkContent {
         match self {
             Self::Image(image) => WatermarkShape::Image([image.width(), image.height()]),
             Self::Text { text, font, .. } => {
-                WatermarkShape::Text(text_layout(text, font, Self::TEXT_ALIGN).size_em())
+                WatermarkShape::Text(text_layout(text, font, Self::TEXT_ALIGN, 0.0).size_em())
             }
         }
     }
@@ -352,12 +354,12 @@ impl PlacedContent {
             WatermarkContent::Image(image) => {
                 let [width, height] = [width, height].map(|edge| (edge.round() as u32).max(1));
                 Self::Image(Box::new(
-                    ImageResampler::new(image, width, height)
+                    ImageResampler::new(&ImageView::new(image.clone(), None), width, height)
                         .context("prepare the watermark image")?,
                 ))
             }
             WatermarkContent::Text { text, font, color } => {
-                let layout = text_layout(text, font, WatermarkContent::TEXT_ALIGN);
+                let layout = text_layout(text, font, WatermarkContent::TEXT_ALIGN, 0.0);
                 // The font size that makes the block `width` wide; text
                 // without glyphs has no width and draws nothing.
                 let em = width / layout.size_em()[0].max(f32::MIN_POSITIVE);

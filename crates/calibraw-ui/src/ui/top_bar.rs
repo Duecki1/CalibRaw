@@ -1,5 +1,6 @@
 use crate::app::{AppAction, AppTab, CalibRawApp, SaveStatus};
 use crate::i18n::{tr, tr_fmt};
+use crate::pipeline::RenderedImageFormat;
 use crate::ui::capture_format::{CaptureDetail, FIELD_SEPARATOR};
 use crate::ui::components::adjustment_slider::AdjustmentSlider;
 use crate::ui::guide::{anchors, Anchor};
@@ -27,6 +28,8 @@ const TOOLBAR_COMPACT_DEVELOP_REVIEW_WIDTH: f32 = 1440.0;
 const TOOLBAR_COMPACT_COMPARE_WIDTH: f32 = 1000.0;
 /// Narrowest the open photo's name gets before capture fields drop.
 const PHOTO_NAME_MIN_WIDTH: f32 = 120.0;
+/// Space between the format tag's outline and its text.
+const FORMAT_TAG_PADDING: egui::Vec2 = egui::vec2(6.0, 3.0);
 
 const DEVELOP_ZOOM_FIT_POSITION: f32 = 0.18;
 
@@ -50,6 +53,11 @@ fn tabs_width(ui: &Ui, labels: &[&str], minimum: f32) -> f32 {
         .fold(0.0, f32::max);
     let segment = widest + 2.0 * ui.spacing().button_padding.x;
     minimum.max(segment * labels.len() as f32).ceil()
+}
+
+/// What the format tag means: "Editing JPEG".
+fn editing_format(format: RenderedImageFormat) -> String {
+    tr_fmt("Editing {label}", &[("label", &format.label())])
 }
 
 fn develop_zoom_to_slider(zoom: f32) -> f32 {
@@ -380,8 +388,9 @@ impl TopBar {
         }
     }
 
-    /// The Portrait top bar: Back, Undo and Redo, then at the right end ⋯
-    /// and Export. Running tasks and a failed save show between them.
+    /// The Portrait top bar: Back, Undo, Redo and the format of a JPEG or
+    /// PNG, then at the right end ⋯ and Export. Running tasks and a failed
+    /// save show between them.
     pub(crate) fn show_portrait(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
         crate::ui::keyboard_focus::ui_region(ui, crate::ui::keyboard_focus::FocusRegion::TopBar);
         moduwu_design::prepare_toolbar(ui);
@@ -407,6 +416,16 @@ impl TopBar {
                     app.activate_tab(AppTab::Library);
                 }
                 Self::show_history_controls(ui, app, false);
+                // The photo's name, and with it its format, is in ⋯ where a
+                // narrow bar has no room for the tag.
+                if let Some(format) = app
+                    .current_rendered_format()
+                    .filter(|format| Self::format_tag_width(ui, *format) <= ui.available_width())
+                {
+                    Self::format_tag(ui, format, egui::Sense::hover()).on_hover_ui(|ui| {
+                        ui.label(editing_format(format));
+                    });
+                }
             });
         });
     }
@@ -646,10 +665,11 @@ impl TopBar {
             .find(|galley| galley.size().x <= room)
     }
 
-    /// The open photo's name and how it was taken, at the start of what is
-    /// left of a left-to-right toolbar row. As room runs out the name
-    /// ellipsizes down to [`PHOTO_NAME_MIN_WIDTH`], then capture fields drop
-    /// from the end. A click opens Info in a popover below them.
+    /// The open photo's name, the format of a JPEG or PNG and how it was
+    /// taken, at the start of what is left of a left-to-right toolbar row. As
+    /// room runs out the name ellipsizes down to [`PHOTO_NAME_MIN_WIDTH`],
+    /// then capture fields drop from the end. A click opens Info in a popover
+    /// below them.
     fn show_photo_title(ui: &mut Ui, app: &mut CalibRawApp) {
         if app.develop.photo_raw().is_none() {
             return;
@@ -663,7 +683,11 @@ impl TopBar {
             .size()
             .x
             .ceil();
-        let room = ui.available_width();
+        let format = app.current_rendered_format();
+        let tag_width = format.map_or(0.0, |format| {
+            Self::format_tag_width(ui, format) + ui.spacing().item_spacing.x
+        });
+        let room = (ui.available_width() - tag_width).max(0.0);
         let summary_width = Self::capture_summary_galley(ui, app, f32::INFINITY)
             .map_or(0.0, |galley| galley.size().x + ui.spacing().item_spacing.x);
         let name_room = name_width
@@ -684,6 +708,9 @@ impl TopBar {
             )
             .inner;
         let mut response = name_response;
+        if let Some(format) = format {
+            response = response.union(Self::format_tag(ui, format, egui::Sense::CLICK));
+        }
         if let Some(galley) = Self::capture_summary_galley(ui, app, ui.available_width()) {
             let summary = ui.add(
                 egui::Label::new(galley)
@@ -692,11 +719,16 @@ impl TopBar {
             );
             response = response.union(summary);
         }
-        // The name and summary act as one button that opens Info.
+        // The name, format and summary act as one button that opens Info.
         response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("Image information"))
         });
-        let response = response.on_hover_text(tr("Image information"));
+        let response = response.on_hover_ui(|ui| {
+            ui.label(tr("Image information"));
+            if let Some(format) = format {
+                ui.label(editing_format(format));
+            }
+        });
         if response.clicked() {
             app.develop_ui.info_open = !app.develop_ui.info_open;
         }
@@ -714,6 +746,41 @@ impl TopBar {
                     .show_faded(ui, |ui| crate::ui::sidebar::Sidebar::show_info(ui, app));
             });
         app.develop_ui.info_open = open;
+    }
+
+    fn format_tag_galley(ui: &Ui, format: RenderedImageFormat) -> std::sync::Arc<egui::Galley> {
+        ui.painter().layout_no_wrap(
+            format.label().to_owned(),
+            egui::TextStyle::Small.resolve(ui.style()),
+            ui.visuals().text_color(),
+        )
+    }
+
+    fn format_tag_width(ui: &Ui, format: RenderedImageFormat) -> f32 {
+        Self::format_tag_galley(ui, format).size().x + 2.0 * FORMAT_TAG_PADDING.x
+    }
+
+    /// A quiet tag naming the format of an open JPEG or PNG, so it is never
+    /// mistaken for a RAW with its wider editing latitude.
+    fn format_tag(ui: &mut Ui, format: RenderedImageFormat, sense: egui::Sense) -> egui::Response {
+        let galley = Self::format_tag_galley(ui, format);
+        let (rect, response) =
+            ui.allocate_exact_size(galley.size() + 2.0 * FORMAT_TAG_PADDING, sense);
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, editing_format(format))
+        });
+        ui.painter().rect_stroke(
+            rect,
+            moduwu_design::Metrics::of(ui.ctx()).control_radius(),
+            ui.visuals().widgets.noninteractive.bg_stroke,
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().galley(
+            rect.center() - galley.size() * 0.5,
+            galley,
+            ui.visuals().text_color(),
+        );
+        response
     }
 
     /// The zoom readout ("Fit" or the photo-pixel scale) as a quiet button
@@ -843,9 +910,7 @@ impl TopBar {
     /// View options in the Develop top bar: Histogram, Histogram over the
     /// photo, Shadow and Highlight clipping, Focus, and Preview background.
     fn show_view_menu(ui: &mut Ui, app: &mut CalibRawApp) {
-        let active = app.preview.clipping.shadows
-            || app.preview.clipping.highlights
-            || app.preview.focus_overlay.shown;
+        let active = app.preview.clipping.enabled() || app.preview.focus_overlay.shown;
         let response = moduwu_design::ghost_icon_toggle_button(
             ui,
             egui_phosphor::bold::EYE,

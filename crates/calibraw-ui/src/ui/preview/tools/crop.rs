@@ -403,42 +403,17 @@ impl Preview {
     ) -> [f32; 4] {
         let geometry = app.develop.geometry;
         let start = crop_to_workspace(geometry, drag.crop, source_width, source_height);
-        let mut crop = start;
-        match drag.handle {
-            CropHandle::Move => {
-                for (edge, value) in crop.iter_mut().enumerate() {
-                    *value += delta[edge % 2];
-                }
-                let moved = crop_from_workspace(geometry, crop, source_width, source_height);
-                return geometry.constrain_crop_move_to_transformed_source(
-                    drag.crop,
-                    [moved[0] - drag.crop[0], moved[1] - drag.crop[1]],
-                    source_width,
-                    source_height,
-                );
-            }
-            CropHandle::Left => crop[0] += delta[0],
-            CropHandle::Right => crop[2] += delta[0],
-            CropHandle::Top => crop[1] += delta[1],
-            CropHandle::Bottom => crop[3] += delta[1],
-            CropHandle::TopLeft => {
-                crop[0] += delta[0];
-                crop[1] += delta[1];
-            }
-            CropHandle::TopRight => {
-                crop[2] += delta[0];
-                crop[1] += delta[1];
-            }
-            CropHandle::BottomLeft => {
-                crop[0] += delta[0];
-                crop[3] += delta[1];
-            }
-            CropHandle::BottomRight => {
-                crop[2] += delta[0];
-                crop[3] += delta[1];
-            }
+        let mut crop = move_crop_edges(start, drag.handle, delta);
+        if drag.handle == CropHandle::Move {
+            let moved = crop_from_workspace(geometry, crop, source_width, source_height);
+            return geometry.constrain_crop_move_to_transformed_source(
+                drag.crop,
+                [moved[0] - drag.crop[0], moved[1] - drag.crop[1]],
+                source_width,
+                source_height,
+            );
         }
-        crop = sanitize_dragged_crop(crop, drag.handle);
+        crop = sanitize_dragged_crop(crop, drag.handle, [GeometryTransform::MIN_CROP_EXTENT; 2]);
         let Some(normalized_ratio) = app
             .develop
             .loaded_raw
@@ -496,25 +471,7 @@ impl Preview {
             source_width,
             source_height,
         );
-        let shade = Color32::from_black_alpha(150);
-        for rect in [
-            Rect::from_min_max(
-                visible_rect.min,
-                Pos2::new(visible_rect.right(), visible_crop.top()),
-            ),
-            Rect::from_min_max(
-                Pos2::new(visible_rect.left(), visible_crop.bottom()),
-                visible_rect.max,
-            ),
-            Rect::from_min_max(
-                Pos2::new(visible_rect.left(), visible_crop.top()),
-                Pos2::new(visible_crop.left(), visible_crop.bottom()),
-            ),
-            Rect::from_min_max(
-                Pos2::new(visible_crop.right(), visible_crop.top()),
-                Pos2::new(visible_rect.right(), visible_crop.bottom()),
-            ),
-        ] {
+        for rect in rects_around(visible_crop, visible_rect) {
             let rect = rect.intersect(visible_rect);
             if rect.width() <= 0.0 || rect.height() <= 0.0 {
                 continue;
@@ -523,7 +480,7 @@ impl Preview {
             if clipped.len() >= 3 {
                 painter.add(Shape::convex_polygon(
                     clipped,
-                    shade,
+                    CROP_SHADE,
                     Stroke::new(0.0, Color32::TRANSPARENT),
                 ));
             }
@@ -607,7 +564,7 @@ impl Preview {
                 point,
             );
             if source_uv_inside_image(uv) {
-                handles::paint_point(&painter, point, 5.5, Color32::WHITE);
+                handles::paint_point(&painter, point, CROP_POINT_RADIUS, Color32::WHITE);
             }
         }
 

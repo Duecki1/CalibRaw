@@ -52,7 +52,7 @@ pub(in crate::pipeline::gpu) struct BindGroups {
     pub(in crate::pipeline::gpu) bg_pixelate_blocks_after_blur: wgpu::BindGroup,
 }
 
-/// Mask denoise, the detail pyramid and Pixelate share scratch after
+/// Mask denoise, the detail pyramid, Surface and Pixelate share scratch after
 /// demosaicing, each done with it before the next starts. On
 /// X-Trans, highlight work A can hold the cached AI source for the next
 /// RAW dispatch. Markesteijn's completed state has the same extent and
@@ -653,7 +653,7 @@ pub(in crate::pipeline::gpu) fn create_bind_groups(
     });
 
     // Level 0 reads the adjustment base and writes the output scratch.
-    // Both level counts are odd, so the last level also lands there.
+    // Every level count, Surface's included, is odd, so the last level also lands there.
     let detail_pyramid_view = output_scratch(surfaces);
     let bg_detail_pyramid = std::array::from_fn(|level| {
         let (read_view, write_view) = ping_pong(level, highlight_work_b_view, detail_pyramid_view);
@@ -866,6 +866,8 @@ pub(in crate::pipeline::gpu) fn input_binding_sources(
         ],
         haze_layouts: layouts.bgl_haze.clone(),
         contour_layout: layouts.bgl_contour_accumulate.clone(),
+        broad_light_layouts: layouts.bgl_broad_light.clone(),
+        surface_layout: layouts.bgl_surface.clone(),
         scene_emission_layouts: layouts.bgl_scene_emission.clone(),
         scene_bake_accumulation_layout: layouts.bgl_scene_bake_accumulation.clone(),
         styled_glow_layouts: layouts.bgl_styled_glow.clone(),
@@ -888,5 +890,6 @@ pub(in crate::pipeline::gpu) fn input_binding_sources(
         mask_sampler: surfaces.mask_sampler.clone(),
         full_image_mask: surfaces.full_image_mask_view.clone(),
         pixelate_blocks: output_scratch(surfaces).clone(),
+        detail_pyramid: output_scratch(surfaces).clone(),
     }
 }

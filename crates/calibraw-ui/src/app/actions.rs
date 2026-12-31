@@ -111,8 +111,9 @@ impl CalibRawApp {
         !ctx.egui_wants_keyboard_input() && self.shortcut_overlays_clear(ctx)
     }
 
+    /// Not while a field is typed in, which takes back its own text first.
     pub(crate) fn edit_history_shortcuts_allowed(&self, ctx: &egui::Context) -> bool {
-        self.shortcut_overlays_clear(ctx)
+        self.shortcut_overlays_clear(ctx) && !self.typing(ctx)
     }
 
     /// Where the keyboard is for the photo shortcuts, or `None` while a text
@@ -140,6 +141,8 @@ impl CalibRawApp {
             || self.ui.missing_lens_profile_prompt.is_some()
             || self.ui.runtime_restart_prompt.is_some()
             || self.develop_ui.manual_lens_dialog.is_some()
+            || self.develop_ui.ai_update_prompt
+            || self.develop_ui.effect_graphics.crop.is_some()
             || self.shortcut_recording()
             || (self.ui.active_tab == AppTab::Settings && self.ui.settings_dialog.is_some())
             || self.ui.version_check.dialog_open()

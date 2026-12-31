@@ -335,7 +335,7 @@ inputs only, adds its case to `scene_emission_slot_at` and `scene_emission_prese
 (`scene_emission.wgsl`) and to `GpuParams::needs_scene_emission`, and keeps its mask in
 the full-image atlas (`MaskEffect::reads_full_image_mask`); Fog, Smoke and the
 surfaces then receive its light. Effects with passes of their
-own (the blurs, Glow, the legacy Light Rays, the light bake) also need
+own (the blurs, Surface, Glow, the legacy Light Rays, the light bake) also need
 those passes and their `GpuParams::needs_*` checks, and read their slots by lane name
 too (`mask_effect_params`).
 
@@ -547,7 +547,7 @@ canvases, mask cards, and colour controls in their existing components.
   and Retouch strokes, mask shapes, colour sampling, effect handles; not
   Crop), whatever floats over the photo fades until it ends: in the overlay
   layout the top bar, sheet, bottom bars, Compare, brush rail, histogram, AI
-  update card and status chip, and in every layout the mask list or side
+  update button and status chip, and in every layout the mask list or side
   strip. Docked panels stay. Only opacity changes, so the photo cannot move
   under the finger, and a stroke goes on where a surface was. A new surface
   over the photo calls `canvas_gesture::fade_surface`, and a new tool claims
@@ -748,8 +748,8 @@ canvases, mask cards, and colour controls in their existing components.
   navigation as sideways chips (`moduwu_design::rail_chip`), with Add pinned
   beside the scrolling tabs. Each tab, an added effect's included, keeps its
   own scroll position, as each tool does in every layout
-  (`Sidebar::content_scroll_id`, `sidebar/tab_scroll.rs`). Only Compare and
-  the drawing-tool rail float over the photo in Masks. The rail
+  (`Sidebar::content_scroll_id`, `sidebar/tab_scroll.rs`). Only Compare,
+  the AI update button and the drawing-tool rail float over the photo in Masks. The rail
   (`sidebar/masks/quick_controls.rs`) is one
   unlabelled 48 pt column at the photo's lower left, as in Lightroom and
   Procreate Pocket: one toggle for Brush/Eraser (or the refinement brush's
@@ -806,8 +806,9 @@ canvases, mask cards, and colour controls in their existing components.
   the sheet. Sideways phones keep context choices, the mask selector included,
   at the top of the side sheet. Keep drawing controls inside `Sidebar::photo_overlay_region`,
   which leaves out the floating histogram and Compare. The top bar holds Back,
-  Undo, Redo, Export and ⋯; actions without a place of their own (Info, rating,
-  zoom, the tool's resets, save status, Settings) go in the ⋯ menu, not in
+  Undo, Redo, the format of a JPEG or PNG, Export and ⋯; actions without a
+  place of their own (Info, rating, zoom, the tool's resets, save status,
+  Settings) go in the ⋯ menu, not in
   the sheet or a bar. A one-finger swipe across the photo at fit, also with the
   tools beside it on a touch screen, or across
   the tool bar, opens the previous or next photo in the library's order, as

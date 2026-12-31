@@ -17,6 +17,15 @@ fn tone_unexposed_working_at(pos: vec2<i32>) -> vec3<f32> {
     return Color::map_negative_gamut(SceneSource::profiled_scene_at(pos));
 }
 
+// The photo at `pos` in stops from scene middle grey, before exposure.
+fn tone_ev_at(pos: vec2<i32>) -> f32 {
+    return clamp(
+        log2(Common::safe_luma(tone_unexposed_working_at(pos)) / ToneCommon::SCENE_MIDDLE_GREY),
+        ToneCommon::TONE_EV_MIN,
+        ToneCommon::TONE_EV_MAX,
+    );
+}
+
 fn tone_guide_cell_size() -> i32 {
     return max(i32(round(Common::camera_uniforms.tone_analysis_scale)), 1);
 }
@@ -54,12 +63,7 @@ fn tone_guide_prepare(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
         loop {
             if x >= cell_max.x { break; }
             let local_pos = vec2<i32>(x, y);
-            let rgb = tone_unexposed_working_at(local_pos);
-            let ev = clamp(
-                log2(Common::safe_luma(rgb) / ToneCommon::SCENE_MIDDLE_GREY),
-                ToneCommon::TONE_EV_MIN,
-                ToneCommon::TONE_EV_MAX,
-            );
+            let ev = tone_ev_at(local_pos);
             log_sum = log_sum + ev;
             if ev > brightest.x {
                 brightest = vec4<f32>(ev, brightest.x, brightest.y, brightest.z);
@@ -431,12 +435,53 @@ fn blur_image_lights_vertical(@builtin(global_invocation_id) dispatch_gid: vec3<
         vec4<f32>(mix(core, tail, IMAGE_LIGHT_TAIL_SHARE), 1.0));
 }
 
+// Fewest samples along each edge of a cell of a full-image grid whose cells need
+// not read every pixel; a smaller cell reads all of its pixels, and no cell takes
+// twice as many.
+const CELL_SAMPLES_PER_EDGE: i32 = 16;
+
+// The samples this tile takes in a cell of a full-image grid, in global pixels:
+// every `step` from `first`, before `end`. They lie on a lattice anchored at the
+// cell's first pixel, so every tile and the preview take the same ones. Only the
+// tile's core counts, so overlapping tile halos add nothing twice.
+struct CellSamples {
+    first: vec2<i32>,
+    end: vec2<i32>,
+    step: vec2<i32>,
+}
+
+fn tile_cell_samples(cell: vec2<u32>, grid: vec2<u32>) -> CellSamples {
+    let span_x = Common::full_image_grid_pixel_span(
+        cell.x,
+        grid.x,
+        Common::camera_uniforms.full_width,
+    );
+    let span_y = Common::full_image_grid_pixel_span(
+        cell.y,
+        grid.y,
+        Common::camera_uniforms.full_height,
+    );
+    let start = vec2<i32>(span_x.x, span_y.x);
+    let end = vec2<i32>(span_x.y, span_y.y);
+    let step = max((end - start) / CELL_SAMPLES_PER_EDGE, vec2<i32>(1));
+    let core = vec4<i32>(Common::camera_uniforms.tone_histogram_bounds);
+    let origin = Common::tile_origin();
+    let tile_end = origin + vec2<i32>(
+        i32(Common::camera_uniforms.width),
+        i32(Common::camera_uniforms.height),
+    );
+    let lo = max(max(start, core.xy), origin);
+    let hi = min(min(end, core.zw), tile_end);
+    // The first lattice sample at or after `lo`.
+    let first = start + (lo - start + step - vec2<i32>(1)) / step * step;
+    return CellSamples(first, hi, step);
+}
+
 // Contours (Common::ContourCell): every export tile adds the samples of its core
 // to the shared grid during the tone prepass, as the image lights do, so emitters
-// tracing the photo's contours light the scene from the whole image. Samples lie
-// on a lattice anchored at each cell's first pixel, so every tile and the preview
-// take the same ones. Contrast is measured in unexposed luminance; Neon's soft
-// black floor depends on exposure, which the reader applies per bin.
+// tracing the photo's contours light the scene from the whole image. Contrast is
+// measured in unexposed luminance; Neon's soft black floor depends on exposure,
+// which the reader applies per bin.
 @group(0) @binding(78) var<storage, read_write> contour_cells: array<Common::ContourCell>;
 
 fn contour_luminance_at(pos: vec2<i32>) -> f32 {
@@ -449,40 +494,15 @@ fn accumulate_contours(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     let gid = Common::dispatch_id(dispatch_gid);
     let grid = Common::contour_grid();
     if gid.x >= grid.x || gid.y >= grid.y { return; }
-    let span_x = Common::full_image_grid_pixel_span(
-        gid.x,
-        grid.x,
-        Common::camera_uniforms.full_width,
-    );
-    let span_y = Common::full_image_grid_pixel_span(
-        gid.y,
-        grid.y,
-        Common::camera_uniforms.full_height,
-    );
-    // Only this tile's core counts, so overlapping tile halos add nothing twice.
-    let bounds = vec4<i32>(Common::camera_uniforms.tone_histogram_bounds);
-    let origin = Common::tile_origin();
-    let tile_end = origin + vec2<i32>(
-        i32(Common::camera_uniforms.width),
-        i32(Common::camera_uniforms.height),
-    );
-    let lo = max(max(vec2<i32>(span_x.x, span_y.x), bounds.xy), origin);
-    let hi = min(min(vec2<i32>(span_x.y, span_y.y), bounds.zw), tile_end);
-    if any(hi <= lo) { return; }
-    let cell_start = vec2<i32>(span_x.x, span_y.x);
-    let step = vec2<i32>(
-        Common::contour_sample_step(span_x.y - span_x.x),
-        Common::contour_sample_step(span_y.y - span_y.x),
-    );
-    // The first lattice sample at or after `lo`.
-    let first = cell_start + (lo - cell_start + step - vec2<i32>(1)) / step * step;
+    let samples = tile_cell_samples(gid.xy, grid);
+    if any(samples.end <= samples.first) { return; }
     let r = Common::contour_radius();
 
     var counts: array<f32, Common::CONTOUR_BINS>;
     var total = 0.0;
-    for (var y = first.y; y < hi.y; y = y + step.y) {
-        for (var x = first.x; x < hi.x; x = x + step.x) {
-            let p = vec2<i32>(x, y) - origin;
+    for (var y = samples.first.y; y < samples.end.y; y = y + samples.step.y) {
+        for (var x = samples.first.x; x < samples.end.x; x = x + samples.step.x) {
+            let p = vec2<i32>(x, y) - Common::tile_origin();
             let tl = contour_luminance_at(p + vec2<i32>(-r, -r));
             let tc = contour_luminance_at(p + vec2<i32>(0, -r));
             let tr = contour_luminance_at(p + vec2<i32>(r, -r));
@@ -519,4 +539,119 @@ fn accumulate_contours(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
     // at another resolution scales the lines' width correctly.
     contour_cells[index].bins[Common::CONTOUR_CELL_VECTORS - 1u].y =
         f32(r) / Common::resolution_scale(0.55, 3.0);
+}
+
+// Broad light (Common::broad_light_grid): what Surface's Glow changes, the light
+// of areas too wide for an export tile's halo. It is the difference of two means
+// of the unexposed photo, both only of light about as bright as the pixel, so that
+// what lies beyond an outline does not count: one over the pixel's cell, in a 3:2
+// photo about as wide as the widest detail of Surface's cascade, and one over the
+// cells around it.
+// The grid is a bilateral grid (Chen, Paris and Durand, "Real-time Edge-Aware Image
+// Processing with the Bilateral Grid", ACM Transactions on Graphics 26(3), 2007,
+// doi:10.1145/1276377.1276506): a histogram for each cell of the photo.
+//
+// The three widths are those whose band agrees best with the change in the photos
+// published with Surface's source (surface.rs in calibraw-core) among the ones that
+// hardly brighten the lighter side of an outline of three stops and more, and do not
+// count Shine's highlights again. At one or two stops an outline looks like a sheen
+// of that strength, and its lighter side is brightened as one.
+
+// Standard deviation of the wide mean in cells, about 9% of the longer edge.
+const BROAD_LIGHT_SIGMA: f32 = 3.0;
+const BROAD_LIGHT_REACH: i32 = 7;
+// Standard deviations in stops of what counts as light of the same brightness in
+// the cell and around it.
+const BROAD_LIGHT_NEAR_EV: f32 = 0.6;
+const BROAD_LIGHT_WIDE_EV: f32 = 1.0;
+
+// Each brightness's sum in stops (x) and sample count (y), cell after cell.
+@group(0) @binding(141) var<storage, read_write> broad_light_cells: array<vec2<f32>>;
+// For a pixel of the layer's brightness, in shares of the cell's samples: the
+// weighted sum of the stops above that brightness (x), the sum of the weights (y),
+// and that sum with all brighter light counted in full (w), which readers
+// interpolate before they divide; and the mean of the cells around in stops above
+// that brightness (z).
+@group(0) @binding(142) var broad_light_out: texture_storage_3d<rgba16float, write>;
+
+fn broad_light_cell(cell: vec2<u32>) -> u32 {
+    return (cell.y * Common::BROAD_LIGHT_GRID_LONG + cell.x) * Common::BROAD_LIGHT_BINS;
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn accumulate_broad_light(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
+    let grid = Common::broad_light_grid();
+    if gid.x >= grid.x || gid.y >= grid.y { return; }
+    let samples = tile_cell_samples(gid.xy, grid);
+    if any(samples.end <= samples.first) { return; }
+    var sums: array<vec2<f32>, Common::BROAD_LIGHT_BINS>;
+    for (var y = samples.first.y; y < samples.end.y; y = y + samples.step.y) {
+        for (var x = samples.first.x; x < samples.end.x; x = x + samples.step.x) {
+            let ev = tone_ev_at(vec2<i32>(x, y) - Common::tile_origin());
+            let share = (ev - ToneCommon::TONE_EV_MIN) / ToneCommon::TONE_EV_RANGE;
+            let bin = min(u32(share * f32(Common::BROAD_LIGHT_BINS)), Common::BROAD_LIGHT_BINS - 1u);
+            sums[bin] = sums[bin] + vec2<f32>(ev, 1.0);
+        }
+    }
+    // Tiles are dispatched one after another, so each cell has one writer.
+    let first = broad_light_cell(gid.xy);
+    for (var bin = 0u; bin < Common::BROAD_LIGHT_BINS; bin = bin + 1u) {
+        broad_light_cells[first + bin] += sums[bin];
+    }
+}
+
+// A brightness's part in a mean around `ev`: its samples' stops above `ev`,
+// weighted, their weight, and their weight if brighter light counts in full.
+fn broad_light_weighted(sample: vec2<f32>, ev: f32, sigma: f32) -> vec3<f32> {
+    if sample.y <= 0.0 { return vec3<f32>(0.0); }
+    let above = sample.x / sample.y - ev;
+    let weight = exp(-0.5 * above * above / (sigma * sigma));
+    return sample.y * vec3<f32>(weight * above, weight, select(weight, 1.0, above > 0.0));
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn resolve_broad_light(@builtin(global_invocation_id) dispatch_gid: vec3<u32>) {
+    let gid = Common::dispatch_id(dispatch_gid);
+    let grid = Common::broad_light_grid();
+    if gid.x >= grid.x || gid.y >= grid.y { return; }
+    let cell = vec2<i32>(gid.xy);
+
+    // The histogram of the cells around this one.
+    var around: array<vec2<f32>, Common::BROAD_LIGHT_BINS>;
+    for (var dy = -BROAD_LIGHT_REACH; dy <= BROAD_LIGHT_REACH; dy = dy + 1) {
+        for (var dx = -BROAD_LIGHT_REACH; dx <= BROAD_LIGHT_REACH; dx = dx + 1) {
+            let tap = cell + vec2<i32>(dx, dy);
+            if any(tap < vec2<i32>(0)) || any(tap >= vec2<i32>(grid)) { continue; }
+            let distance = f32(dx * dx + dy * dy) / (BROAD_LIGHT_SIGMA * BROAD_LIGHT_SIGMA);
+            let weight = exp(-0.5 * distance);
+            let first = broad_light_cell(vec2<u32>(tap));
+            for (var bin = 0u; bin < Common::BROAD_LIGHT_BINS; bin = bin + 1u) {
+                around[bin] = around[bin] + weight * broad_light_cells[first + bin];
+            }
+        }
+    }
+
+    let first = broad_light_cell(gid.xy);
+    var count = 0.0;
+    for (var bin = 0u; bin < Common::BROAD_LIGHT_BINS; bin = bin + 1u) {
+        count = count + broad_light_cells[first + bin].y;
+    }
+    for (var layer = 0u; layer < Common::BROAD_LIGHT_BINS; layer = layer + 1u) {
+        let ev = ToneCommon::TONE_EV_MIN + (f32(layer) + 0.5)
+            * (ToneCommon::TONE_EV_RANGE / f32(Common::BROAD_LIGHT_BINS));
+        var near = vec3<f32>(0.0);
+        var wide = vec2<f32>(0.0);
+        for (var bin = 0u; bin < Common::BROAD_LIGHT_BINS; bin = bin + 1u) {
+            near = near
+                + broad_light_weighted(broad_light_cells[first + bin], ev, BROAD_LIGHT_NEAR_EV);
+            wide = wide + broad_light_weighted(around[bin], ev, BROAD_LIGHT_WIDE_EV).xy;
+        }
+        near = near / max(count, 1.0);
+        textureStore(
+            broad_light_out,
+            vec3<i32>(cell, i32(layer)),
+            vec4<f32>(near.xy, wide.x / max(wide.y, 1e-30), near.z),
+        );
+    }
 }

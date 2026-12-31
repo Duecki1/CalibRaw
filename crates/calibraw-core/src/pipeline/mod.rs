@@ -29,6 +29,8 @@ mod mosaic_resample;
 pub mod noise;
 mod output_color;
 pub mod panorama;
+mod parametric_curve;
+pub use parametric_curve::ParametricCurve;
 pub mod point_color;
 pub mod processing;
 mod pyramid;
@@ -112,10 +114,10 @@ pub use masks::{
     PixelateEffectSettings, RadialBlurEffectSettings, RadialBlurMode, ReachGroup, RefineArea,
     RefineItem, RelightEffectSettings, RelightLight, SceneNeed, SceneNeeds, SceneNormalEncoding,
     SceneNormals, SharpenEffectSettings, SmokeEffectSettings, StarPoints, StyledGlowEffectSettings,
-    SubjectRefinement, TextBlock, TextEffectSettings, TiltShiftEffectSettings,
-    VignetteEffectSettings, DEFAULT_COLOR_TOLERANCE, LUMINANCE_FEATHER_MAX,
-    LUMINANCE_FEATHER_WIDTH, MAX_EFFECT_COMPONENTS, MAX_EFFECT_INSTANCES, MAX_LOCAL_MASKS,
-    MAX_MASK_COMPONENTS, MAX_MASK_PEOPLE, MAX_PATH_POINTS, OPTION_COUNT,
+    SubjectRefinement, SurfaceEffectSettings, TextBlock, TextEffectSettings,
+    TiltShiftEffectSettings, VignetteEffectSettings, DEFAULT_COLOR_TOLERANCE,
+    LUMINANCE_FEATHER_MAX, LUMINANCE_FEATHER_WIDTH, MAX_EFFECT_COMPONENTS, MAX_EFFECT_INSTANCES,
+    MAX_LOCAL_MASKS, MAX_MASK_COMPONENTS, MAX_MASK_PEOPLE, MAX_PATH_POINTS, OPTION_COUNT,
 };
 pub use noise::{AdaptiveDetailDefaults, DenoiseQuality, NoiseProfile};
 pub use output_color::{
@@ -132,8 +134,8 @@ pub use processing::{
     CA_WINDOW_RADIUS, CHROMATIC_ABERRATION_SUPPORT, COLOR_DENOISE_SCALE_REACH, COLOR_MIXER_SUPPORT,
     DETAIL_CLARITY_SUPPORT, DETAIL_TEXTURE_SUPPORT, EXPORT_TILE_HALO, GLOW_SUPPORT,
     HAZE_BOX_SUPPORT, HAZE_GUIDE_SUPPORT, MASK_DENOISE_LEVEL_REACH, MASK_DENOISE_SUPPORT,
-    MAX_RESOLUTION_SCALE, MIN_EXPORT_TILE_HALO, TONE_GUIDE_CELL_SIZE, TONE_GUIDE_RADIUS_CELLS,
-    TONE_GUIDE_SUPPORT,
+    MAX_RESOLUTION_SCALE, MIN_EXPORT_TILE_HALO, SURFACE_SUPPORT, TONE_GUIDE_CELL_SIZE,
+    TONE_GUIDE_RADIUS_CELLS, TONE_GUIDE_SUPPORT,
 };
 pub use raw_loader::{
     decodes_as_raster, is_supported_raw_path, is_unsupported_raw_error,

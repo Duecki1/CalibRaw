@@ -883,6 +883,15 @@ pub mod color_fringe {
     float_param!(DIRECTION, "Direction", -180.0, 180.0, -45.0, 1.0, 0, None);
 }
 
+pub mod surface {
+    use super::*;
+
+    float_param!(SHINE, "Shine", -100.0, 100.0, 0.0, 1.0, 0, None);
+    float_param!(GLOW, "Glow", -100.0, 100.0, 0.0, 1.0, 0, None);
+    float_param!(PORES, "Pores & Lines", -100.0, 100.0, 0.0, 1.0, 0, None);
+    float_param!(BLOTCHES, "Blotches", -100.0, 100.0, 0.0, 1.0, 0, None);
+}
+
 pub mod grain {
     use super::*;
 
@@ -1303,6 +1312,16 @@ pub mod text {
         0.1,
         1,
         Some("The font size, as a percentage of the frame's shorter side."),
+    );
+    float_param!(
+        WIDTH,
+        "Width",
+        0.0,
+        100.0,
+        0.0,
+        0.5,
+        1,
+        Some("The width at which longer lines wrap, in font sizes. At 0 lines break only where the text does."),
     );
     color_param!(
         COLOR,

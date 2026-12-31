@@ -481,6 +481,7 @@ impl CalibRawApp {
         self.preview.original_exposure = initial_exposure;
         self.preview.original_requested = false;
         self.preview.original_toggled = false;
+        self.preview.original_fade.clear();
         self.compare_new_document();
         self.preview.original_rendered_state = None;
         self.clear_android_original_hold();

@@ -1,6 +1,6 @@
 {
   "format": "CalibRaw edit sidecar",
-  "schema_version": 19,
+  "schema_version": 21,
   "editing_time_ms": 0,
   "review": {
     "flag": "unflagged",

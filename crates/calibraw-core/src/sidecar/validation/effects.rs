@@ -41,8 +41,9 @@ fn validate_text_blocks(settings: &TextEffectSettings) -> Result<(), SidecarErro
     Ok(())
 }
 
-/// Checks that the Image effects' images of `stack` decode, all together,
-/// within the memory its other assets may take ([`MAX_DECODED_ASSET_BYTES`]).
+/// Checks that the crops of the Image effects' images in `stack` lie in them
+/// and that the images decode, all together, within the memory its other
+/// assets may take ([`MAX_DECODED_ASSET_BYTES`]).
 pub(super) fn validate_graphic_images(stack: &MaskStack) -> Result<(), SidecarError> {
     let settings = stack
         .global_effects
@@ -60,6 +61,15 @@ pub(super) fn validate_graphic_images(stack: &MaskStack) -> Result<(), SidecarEr
         for item in settings.image.items.as_slice() {
             if let Some(image) = &item.image {
                 decoded = decoded.saturating_add(image.decoded_bytes());
+                let [left, top, right, bottom] =
+                    item.crop.unwrap_or([0, 0, image.width(), image.height()]);
+                if left >= right
+                    || top >= bottom
+                    || right > image.width()
+                    || bottom > image.height()
+                {
+                    return invalid("Image mask effect has an invalid crop");
+                }
             }
         }
     }

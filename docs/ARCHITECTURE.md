@@ -177,17 +177,19 @@ change that establishes a boundary, not in advance.
 - Text and Image (`effects/text.rs`, `effects/image.rs`) are mask effects drawn
   last in the Display finish (`graphics.wgsl`), over the photo after the view
   transform. `calibraw-core` owns what they draw (`pipeline/graphics/`): the
-  bundled Noto fonts and the imported ones, text laid out with harfrust and
-  skrifa into a coverage raster, and images (`GraphicImage`), which the
-  export watermark draws too (`export/watermark.rs`: its text is rasterized
-  at its size in the file, after the app fills in the photo's capture
-  details in `spawn_export_item`). Each `RawGpuPipeline` rasterizes them at the output's scale
-  into its graphics atlas (`gpu/graphics_atlas.rs`) as their slots are
-  uploaded. Final-size output sharpening leaves them unsharpened: export
-  computes their coverage at the final size (`export/graphics_protection.rs`)
-  and mixes sharpened pixels back by it, on the CPU and in
-  `output_finish.wgsl`. The watermark and the graphics share one Lanczos-3
-  resampler (`pipeline/lanczos.rs`).
+  bundled Noto fonts and the imported ones, text wrapped and laid out with
+  harfrust and skrifa into a coverage raster, and images (`GraphicImage`),
+  which the export watermark draws too (`export/watermark.rs`: its text is
+  rasterized at its size in the file, after the app fills in the photo's
+  capture details in `spawn_export_item`). An edit keeps the whole image and
+  its crop; renderers get the part that is drawn (`ImageView`). Each
+  `RawGpuPipeline` rasterizes them at the output's scale into its graphics
+  atlas (`gpu/graphics_atlas.rs`) as their slots are uploaded. They cover the
+  photo or combine with it in a `BlendMode`. Final-size output sharpening
+  leaves those that cover it unsharpened: export computes their coverage at
+  the final size (`export/graphics_protection.rs`) and mixes sharpened pixels
+  back by it, on the CPU and in `output_finish.wgsl`. The watermark and the
+  graphics share one Lanczos-3 resampler (`pipeline/lanczos.rs`).
 - An export's colour space changes only how its pixels are encoded, on the
   CPU, after the GPU's display-linear Rec.2020 readback (`OutputTransform` in
   `calibraw-core`): GPU passes and the preview are the same for every space,
@@ -452,6 +454,7 @@ about 33 ms each (`PREVIEW_CHUNK_TARGET`), an export's for 100 ms.
 | Edit In (`app/edit_in.rs`) | the open photo's render is a single export, a library photo's a one-item batch, so it shares the `ExportTask` slot; the editor starts once the file is saved (`ExportState::edit_in`, `LibraryBatchExportState::edit_in`). A started editor is waited on by a `calibraw-edit-in-reaper` thread; the Flatpak chooser is asked on a `calibraw-edit-in-portal` thread. At start-up a `calibraw-edit-in-cleanup` thread deletes app-cache Edit In files unchanged for seven days | the export's; a cancelled or failed render opens nothing | as the export | error dialog; the rendered file stays in the Edit In folder |
 | Compare reference photo (`app/compare.rs`) | one receiver in `CompareState`; choosing another photo replaces it. A `calibraw-reference-preview` thread renders the photo's saved edits at 2048 px (`load_reference_preview`), or reads its camera preview | none; the replaced receiver is dropped and its result discarded | none; the reference stays while other photos open | error dialog; the reference keeps its filmstrip thumbnail, or the canvas shows the error without one |
 | Text font / Image picture / Camera match image (`app/effect_graphics.rs`) | one request in `EffectGraphicsState`: its picker, then one receiver reading the file (an image is decoded, and reduced for Camera match; a font is copied into `fonts/` beside the settings and registered) | another request is refused while one is open | the file goes to the instance that asked while the document and edit revision still match; a Camera match image starts a fit while the document still matches | error dialog |
+| Reduced image (`ReducedImage`, `ui/components/graphic_thumbnail.rs`) | one receiver per picture: a card's thumbnail in egui's memory, and the crop dialog's in the open `ImageCropDialog` | none; the dropped receiver discards the result | a thumbnail is made again for another image or crop; the dialog closes when another photo opens or its instance no longer holds the image | a card shows no thumbnail; for the dialog an error dialog, and it closes |
 | Preset import (`app/presets/import.rs`) | one receiver in `PresetState`: the picked files are read, saved in the preset folder and that folder read again. On Android `StagedFileImporter` first copies them into the app's cache, which the worker empties | none; "Import presets" is off while an import runs, and a pick that arrives meanwhile stays queued with the platform until it ends | none; presets belong to the app. Presets saved, renamed or deleted meanwhile (`PresetState::revision`) make the UI read the folder again instead of taking the worker's list | error dialog naming each file that failed; the others are imported |
 | LUT import (`app/luts/import.rs`) | one receiver in `LutState`: the picked `.cube` files are read, checked and copied into the LUT store, or into the folder of the linked LUT folder the card shows; the UI thread then lists them. On Android `StagedFileImporter` first copies them into the app's cache, which the worker empties | none; Import… is off while an import runs, and a pick that arrives meanwhile stays queued with the platform until it ends | none for the import; the first LUT is applied only to a photo that is open when it ends | error dialog naming each file that failed and how many were left out; the others are imported |
 | Linked LUT folder scan (`app/luts/folder.rs`) | one receiver in `LinkedLutFolder`, at start-up, on Refresh and after an import into it; lists names, sizes and dates and opens no file. The LUTs of the last scan show from its saved index meanwhile; a refresh during a scan scans again after it | the folder's `closed` flag, set when another folder is linked or none, checked between folders; bounded by the limits in `calibraw_core::luts` | the flag also keeps an abandoned scan from saving its index | shown under Settings › LUT folder; the LUTs found last stay listed |
@@ -535,7 +538,7 @@ stays allocated while anything in it does.
 | AI run times (`STORE`) | `calibraw_ai::run_times` | AI jobs when one ends; the quality ratings | each quality's model times on this device and their file, written while held; a leaf lock |
 | quality-rating snapshot | `calibraw_ai::suitability` | the UI thread rating qualities | the forecast placement and RAM the ratings read, kept two seconds; reads the acceleration settings and the loaded runtime's providers while held, never loads a runtime or a session |
 | AI settings (`RwLock`) | `calibraw_ai::config` | the UI thread writes at startup and on Settings changes; AI jobs read | runtime source and model root; never held across a load or download |
-| effect inputs (`EffectInputs`) | each `RawGpuPipeline` | threads encoding that pipeline | allocates the image-light map, haze map, contour grid or scene emission textures, and the scene bake and its light bake (`calibraw_gpu::pipeline::gpu::scene`, shared by `Arc` with views of part of the image), the first time an effect reads them, the LUT texture when a LUT is uploaded, and the graphics atlas when Text or Image slots are uploaded, and rebinds the passes that read them; encoding holds it only to clone a bind group, never while waiting on the GPU |
+| effect inputs (`EffectInputs`) | each `RawGpuPipeline` | threads encoding that pipeline | allocates the image-light map, haze map, broad light map, contour grid or scene emission textures, and the scene bake and its light bake (`calibraw_gpu::pipeline::gpu::scene`, shared by `Arc` with views of part of the image), the first time an effect reads them, the LUT texture when a LUT is uploaded, and the graphics atlas when Text or Image slots are uploaded, and rebinds the passes that read them; encoding holds it only to clone a bind group, never while waiting on the GPU |
 | camera look bakes | each fitted `CameraLook`, shared by its clones | the UI thread, document loads, exports and thumbnail workers | the baked table (`OnceLock`) and the last composition with a creative LUT; a leaf lock, never held while a table is computed |
 | highlight model cache (`RwLock`) | each full source's `LoadedRaw::highlight_model_cache`, shared by `Arc` with its crops, proxies and tiles | the highlight-fit worker, preview dispatch, preview and detail rebuilds, exports and edited-thumbnail renders | the last sensor statistics and fitted models by black point, clip, AI input and white balance; a leaf lock, never held while measuring or fitting |
 | LUT cache | `calibraw_core::luts::LutStore`, shared by its clones | the UI thread, document loads, batch export and thumbnail workers | the recently parsed LUTs; a leaf lock, never held while a file is read or parsed |
@@ -549,7 +552,7 @@ stays allocated while anything in it does.
 | per-entry lens-correction slot | `DecodedRaw` | document loads and the prefetch worker | held while correcting, so one correction per selection runs at a time |
 | per-entry recoloured-copy slot | `DecodedRaw` | document loads and the prefetch worker | held while another camera profile is applied to the decode (reading its DCP); never held with the lens-correction slot |
 | XMP review settings (`RwLock`) | `calibraw_core::sidecar::xmp_review` | the UI thread writes at startup and on Settings changes, after waiting for queued rating saves; every sidecar read and save of a desktop or Android library photo reads it | how a photo combines the review in its CalibRaw sidecar with its XMP (`XmpFiles`: by path on desktop, through `StorageManager` on Android), so the library, Develop, pasting, resetting and the rating saver agree; a plain value, never held across a file read |
-| serialized-read gate (HDD mode) | `calibraw_core::serialized_reads` | thumbnail, display-metadata and RAW loads, only while HDD mode is on | one photo file read at a time; decoding stays outside; a leaf lock, re-entered inline on the holding thread |
+| serialized-read gate (HDD mode) | `calibraw_core::serialized_reads` | thumbnail, display-metadata and RAW loads, only while HDD mode is on: chosen in Settings, or by default while the library folder is on a hard drive, which its scan asks (`platform::is_on_hard_drive`) | one photo file read at a time; decoding stays outside; a leaf lock, re-entered inline on the holding thread |
 | `TextureRetirement` | `PreviewState` | any thread dropping a `PreviewPipeline`; drained by the UI thread | short pushes and one drain per frame |
 | `XMP_SAVES` | `calibraw_ffi::android::xmp` | the rating saver and the edit save of library photos | one XMP sidecar read, changed and written back at a time, as a basename sidecar is shared by photos that differ only in extension; a leaf lock held across the storage calls, which do not call back into native code |
 | `SESSION` (Android) | `platform/android/background.rs` | the thread opening a window; the one on which the app exits | the running app, which outlives its activity while a task runs; held until an exiting app has saved, so that a window opened meanwhile starts a new app after it |
@@ -841,6 +844,15 @@ part is ready. Motion, Streak and Star build their streaks from the map's first 
 alone, in as many passes as the longest streak needs, and keep them in the map
 texture's second set of layers, so they are shared and exported with it. A level or
 pyramid that no slot reads is not built.
+
+Surface (`mask_effects/surface.wgsl`) measures detail on the input of the scene effects
+pass, as Texture and Clarity do, and changes that pass's output before the blurs run. Its
+cascade keeps edges, so it is not the detail pyramid of those two, but it uses the
+pyramid's textures once they are done with them, and its levels carry the sums of the
+detail split so far, so the pass that applies it reads one level. Its Glow is wider than
+an export halo, so it reads a small map of the whole photo that is built with the tone
+stage like the haze map (`FullImageMap::BroadLight`): a histogram of the light in each
+cell, from which the mean in and around the cell is taken for each brightness.
 
 Export geometry (`geometry_resample.rs`, `geometry_resample.wgsl`) resamples the
 rendered photo through crop, turns, flips, rotation, perspective and the lens map

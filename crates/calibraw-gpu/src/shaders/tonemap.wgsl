@@ -324,8 +324,8 @@ fn apply_mask_contrast_value(rgb: vec3<f32>, value: f32, legacy_luminance: bool)
     return hue_locked_tone(rgb, range, range * gains);
 }
 
-// `curve` selects master (0), red (1), green (2) or blue (3); callers pass
-// constants. Point indices stay below the clamped count of at most 16.
+// `curve` selects master (0), red (1), green (2), blue (3) or parametric (4);
+// callers pass constants. Point indices stay below the clamped count of at most 16.
 fn tone_curve_block(curve: u32, block: u32) -> vec4<f32> {
     return Common::scene_tone_uniforms.tone_curves[curve][block];
 }
@@ -631,18 +631,25 @@ fn hue_locked_tone(rgb: vec3<f32>, range: vec2<f32>, toned_range: vec2<f32>) -> 
     return vec3<f32>(toned_range.x) + share * (toned_range.y - toned_range.x);
 }
 
-// The master curve on scene-linear Rec.2020: its largest and smallest
-// channel go through the curve as a channel curve does
+// The master or parametric curve on scene-linear Rec.2020: its largest and
+// smallest channel go through the curve as a channel curve does
 // (`apply_scene_channel_curve`), and the middle one follows
 // (`hue_locked_tone`). A lifted black lifts every channel, so it stays
 // neutral; an inverted curve inverts the colours.
-fn apply_rgb_master_curve(rgb: vec3<f32>) -> vec3<f32> {
+fn apply_rgb_curve(curve: u32, rgb: vec3<f32>) -> vec3<f32> {
     let range = channel_range(rgb);
     let toned_range = vec2<f32>(
-        apply_scene_channel_curve(0u, range.x),
-        apply_scene_channel_curve(0u, range.y),
+        apply_scene_channel_curve(curve, range.x),
+        apply_scene_channel_curve(curve, range.y),
     );
     return limit_scene_curve_rgb_ratio_preserving(hue_locked_tone(rgb, range, toned_range));
+}
+
+fn apply_parametric_curve(rgb: vec3<f32>) -> vec3<f32> {
+    if tone_curve_is_identity(4u) {
+        return rgb;
+    }
+    return apply_rgb_curve(4u, rgb);
 }
 
 fn apply_point_tone_curve(rgb: vec3<f32>) -> vec3<f32> {
@@ -650,7 +657,7 @@ fn apply_point_tone_curve(rgb: vec3<f32>) -> vec3<f32> {
         return rgb;
     }
     if (Common::scene_tone_uniforms.legacy_luminance_tone & Common::LEGACY_LUMINANCE_TONE_CURVE) == 0u {
-        return apply_rgb_master_curve(rgb);
+        return apply_rgb_curve(0u, rgb);
     }
     // migration: remove in v2.0.0, with LEGACY_LUMINANCE_TONE_CURVE: the
     // curve maps the luminance and scales the colour (`remap_scene_luminance`).
@@ -862,7 +869,7 @@ fn apply_display_brightness_amount(rgb: vec3<f32>, amount: f32) -> vec3<f32> {
 
 fn apply_basic_tone(rgb: vec3<f32>, pos: vec2<i32>) -> vec3<f32> {
     let basic = apply_local_basic_tone(rgb, pos);
-    return apply_rgb_point_curves(apply_point_tone_curve(basic));
+    return apply_rgb_point_curves(apply_point_tone_curve(apply_parametric_curve(basic)));
 }
 
 fn finite_scalar(value: f32) -> bool {

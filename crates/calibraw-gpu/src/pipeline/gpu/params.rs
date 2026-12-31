@@ -9,7 +9,7 @@ use super::styled_glow::{
 };
 use super::*;
 use crate::pipeline::effect_lanes::{
-    glow, light_rays, light_shafts, neon, options, pixelate, relight, styled_glow,
+    glow, light_rays, light_shafts, neon, options, pixelate, relight, styled_glow, surface,
 };
 use crate::pipeline::{
     CaptureDeconvolution, EffectOption, EffectPass, Lane, SceneNeeds, SceneRendering, ToneGuide,
@@ -340,9 +340,9 @@ pub(super) struct SceneToneUniforms {
     /// `sigmoid_power`; [`ViewTransformMode::DisplayRetone`] inverts it.
     pub(super) reference_sigmoid_curve: [f32; 4],
     pub(super) reference_sigmoid_power: [f32; 4],
-    /// Global point curves (master, red, green, blue), each packed by
+    /// Global point curves (master, red, green, blue, parametric), each packed by
     /// [`pack_local_point_curve`]: eight point pairs, then `[count, identity, 0, 0]`.
-    pub(super) tone_curves: [[[f32; 4]; LOCAL_POINT_CURVE_BLOCKS]; 4],
+    pub(super) tone_curves: [[[f32; 4]; LOCAL_POINT_CURVE_BLOCKS]; 5],
     pub(super) hsl_hue_0: [f32; 4],
     pub(super) hsl_hue_1: [f32; 4],
     pub(super) hsl_saturation_0: [f32; 4],
@@ -415,7 +415,7 @@ pub(super) struct EffectsUniforms {
 
 const _: () =
     assert!(std::mem::size_of::<EffectsUniforms>() == EFFECTS_UNIFORMS_SIZE_BYTES as usize);
-const _: () = assert!(GPU_STAGE_UNIFORM_SIZE_BYTES == 2_496);
+const _: () = assert!(GPU_STAGE_UNIFORM_SIZE_BYTES == 2_640);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -1301,10 +1301,12 @@ impl GpuParams {
             .any(|mask| mask.applies(MaskEffect::Adjustment))
     }
 
-    /// Whether the scene effects pass (`apply_scene_effects_node`) changes
-    /// the image: global Saturation, Vibrance, Texture or Clarity, an
-    /// adjustment slot with one of them, or an effect that runs in it (Neon).
-    /// Mirrors what its shader skips; without any it copies its input.
+    /// Whether the scene effects pass (`apply_scene_effects_node`) runs: where
+    /// it changes the image, with global Saturation, Vibrance, Texture or
+    /// Clarity, an adjustment slot with one of them, or an effect that runs in
+    /// it (Neon), which mirrors what its shader skips; and where it copies its
+    /// input for Surface, whose cascade measures the first work texture and
+    /// which changes the image in the second.
     pub(super) fn needs_scene_effects_pass(&self) -> bool {
         let [global_texture, global_clarity, ..] = self.effects.presence;
         let set = |value: f32| value != 0.0;
@@ -1312,6 +1314,9 @@ impl GpuParams {
             || set(self.scene_tone.vibrance)
             || set(global_texture)
             || set(global_clarity)
+            || self
+                .surface_levels()
+                .is_some_and(|levels| levels > 0 || self.needs_local_tone_pass())
             || self.mask_slots().iter().any(|mask| {
                 if mask.runs_in(EffectPass::SceneEffects) {
                     return true;
@@ -1324,6 +1329,39 @@ impl GpuParams {
                         .iter()
                         .any(|value| value.abs() > 1e-7)
             })
+    }
+
+    /// How many levels of Surface's cascade (surface.wgsl) run, `None` without
+    /// the effect: none for Glow alone, and in a reduced preview only those up
+    /// to the widest base. Otherwise odd, so the last level lands in the output
+    /// scratch, which `apply_surface_node` then reads.
+    pub(super) fn surface_levels(&self) -> Option<usize> {
+        let mut slots = self
+            .mask_slots()
+            .iter()
+            .filter(|mask| mask.runs_in(EffectPass::Surface))
+            .peekable();
+        slots.peek()?;
+        if !slots.any(|mask| {
+            [surface::SHINE, surface::PORES, surface::BLOTCHES]
+                .iter()
+                .any(|&lane| mask.lane(lane) != 0.0)
+        }) {
+            return Some(0);
+        }
+        // `resolution_scale` in common.wgsl.
+        let short_edge = self.camera.full_width.min(self.camera.full_height).max(1) as f32;
+        let source_edge = match self.camera.source_short_edge {
+            0 => short_edge,
+            edge => edge as f32,
+        };
+        let scale = (source_edge / 1080.0).clamp(0.55, MAX_RESOLUTION_SCALE as f32) * short_edge
+            / source_edge;
+        let sigma = SURFACE_WIDEST_SIGMA * scale;
+        // The level count whose variance (`detail_level_variance`) is sigma²,
+        // with a margin for the shader's rounding.
+        let levels = 0.5 * (3.0 * sigma * sigma + 1.0).log2() + 1e-3;
+        Some((levels.ceil() as usize | 1).min(DETAIL_PYRAMID_LEVELS))
     }
 
     /// Whether the creative pass (`apply_creative_effects`) changes the image:
@@ -1613,6 +1651,13 @@ impl GpuParams {
         self.mask_slots().iter().any(neon_lights_scene)
     }
 
+    /// Whether a Surface slot changes the broad light.
+    fn needs_broad_light(&self) -> bool {
+        self.mask_slots()
+            .iter()
+            .any(|mask| mask.applies(MaskEffect::Surface) && mask.lane(surface::GLOW) != 0.0)
+    }
+
     /// Whether an effect reads `map`, which the tone stage, or the export tone
     /// prepass, must then build.
     pub(super) fn needs_full_image_map(&self, map: FullImageMap) -> bool {
@@ -1620,6 +1665,7 @@ impl GpuParams {
             FullImageMap::ImageLights => self.needs_image_lights(),
             FullImageMap::Haze => self.needs_haze(),
             FullImageMap::Contours => self.needs_contours(),
+            FullImageMap::BroadLight => self.needs_broad_light(),
         }
     }
 

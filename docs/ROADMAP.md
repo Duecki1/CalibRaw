@@ -73,7 +73,8 @@ Checked items are done. Order within a section is not a priority.
 - [ ]  Collections
 - [X]  Tiff thumbnails
 - [X]  Stale thumbnail re-rendering
-- [ ]  Faster initial indexing on HDDs, automatic HDD mode
+- [ ]  Faster initial indexing on HDDs
+- [X]  Automatic HDD mode
 - [X]  Duplicate-file export naming (`_1`, `_2`, …)
 - [X]  Keep zoom when switching color profiles
 - [ ]  Better drag and drop

@@ -62,7 +62,7 @@ pub(crate) use version_update::{
 };
 mod worker;
 use worker::drain_worker_events;
-use worker::spawn_ui_worker;
+pub(crate) use worker::spawn_ui_worker;
 use worker::{model_download_progress, poll_ai_job, AiJobUpdate};
 
 mod decoded_raw_cache;
@@ -113,7 +113,7 @@ pub(crate) use decoded_raw_cache::{DecodeKey, DecodeRequest, DecodedRaw, Decoded
 pub(crate) use develop_state::*;
 pub(crate) use edit_package::{EditPackageState, ReloadAfter};
 pub(crate) use effect_graphics::{
-    EffectGraphicRequest, EffectGraphicsState, GraphicPick, GraphicPickKind,
+    EffectGraphicRequest, EffectGraphicsState, GraphicPickKind, GraphicRequest, ImageCropDialog,
 };
 pub(crate) use effect_handles::{
     EffectComponentRef, EffectHandle, EffectHandleAction, EffectHandleEdit, EffectList,
@@ -270,6 +270,8 @@ impl CalibRawApp {
             self.set_full_screen(false);
             self.pause_raw_edit_timer();
             self.hide_original_preview();
+            self.preview.original_fade.clear();
+            self.develop_ui.ai_update_prompt = false;
             self.platform.release_free_memory();
         }
         if self.ui.active_tab == AppTab::Settings {
@@ -460,7 +462,7 @@ mod geometry;
 mod processing_export;
 pub(crate) use geometry::AutoGeometry;
 use geometry::AutoGeometryResult;
-pub(crate) use processing_export::OriginalPictures;
+pub(crate) use processing_export::{CropPicture, FadeLayer, OriginalFade, OriginalPictures};
 mod guide;
 pub(crate) use guide::{GuidePreferences, GuideState};
 mod unsupported_gpu;
@@ -479,7 +481,6 @@ use lifecycle::{
     masks_have_missing_range_sources, needs_canonical_mask_source,
     reconstruct_canonical_mask_source,
 };
-use sidecar_persistence::sidecar_interaction_active;
 pub(crate) use sidecar_persistence::SaveStatus;
 
 pub(crate) mod preview_visibility;

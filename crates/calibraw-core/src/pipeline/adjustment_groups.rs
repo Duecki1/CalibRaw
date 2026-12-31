@@ -177,6 +177,7 @@ impl ExposureParams {
             vibrance,
             treatment,
             brightness,
+            parametric_curve,
             tone_curve,
             tone_curve_response,
             tone_curve_red,
@@ -246,6 +247,7 @@ impl ExposureParams {
             }
             ExposureSection::Group(AdjustmentGroup::ToneCurve) => {
                 self.brightness = brightness;
+                self.parametric_curve = parametric_curve;
                 self.tone_curve = tone_curve;
                 self.tone_curve_response = tone_curve_response;
                 self.tone_curve_red = tone_curve_red;

@@ -201,19 +201,20 @@ impl CalibRawApp {
             })
     }
 
-    /// The texture to show instead of the fitted proxy, while it is current.
-    pub(crate) fn full_resolution_texture(&self) -> Option<egui::TextureId> {
+    /// The picture to show instead of the fitted proxy, while it is current.
+    pub(crate) fn full_resolution_picture(&self) -> Option<&egui::TextureHandle> {
         let state = &self.preview.full_resolution;
         let image = state.image.as_ref()?;
         (state.enabled
+            // Until the fade to the original has a copy of what shows.
+            && (!self.preview.original_requested || self.preview.original_fade.is_due())
             && Some(image.output) == self.fitted_output()
             && image.document_generation == self.persistence.document_generation
             && !self.preview.zoomed_in()
-            && !self.preview.original_requested
             // The original beside it is only as sharp as the fitted preview.
             && !self.compare_paints_original()
             && !self.preview.processing_pending())
-        .then(|| image.texture.id())
+        .then_some(&image.texture)
     }
 
     /// Whether the full-resolution render may start: idle, nothing else

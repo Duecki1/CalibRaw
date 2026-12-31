@@ -988,9 +988,10 @@ fn shared_review(assets: &[LibraryAsset]) -> crate::sidecar::PhotoReview {
     })
 }
 
-/// The bar shown while selecting: the count, Select all, rating and flags,
-/// the photo actions and the way back to browsing. It always fits the
-/// library's width: actions give up their labels first, then their buttons.
+/// The bar shown while selecting: the count, Select all, Select by list,
+/// rating and flags, the photo actions and the way back to browsing. It
+/// always fits the library's width: actions give up their labels first, then
+/// their buttons.
 pub(super) fn show_library_selection_action_bar(
     ui: &Ui,
     app: &mut CalibRawApp,
@@ -1004,7 +1005,7 @@ pub(super) fn show_library_selection_action_bar(
     let compact = !moduwu_design::ResponsiveWidth::from_width(bounds.width()).is_wide();
     let count = selected.len();
     let caps = app.caps();
-    // A phone keeps the count, Select all, Share, ⋯ and ✕; rating, flag and
+    // A phone keeps the count, both Selects, Share, ⋯ and ✕; rating, flag and
     // the other actions wait in ⋯, which holds them all.
     let phone = caps.is_mobile() && compact;
     let can_paste_adjustments = app.library.has_copied_adjustments();
@@ -1012,6 +1013,7 @@ pub(super) fn show_library_selection_action_bar(
     let action_enabled = library_actions_enabled(app) && count > 0;
     let inner_margin = moduwu_design::SPACE_SM;
     let mut select_all = false;
+    let mut select_by_list = false;
     let mut clear_selection = false;
     let bar = egui::Area::new(egui::Id::new("library-selection-action-bar"))
         .order(super::view::BOTTOM_BAR_ORDER)
@@ -1044,9 +1046,9 @@ pub(super) fn show_library_selection_action_bar(
                         } else {
                             tr_fmt("{count} selected", &[("count", &count)])
                         };
-                    // The count, Select all, rating (not on a phone), ✕ and
-                    // the separators always show; the actions share what is
-                    // left.
+                    // The count, Select all, Select by list, rating (not on a
+                    // phone), ✕ and the separators always show; the actions
+                    // share what is left.
                     let review = if phone {
                         0.0
                     } else {
@@ -1054,7 +1056,7 @@ pub(super) fn show_library_selection_action_bar(
                     };
                     let fixed = body_text_width(ui, count_label.clone())
                         + spacing
-                        + icon
+                        + 2.0 * icon
                         + review
                         + separator
                         + icon;
@@ -1083,6 +1085,13 @@ pub(super) fn show_library_selection_action_bar(
                             egui_phosphor::bold::SELECTION_ALL,
                             moduwu_design::toolbar_icon_size(),
                             tr("Select all"),
+                        )
+                        .clicked();
+                        select_by_list = moduwu_design::ghost_icon_button(
+                            ui,
+                            egui_phosphor::bold::LIST_MAGNIFYING_GLASS,
+                            moduwu_design::toolbar_icon_size(),
+                            tr("Select by list"),
                         )
                         .clicked();
                         if !phone {
@@ -1144,6 +1153,9 @@ pub(super) fn show_library_selection_action_bar(
     if select_all {
         app.library.select_all();
     }
+    if select_by_list {
+        app.library.select_by_list = Some(Default::default());
+    }
     if clear_selection {
         app.library.clear_selection();
     }
@@ -1191,6 +1203,7 @@ pub(crate) fn show_library_action_overlays(
     }
 
     show_library_raw_name_dialog(ui, app, frame);
+    super::select_by_list::show_dialog(ui.ctx(), &mut app.library);
     super::merge::show_dialog(ui, app, frame);
 
     let copy_choice = app

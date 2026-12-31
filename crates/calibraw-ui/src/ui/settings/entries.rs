@@ -501,10 +501,10 @@ const PERFORMANCE: &[Group] = &[
                 Settings::show_decoded_raw_cache)
                 .found_by(&["Decoded RAW cache (files)", "RAM"])
                 .when(|app| !app.caps().constrained_memory()),
-            Setting::switch("hdd", "Optimize for hard drives",
-                "Reads one photo file at a time, which is faster for libraries on spinning hard drives. Thumbnails are still decoded in parallel. Leave it off for SSDs and memory cards.",
-                |app| app.preferences.hdd_mode, CalibRawApp::set_hdd_mode)
-                .found_by(&["HDD mode", "Hard disk"])
+            Setting::form("hdd", "Detect hard drives automatically",
+                "Reads one photo file at a time while the library folder is on a spinning hard drive. Turn it off to choose yourself.",
+                Settings::show_hdd_mode)
+                .found_by(&["Optimize for hard drives", "HDD mode", "Hard disk"])
                 .when(|app| !app.caps().constrained_memory()),
             Setting::view("thumbnail-workers", "Set thumbnail loading automatically",
                 "Thumbnails loaded at once", Settings::show_thumbnail_workers)

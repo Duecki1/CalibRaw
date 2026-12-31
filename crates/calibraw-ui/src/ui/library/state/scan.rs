@@ -95,6 +95,10 @@ impl LibraryState {
                     {
                         log::warn!("could not start the library folder scanner: {error}");
                     }
+                    let _ = event_sender.send(ScanEvent::HardDrive {
+                        generation,
+                        hard_drive: crate::platform::is_on_hard_drive(&folder),
+                    });
                     let scan = match scan_folder(&folder, include_subfolders, || {
                         cancellation.load(Ordering::Acquire) != generation
                     }) {
@@ -433,6 +437,12 @@ impl LibraryState {
             };
 
             match event {
+                ScanEvent::HardDrive {
+                    generation,
+                    hard_drive,
+                } if generation == self.generation.load(Ordering::Acquire) => {
+                    self.set_on_hard_drive(hard_drive);
+                }
                 ScanEvent::FolderTree { generation, tree }
                     if generation == self.generation.load(Ordering::Acquire) =>
                 {

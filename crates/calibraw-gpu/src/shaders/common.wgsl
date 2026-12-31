@@ -216,9 +216,10 @@ struct SceneToneUniforms {
     // taken to be rendered with it, so VIEW_TRANSFORM_DISPLAY_RETONE inverts it.
     reference_sigmoid_curve: vec4<f32>,
     reference_sigmoid_power: vec4<f32>,
-    // Master, red, green and blue point curves. Blocks 0-7 hold point pairs
-    // (x0, y0, x1, y1) in curve-encoded [0, 1]; block 8 is (count, identity, 0, 0).
-    tone_curves: array<array<vec4<f32>, 9>, 4>,
+    // Master, red, green and blue point curves and the parametric curve. Blocks
+    // 0-7 hold point pairs (x0, y0, x1, y1) in curve-encoded [0, 1]; block 8 is
+    // (count, identity, 0, 0).
+    tone_curves: array<array<vec4<f32>, 9>, 5>,
     hsl_hue_0_field: vec4<f32>,
     hsl_hue_1_field: vec4<f32>,
     hsl_saturation_0_field: vec4<f32>,
@@ -570,6 +571,19 @@ fn image_light_grid() -> vec2<u32> {
     return full_image_grid(IMAGE_LIGHT_GRID_LONG);
 }
 
+// Broad light (tone_analysis.wgsl): how bright the photo is in and around each
+// cell of a coarse full-image grid with BROAD_LIGHT_GRID_LONG cells along its
+// longer edge, for each of BROAD_LIGHT_BINS brightnesses of half a stop from
+// TONE_EV_MIN to TONE_EV_MAX, stored in a texture and a buffer sized for a square
+// grid. Match BROAD_LIGHT_GRID_LONG and BROAD_LIGHT_BINS in Rust.
+const BROAD_LIGHT_GRID_LONG: u32 = 32u;
+const BROAD_LIGHT_BINS: u32 = 56u;
+
+// Cells of the broad light grid across and down the full image.
+fn broad_light_grid() -> vec2<u32> {
+    return full_image_grid(BROAD_LIGHT_GRID_LONG);
+}
+
 // Contours (tone_analysis.wgsl `accumulate_contours`): how much of each cell of a
 // coarse full-image grid lies on the photo's contours, for effects that emit light
 // along them (Neon, scene_emission.wgsl). A cell counts its sampled pixels by the
@@ -602,8 +616,6 @@ const CONTOUR_CONTRAST_STOPS_PER_BIN: f32 = 0.6666667;
 const CONTOUR_BRIGHTNESS_LOWEST_EV: f32 = -12.0;
 const CONTOUR_BRIGHTNESS_STOPS_PER_BIN: f32 = 2.0;
 const CONTOUR_MIDDLE_GREY: f32 = 0.18;
-// Samples per cell edge at most; larger cells sample a lattice.
-const CONTOUR_SAMPLES_PER_CELL_EDGE: i32 = 16;
 
 // Cells of the contour grid across and down the full image.
 fn contour_grid() -> vec2<u32> {
@@ -639,11 +651,6 @@ fn contour_brightness_at(bin: u32) -> f32 {
 // cell on a line by their own spacing over this one.
 fn contour_radius() -> i32 {
     return max(i32(round(resolution_scale(0.55, 3.0))), 1);
-}
-
-// Pixels between samples along a cell edge `span` pixels long.
-fn contour_sample_step(span: i32) -> i32 {
-    return max(span / CONTOUR_SAMPLES_PER_CELL_EDGE, 1);
 }
 
 // The full image in shorter-edge units, the unit the scene's image points are in.

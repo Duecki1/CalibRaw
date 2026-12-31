@@ -260,12 +260,13 @@ impl CalibRawApp {
         self.egui_ctx.request_repaint();
     }
 
-    pub(crate) fn set_hdd_mode(&mut self, enabled: bool) {
-        if self.preferences.hdd_mode == enabled {
-            return;
-        }
-        self.preferences.hdd_mode = enabled;
-        calibraw_core::serialized_reads::set_enabled(enabled);
+    pub(crate) fn set_automatic_hdd_mode(&mut self, automatic: bool) {
+        self.library.set_automatic_hdd_mode(automatic);
+        self.persist_performance_settings();
+    }
+
+    pub(crate) fn set_manual_hdd_mode(&mut self, enabled: bool) {
+        self.library.set_manual_hdd_mode(enabled);
         self.persist_performance_settings();
     }
 
@@ -854,7 +855,8 @@ impl CalibRawApp {
             onnx_runtime_mode: self.ai.runtime_mode,
             graphics_backend: self.preferences.graphics_backend,
             discord_rich_presence: self.preferences.discord_rich_presence,
-            hdd_mode: self.preferences.hdd_mode,
+            hdd_mode_automatic: self.library.hdd_mode().automatic,
+            hdd_mode: self.library.hdd_mode().manual,
             xmp_review_sync: self.preferences.xmp_review.sync,
             xmp_sidecar_name: self.preferences.xmp_review.sidecar_name,
             xmp_label_names: self.preferences.xmp_review.label_names.clone(),
