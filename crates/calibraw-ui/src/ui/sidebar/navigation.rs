@@ -1010,14 +1010,25 @@ impl Sidebar {
     ) -> bool {
         let mut picking = app.develop_ui.area_picker == Some(AreaPicker::WhiteBalance);
         let loading = photo_contents::loading(app);
+        let auto_wb_available = !loading && app.auto_wb_available();
+        let local_white_balance_active = app.develop.local_white_balance.is_some();
         let changes = Self::show_color(
             ui,
             &mut app.develop.exposure,
             raw,
             loading,
             &mut picking,
+            auto_wb_available,
+            local_white_balance_active,
             foldable,
         );
+        if changes.clear_local_white_balance && app.develop.local_white_balance.is_some() {
+            app.install_local_white_balance(None);
+        }
+        if changes.auto_wb {
+            picking = false;
+            app.request_auto_wb();
+        }
         if changes.show_mix {
             // The white balance is picked on the card this leaves.
             picking = false;
@@ -1027,7 +1038,7 @@ impl Sidebar {
         }
         app.develop_ui
             .set_area_picker(AreaPicker::WhiteBalance, picking);
-        changes.exposure
+        changes.exposure || (changes.clear_local_white_balance && local_white_balance_active)
     }
 
     /// Whether a photo is open or opening and there is a LUT to show or a

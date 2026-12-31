@@ -425,7 +425,8 @@ impl CalibRawApp {
             let masks = self.preview_mask_stack();
             let params = GpuParams::new(&self.preview_exposure(), &masks, &prepared.preview_raw)
                 .with_vignette_geometry(self.develop.geometry)
-                .with_look_lut(self.preview_look().as_ref());
+                .with_look_lut(self.preview_look().as_ref())
+                .with_local_white_balance(self.preview_local_white_balance().as_ref());
             self.replace_fitted_graph(
                 params,
                 &masks,
@@ -468,6 +469,7 @@ impl CalibRawApp {
         self.preview.detail_urgent = false;
         self.develop.target_exposure = self.preview_exposure();
         self.develop.target_look = self.preview_look();
+        self.develop.target_local_white_balance = self.preview_local_white_balance();
         // The dispatch renders a graph updated in place, on the worker, with
         // its last picture shown until then.
         self.preview.pending_stage = in_place.then_some(ProcessingStage::Raw);

@@ -181,6 +181,7 @@ struct FullResolutionJob {
     remove: Arc<RemoveEditState>,
     geometry: GeometryTransform,
     look: Option<crate::luts::ResolvedLook>,
+    local_white_balance: Option<Arc<crate::pipeline::LocalWhiteBalanceMap>>,
     programs: Option<RawGpuProgramTemplate>,
     /// The longest edge of the result.
     target_edge: u32,
@@ -318,6 +319,7 @@ impl CalibRawApp {
             remove: Arc::clone(&self.inpaint.edits),
             geometry: self.develop.geometry,
             look: self.develop.target_look.clone(),
+            local_white_balance: self.develop.target_local_white_balance.clone(),
             programs: self.preview.program_template.clone(),
             target_edge,
             cancel: Arc::clone(&cancel),
@@ -467,7 +469,8 @@ fn render_full_resolution(job: &FullResolutionJob) -> anyhow::Result<FullResolut
     }
     let params = GpuParams::new(&job.exposure, &job.masks, raw)
         .with_vignette_geometry(job.geometry)
-        .with_look_lut(job.look.as_ref());
+        .with_look_lut(job.look.as_ref())
+        .with_local_white_balance(job.local_white_balance.as_ref());
     let options = PipelineOptions {
         programs: job.programs.as_ref(),
         ..fitted_pipeline_options(job.masks.masks.len())

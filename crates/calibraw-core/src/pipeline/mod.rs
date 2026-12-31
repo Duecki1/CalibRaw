@@ -22,6 +22,7 @@ pub mod hdr;
 mod lens_correction;
 mod lens_shading;
 pub mod lensfun;
+pub mod local_white_balance;
 mod mask_region;
 pub mod masks;
 mod mosaic_resample;
@@ -87,6 +88,10 @@ pub use lens_correction::{
 pub use lens_shading::LensShadingMap;
 pub use lensfun::{
     apply_lensfun_correction, lensfun_catalog, LensfunCatalog, LensfunCorrections, LensfunLens,
+};
+pub use local_white_balance::{
+    LocalWhiteBalanceMap, LOCAL_WHITE_BALANCE_MAX_EDGE, LOCAL_WHITE_BALANCE_MAX_LOG_CHROMA,
+    LOCAL_WHITE_BALANCE_MAX_WORDS,
 };
 pub use mask_region::{mask_region_texture_extent, mask_source_region_uv};
 pub use masks::{

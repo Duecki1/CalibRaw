@@ -347,6 +347,7 @@ fn render_saved_edits(render: SavedEditsRender<'_>) -> Result<(RawThumbnail, boo
         remove,
         lens,
         look_lut,
+        local_white_balance,
         mut camera_match,
         ..
     } = edits;
@@ -411,11 +412,15 @@ fn render_saved_edits(render: SavedEditsRender<'_>) -> Result<(RawThumbnail, boo
         Arc::clone(&full_raw)
     };
 
+    let rendered_local_wb = local_white_balance
+        .as_ref()
+        .filter(|_| exposure.card_on(CardSwitch::Color));
     let mut masks = Arc::unwrap_or_clone(masks);
     let params = |masks: &MaskStack, look: Option<&ResolvedLook>| {
         GpuParams::new(&rendered, masks, &preview_raw)
             .with_vignette_geometry(geometry)
             .with_look_lut(look)
+            .with_local_white_balance(rendered_local_wb)
     };
     let pipeline = gpu.pipeline(
         &preview_raw,

@@ -312,6 +312,7 @@ fn shared_uniform_and_mask_structs_match_rust_layouts() {
                 film_gains,
                 capture_sharpening,
                 capture_clip,
+                local_wb_map,
             }),
         ),
         (

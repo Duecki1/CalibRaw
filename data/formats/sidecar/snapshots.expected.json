@@ -1093,7 +1093,7 @@
       "error": "invalid sidecar JSON: Invalid symbol 58, offset 6. at line 1 column 4905"
     },
     "Newer schema": {
-      "error": "sidecar schema 99 is newer than supported schema 20"
+      "error": "sidecar schema 99 is newer than supported schema 21"
     },
     "People": {
       "edit_fingerprint": "41c7fd4dacf8b0eb",

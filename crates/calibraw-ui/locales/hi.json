@@ -2812,5 +2812,22 @@
   "Show each photo at 100% where the camera focused": "हर फ़ोटो को 100% पर वहाँ दिखाएँ जहाँ कैमरे ने फ़ोकस किया",
   "Shows photos that are softer than the best of their burst, or not sharp anywhere. Photos appear as they are checked.": "वे फ़ोटो दिखाता है जो अपने बर्स्ट की सबसे अच्छी फ़ोटो से कम शार्प हैं या कहीं भी शार्प नहीं हैं। जाँच होते ही फ़ोटो दिखाई देती हैं।",
   "the focus check stopped unexpectedly": "फ़ोकस की जाँच अप्रत्याशित रूप से रुक गई",
-  "the photo could not be read": "फ़ोटो पढ़ी नहीं जा सकी"
+  "the photo could not be read": "फ़ोटो पढ़ी नहीं जा सकी",
+  "estimate white balance and mixed lighting": "व्हाइट बैलेंस और मिश्रित प्रकाश का अनुमान लगाने",
+  "{name} runs locally on CPU at {edge} × {edge} pixels. License: {license}.": "{name} स्थानीय रूप से CPU पर {edge} × {edge} पिक्सेल पर चलता है। लाइसेंस: {license}।",
+  "Estimating white balance": "व्हाइट बैलेंस का अनुमान लगाया जा रहा है",
+  "Analyzing lighting…": "प्रकाश का विश्लेषण किया जा रहा है…",
+  "Sampling RAW image…": "RAW छवि का नमूना लिया जा रहा है…",
+  "Estimating lighting…": "प्रकाश का अनुमान लगाया जा रहा है…",
+  "White balance already looks good.": "व्हाइट बैलेंस पहले से ही ठीक दिखता है।",
+  "Auto (mixed lighting)": "ऑटो (मिश्रित प्रकाश)",
+  "Neutralize": "न्यूट्रलाइज़",
+  "Neutralize model artifact": "न्यूट्रलाइज़ मॉडल फ़ाइल",
+  "Neutralize finished": "न्यूट्रलाइज़ पूर्ण हुआ",
+  "The Neutralize worker stopped unexpectedly.": "न्यूट्रलाइज़ वर्कर अप्रत्याशित रूप से रुक गया।",
+  "Neutralize failed: {error}": "न्यूट्रलाइज़ विफल रहा: {error}",
+  "Neutralize applied.": "न्यूट्रलाइज़ लागू किया गया।",
+  "Neutralize applied with local mixed-light correction.": "स्थानीय मिश्रित-प्रकाश सुधार के साथ न्यूट्रलाइज़ लागू किया गया।",
+  "Neutralize: detect and correct color cast or mixed lighting": "न्यूट्रलाइज़: रंग कास्ट या मिश्रित प्रकाश का पता लगाएं और सुधारें",
+  "Neutralize was uncertain; left unchanged.": "न्यूट्रलाइज़ अनिश्चित था; अपरिवर्तित छोड़ा गया।"
 }

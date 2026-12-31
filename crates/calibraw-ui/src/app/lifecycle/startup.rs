@@ -124,6 +124,8 @@ impl CalibRawApp {
                 camera_preview: None,
                 camera_match_requested: None,
                 target_look: None,
+                local_white_balance: None,
+                target_local_white_balance: None,
                 target_profile_color: None,
                 profile_preview: Default::default(),
                 geometry,

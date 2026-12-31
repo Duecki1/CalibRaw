@@ -2812,5 +2812,22 @@
   "Show each photo at 100% where the camera focused": "Mostra ogni foto al 100% dove la fotocamera ha messo a fuoco",
   "Shows photos that are softer than the best of their burst, or not sharp anywhere. Photos appear as they are checked.": "Mostra le foto meno nitide della migliore della loro raffica o non nitide in nessun punto. Le foto compaiono man mano che vengono controllate.",
   "the focus check stopped unexpectedly": "il controllo della messa a fuoco si è interrotto inaspettatamente",
-  "the photo could not be read": "non è stato possibile leggere la foto"
+  "the photo could not be read": "non è stato possibile leggere la foto",
+  "estimate white balance and mixed lighting": "stimare il bilanciamento del bianco e l’illuminazione mista",
+  "{name} runs locally on CPU at {edge} × {edge} pixels. License: {license}.": "{name} viene eseguito localmente su CPU a {edge} × {edge} pixel. Licenza: {license}.",
+  "Estimating white balance": "Stima del bilanciamento del bianco",
+  "Analyzing lighting…": "Analisi dell’illuminazione…",
+  "Sampling RAW image…": "Campionamento dell’immagine RAW…",
+  "Estimating lighting…": "Stima dell’illuminazione…",
+  "White balance already looks good.": "Il bilanciamento del bianco sembra già corretto.",
+  "Auto (mixed lighting)": "Auto (luce mista)",
+  "Neutralize": "Neutralizza",
+  "Neutralize model artifact": "File del modello Neutralizza",
+  "Neutralize finished": "Neutralizza completato",
+  "The Neutralize worker stopped unexpectedly.": "Il processo Neutralizza si è interrotto in modo imprevisto.",
+  "Neutralize failed: {error}": "Neutralizza non riuscito: {error}",
+  "Neutralize applied.": "Neutralizza applicato.",
+  "Neutralize applied with local mixed-light correction.": "Neutralizza applicato con correzione locale della luce mista.",
+  "Neutralize: detect and correct color cast or mixed lighting": "Neutralizza: rileva e correggi dominanti cromatiche o luci miste",
+  "Neutralize was uncertain; left unchanged.": "Neutralizza era incerto; lasciato invariato."
 }

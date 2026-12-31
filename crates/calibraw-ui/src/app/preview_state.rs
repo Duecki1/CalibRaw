@@ -467,6 +467,7 @@ pub(crate) struct LoadedPreview {
     /// The edit's LUT, and its table when the LUT library holds it.
     pub(super) look_lut: Option<crate::luts::LookLut>,
     pub(super) look_lut_table: Option<Arc<crate::luts::CubeLut>>,
+    pub(super) local_white_balance: Option<Arc<crate::pipeline::LocalWhiteBalanceMap>>,
     /// The Camera match the photo opened with: its saved one, or one fitted
     /// as it opened (`camera_match.rs`).
     pub(super) camera_match: crate::pipeline::camera_look::CameraMatch,

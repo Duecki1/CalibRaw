@@ -2812,5 +2812,22 @@
   "Show each photo at 100% where the camera focused": "Показывать каждую фотографию в масштабе 100 % там, где камера сфокусировалась",
   "Shows photos that are softer than the best of their burst, or not sharp anywhere. Photos appear as they are checked.": "Показывает фотографии, менее резкие, чем лучшая в их серии, или нерезкие везде. Фотографии появляются по мере проверки.",
   "the focus check stopped unexpectedly": "проверка фокуса неожиданно прекратилась",
-  "the photo could not be read": "не удалось прочитать фотографию"
+  "the photo could not be read": "не удалось прочитать фотографию",
+  "estimate white balance and mixed lighting": "оценить баланс белого и смешанное освещение",
+  "{name} runs locally on CPU at {edge} × {edge} pixels. License: {license}.": "{name} работает локально на ЦП с разрешением {edge} × {edge} пикселей. Лицензия: {license}.",
+  "Estimating white balance": "Оценивается баланс белого",
+  "Analyzing lighting…": "Анализ освещения…",
+  "Sampling RAW image…": "Сэмплирование RAW-изображения…",
+  "Estimating lighting…": "Оценка освещения…",
+  "White balance already looks good.": "Баланс белого уже выглядит правильно.",
+  "Auto (mixed lighting)": "Авто (смешанный свет)",
+  "Neutralize": "Нейтрализовать",
+  "Neutralize model artifact": "Файл модели «Нейтрализовать»",
+  "Neutralize finished": "Нейтрализация завершена",
+  "The Neutralize worker stopped unexpectedly.": "Фоновый процесс «Нейтрализовать» неожиданно остановился.",
+  "Neutralize failed: {error}": "Ошибка нейтрализации: {error}",
+  "Neutralize applied.": "Нейтрализация применена.",
+  "Neutralize applied with local mixed-light correction.": "Нейтрализация применена с локальной коррекцией смешанного освещения.",
+  "Neutralize: detect and correct color cast or mixed lighting": "Нейтрализовать: обнаружить и исправить цветовой оттенок или смешанное освещение",
+  "Neutralize was uncertain; left unchanged.": "Нейтрализация не уверена в результате; оставлено без изменений."
 }

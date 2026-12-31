@@ -158,6 +158,7 @@ impl BatchEdit {
         );
         if let Some(white_balance) = self.white_balance {
             exposure.white_balance = white_balance;
+            edits.local_white_balance = None;
         }
         if let Some(treatment) = self.treatment {
             exposure.treatment = treatment;

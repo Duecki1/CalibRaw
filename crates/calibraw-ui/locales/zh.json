@@ -2812,5 +2812,22 @@
   "Show each photo at 100% where the camera focused": "以 100% 显示每张照片的对焦位置",
   "Shows photos that are softer than the best of their burst, or not sharp anywhere. Photos appear as they are checked.": "显示不如同组连拍中最佳照片清晰，或没有任何清晰部分的照片。照片会在检查后陆续出现。",
   "the focus check stopped unexpectedly": "对焦检查意外停止",
-  "the photo could not be read": "无法读取照片"
+  "the photo could not be read": "无法读取照片",
+  "estimate white balance and mixed lighting": "估算白平衡和混合光源",
+  "{name} runs locally on CPU at {edge} × {edge} pixels. License: {license}.": "{name} 在本地 CPU 上以 {edge} × {edge} 像素运行。许可证：{license}。",
+  "Estimating white balance": "正在估算白平衡",
+  "Analyzing lighting…": "正在分析光线…",
+  "Sampling RAW image…": "正在采样 RAW 图像…",
+  "Estimating lighting…": "正在估算光线…",
+  "White balance already looks good.": "白平衡已经很好。",
+  "Auto (mixed lighting)": "自动（混合光源）",
+  "Neutralize": "中性化",
+  "Neutralize model artifact": "中性化模型文件",
+  "Neutralize finished": "中性化完成",
+  "The Neutralize worker stopped unexpectedly.": "中性化后台进程意外停止。",
+  "Neutralize failed: {error}": "中性化失败：{error}",
+  "Neutralize applied.": "已应用中性化。",
+  "Neutralize applied with local mixed-light correction.": "已应用带局部混合光校正的中性化。",
+  "Neutralize: detect and correct color cast or mixed lighting": "中性化：检测并校正色偏或混合光源",
+  "Neutralize was uncertain; left unchanged.": "中性化结果不确定；保持不变。"
 }

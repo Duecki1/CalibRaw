@@ -59,6 +59,7 @@ impl CalibRawApp {
             camera_profile_unchecked: false,
             look_lut: self.develop.look_lut.clone(),
             camera_match: self.develop.camera_match.clone(),
+            local_white_balance: self.develop.local_white_balance.clone(),
             subject_refinement: (!masks.subject_refinement.is_empty())
                 .then(|| masks.subject_refinement.clone()),
             masks,

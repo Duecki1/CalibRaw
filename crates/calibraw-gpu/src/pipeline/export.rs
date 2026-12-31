@@ -112,6 +112,8 @@ pub struct TiledExportJob {
     pub remove: RemoveEditState,
     /// The edit's LUT, applied after tone mapping.
     pub look: Option<ResolvedLook>,
+    /// Optional spatial mixed-light white-balance map.
+    pub local_white_balance: Option<Arc<calibraw_core::pipeline::LocalWhiteBalanceMap>>,
     pub files: ExportFiles,
     pub tile_spec: TileSpec,
     pub settings: ExportSettings,
@@ -138,6 +140,7 @@ struct ExportRequest<'a> {
     masks: &'a MaskStack,
     remove: &'a RemoveEditState,
     look: Option<&'a ResolvedLook>,
+    local_white_balance: Option<&'a Arc<calibraw_core::pipeline::LocalWhiteBalanceMap>>,
     /// One file per slide, left to right; a normal export is one slide.
     outputs: &'a [ExportOutput<'a>],
     tile_spec: TileSpec,

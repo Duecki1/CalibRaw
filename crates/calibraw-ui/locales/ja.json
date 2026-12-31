@@ -2812,5 +2812,22 @@
   "Show each photo at 100% where the camera focused": "各写真でカメラがピントを合わせた部分を100%で表示",
   "Shows photos that are softer than the best of their burst, or not sharp anywhere. Photos appear as they are checked.": "連写の中で最も良い写真よりシャープでない写真や、どこもシャープでない写真を表示します。写真は確認が済んだものから表示されます。",
   "the focus check stopped unexpectedly": "ピントの確認が予期せず停止しました",
-  "the photo could not be read": "写真を読み取れませんでした"
+  "the photo could not be read": "写真を読み取れませんでした",
+  "estimate white balance and mixed lighting": "ホワイトバランスと混合光源を推定",
+  "{name} runs locally on CPU at {edge} × {edge} pixels. License: {license}.": "{name}はCPU上で{edge}×{edge}ピクセルでローカル実行します。ライセンス：{license}。",
+  "Estimating white balance": "ホワイトバランスを推定中",
+  "Analyzing lighting…": "光源を解析中…",
+  "Sampling RAW image…": "RAW画像をサンプリング中…",
+  "Estimating lighting…": "光源を推定中…",
+  "White balance already looks good.": "ホワイトバランスはすでに適切です。",
+  "Auto (mixed lighting)": "自動（混合光源）",
+  "Neutralize": "ニュートラル化",
+  "Neutralize model artifact": "ニュートラル化モデルファイル",
+  "Neutralize finished": "ニュートラル化が完了しました",
+  "The Neutralize worker stopped unexpectedly.": "ニュートラル化の処理が予期せず停止しました。",
+  "Neutralize failed: {error}": "ニュートラル化に失敗しました：{error}",
+  "Neutralize applied.": "ニュートラル化を適用しました。",
+  "Neutralize applied with local mixed-light correction.": "部分的なミックス光補正付きでニュートラル化を適用しました。",
+  "Neutralize: detect and correct color cast or mixed lighting": "ニュートラル化：色かぶりやミックス光を検出して補正",
+  "Neutralize was uncertain; left unchanged.": "ニュートラル化の判定が不確実なため変更しませんでした。"
 }

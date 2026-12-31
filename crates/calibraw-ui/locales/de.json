@@ -2812,5 +2812,22 @@
   "Show each photo at 100% where the camera focused": "Jedes Foto bei 100 % dort zeigen, wo die Kamera fokussiert hat",
   "Shows photos that are softer than the best of their burst, or not sharp anywhere. Photos appear as they are checked.": "Zeigt Fotos, die unschärfer sind als das beste ihrer Serie oder nirgends scharf sind. Fotos erscheinen, sobald sie geprüft sind.",
   "the focus check stopped unexpectedly": "die Fokusprüfung wurde unerwartet beendet",
-  "the photo could not be read": "das Foto konnte nicht gelesen werden"
+  "the photo could not be read": "das Foto konnte nicht gelesen werden",
+  "estimate white balance and mixed lighting": "Weißabgleich und Mischlicht zu schätzen",
+  "{name} runs locally on CPU at {edge} × {edge} pixels. License: {license}.": "{name} wird lokal auf der CPU mit {edge} × {edge} Pixeln ausgeführt. Lizenz: {license}.",
+  "Estimating white balance": "Weißabgleich wird geschätzt",
+  "Analyzing lighting…": "Beleuchtung wird analysiert…",
+  "Sampling RAW image…": "RAW-Bild wird abgetastet…",
+  "Estimating lighting…": "Beleuchtung wird geschätzt…",
+  "White balance already looks good.": "Der Weißabgleich sieht bereits gut aus.",
+  "Auto (mixed lighting)": "Auto (Mischlicht)",
+  "Neutralize": "Neutralisieren",
+  "Neutralize model artifact": "Modelldatei für Neutralisieren",
+  "Neutralize finished": "Neutralisieren abgeschlossen",
+  "The Neutralize worker stopped unexpectedly.": "Der Hintergrundprozess für Neutralisieren wurde unerwartet beendet.",
+  "Neutralize failed: {error}": "Neutralisieren fehlgeschlagen: {error}",
+  "Neutralize applied.": "Neutralisieren angewendet.",
+  "Neutralize applied with local mixed-light correction.": "Neutralisieren mit lokaler Mischlichtkorrektur angewendet.",
+  "Neutralize: detect and correct color cast or mixed lighting": "Neutralisieren: Farbstich oder Mischlicht erkennen und korrigieren",
+  "Neutralize was uncertain; left unchanged.": "Neutralisieren war unsicher; unverändert gelassen."
 }

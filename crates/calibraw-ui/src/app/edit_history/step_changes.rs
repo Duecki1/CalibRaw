@@ -658,6 +658,23 @@ impl Changes {
             }
             _ => {}
         }
+        if previous.local_white_balance != next.local_white_balance {
+            let label = |map: &Option<Arc<crate::pipeline::LocalWhiteBalanceMap>>| {
+                if map.is_some() {
+                    Label::Key("Auto (mixed lighting)")
+                } else {
+                    Label::Key("None")
+                }
+            };
+            self.push(
+                EditPart::of_group(AdjustmentGroup::Color),
+                keys(&["White balance"]),
+                Change::Values(
+                    label(&previous.local_white_balance),
+                    label(&next.local_white_balance),
+                ),
+            );
+        }
         let camera = EditPart::CameraMatch;
         match (
             previous.camera_match.component(),

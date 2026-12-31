@@ -178,6 +178,7 @@ fn run_export_worker(
             masks: &job.masks,
             remove: &job.remove,
             look: job.look.as_ref(),
+            local_white_balance: job.local_white_balance.as_ref(),
             outputs,
             tile_spec,
             window,

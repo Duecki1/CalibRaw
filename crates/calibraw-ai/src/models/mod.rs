@@ -2,6 +2,7 @@
 //! turning the output into a mask, a fill or denoised pixels. Sessions,
 //! downloads and the worker thread come from the rest of the crate.
 
+pub mod auto_wb;
 pub mod denoise;
 pub mod depth;
 mod false_sky;

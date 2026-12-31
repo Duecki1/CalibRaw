@@ -75,6 +75,8 @@
 //!   and the blend mode of both. Edits with one are written with schema 19.
 //! - Readers before schema 20 cannot decode the Surface effect. Edits with
 //!   one are written with schema 20.
+//! - Readers before schema 21 would drop a spatial mixed-light white-balance
+//!   map (`local_white_balance`). Edits with one are written with schema 21.
 
 use super::effect_sliders::GlobalSliders;
 use crate::pipeline::graphics::BlendMode;
@@ -131,8 +133,12 @@ pub(crate) const V18_SCHEMA_VERSION: u32 = 18;
 /// Last schema without the Surface effect, and the oldest with the parametric
 /// curve, Text's width, Image's crop and their blend modes.
 pub(crate) const V19_SCHEMA_VERSION: u32 = 19;
-/// The oldest schema with the Surface effect.
-const V20_SCHEMA_VERSION: u32 = 20;
+/// Last schema without a spatial mixed-light white-balance map, and the oldest
+/// with the Surface effect.
+pub(crate) const V20_SCHEMA_VERSION: u32 = 20;
+/// The newest schema an edit needs: the first with a spatial mixed-light
+/// white-balance map (`local_white_balance`).
+const V21_SCHEMA_VERSION: u32 = 21;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
 /// Effects-card sliders at rest.
@@ -207,7 +213,8 @@ pub(crate) fn serialize_color_range<S: Serializer>(
 /// need schema 14, scene depth from the current model schema 15, Depth Range
 /// masks that select by distance schema 16, an image Camera match is fitted to
 /// schema 18, the parametric curve, Text's width, Image's crop and their blend
-/// modes schema 19 and the Surface effect schema 20.
+/// modes schema 19, the Surface effect schema 20 and a spatial mixed-light
+/// white-balance map schema 21.
 pub(crate) fn schema_version(edits: &EditState) -> u32 {
     let masks = &edits.masks;
     let uses_effect = |effects: &[MaskEffect]| {
@@ -237,6 +244,9 @@ pub(crate) fn schema_version(edits: &EditState) -> u32 {
         blocks.any(|block| block.width != 0.0 || block.blend != BlendMode::Normal)
             || items.any(|item| item.crop.is_some() || item.blend != BlendMode::Normal)
     });
+    if edits.local_white_balance.is_some() {
+        return V21_SCHEMA_VERSION;
+    }
     if uses_effect(&[MaskEffect::Surface]) {
         return V20_SCHEMA_VERSION;
     }

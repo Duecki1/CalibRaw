@@ -2812,5 +2812,22 @@
   "Show each photo at 100% where the camera focused": "각 사진에서 카메라가 초점을 맞춘 부분을 100%로 표시",
   "Shows photos that are softer than the best of their burst, or not sharp anywhere. Photos appear as they are checked.": "연속 촬영에서 가장 좋은 사진보다 덜 선명하거나 선명한 곳이 없는 사진을 표시합니다. 사진은 확인되는 대로 나타납니다.",
   "the focus check stopped unexpectedly": "초점 확인이 예기치 않게 중지되었습니다",
-  "the photo could not be read": "사진을 읽지 못했습니다"
+  "the photo could not be read": "사진을 읽지 못했습니다",
+  "estimate white balance and mixed lighting": "화이트 밸런스와 혼합 조명을 추정",
+  "{name} runs locally on CPU at {edge} × {edge} pixels. License: {license}.": "{name}은(는) CPU에서 {edge} × {edge} 픽셀로 로컬에서 실행됩니다. {license} 라이선스.",
+  "Estimating white balance": "화이트 밸런스 추정 중",
+  "Analyzing lighting…": "조명 분석 중…",
+  "Sampling RAW image…": "RAW 이미지 샘플링 중…",
+  "Estimating lighting…": "조명 추정 중…",
+  "White balance already looks good.": "화이트 밸런스가 이미 적절합니다.",
+  "Auto (mixed lighting)": "자동(혼합 조명)",
+  "Neutralize": "중화",
+  "Neutralize model artifact": "중화 모델 파일",
+  "Neutralize finished": "중화 완료",
+  "The Neutralize worker stopped unexpectedly.": "중화 작업자가 예기치 않게 중지되었습니다.",
+  "Neutralize failed: {error}": "중화 실패: {error}",
+  "Neutralize applied.": "중화가 적용되었습니다.",
+  "Neutralize applied with local mixed-light correction.": "국부 혼합광 보정과 함께 중화가 적용되었습니다.",
+  "Neutralize: detect and correct color cast or mixed lighting": "중화: 색조 편향 또는 혼합 조명 감지 및 보정",
+  "Neutralize was uncertain; left unchanged.": "중화 결과가 불확실하여 변경하지 않았습니다."
 }

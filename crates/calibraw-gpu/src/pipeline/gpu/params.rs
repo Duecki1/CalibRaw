@@ -96,6 +96,9 @@ pub(super) struct CameraUniforms {
     /// deconvolution's mask, then where clipping is read (`CAPTURE_CLIP_*`),
     /// then 0.
     pub(super) capture_clip: [f32; 4],
+    /// Local mixed-light white-balance residual grid in `profile_data`:
+    /// `[width, height, offset_words, 0]`. Zero width or height disables it.
+    pub(super) local_wb_map: [u32; 4],
 }
 
 /// `capture_clip[1]`: where capture_deconvolution.wgsl reads clipping.
@@ -412,7 +415,7 @@ pub(super) struct EffectsUniforms {
 
 const _: () =
     assert!(std::mem::size_of::<EffectsUniforms>() == EFFECTS_UNIFORMS_SIZE_BYTES as usize);
-const _: () = assert!(GPU_STAGE_UNIFORM_SIZE_BYTES == 2_624);
+const _: () = assert!(GPU_STAGE_UNIFORM_SIZE_BYTES == 2_640);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -580,6 +583,9 @@ pub struct GpuParams {
     /// The camera profile `camera` describes, whose tables the pipeline
     /// uploads with the parameters.
     pub(super) profile_color: Arc<ProfileColor>,
+    /// Optional spatial mixed-light white-balance residual grid uploaded into
+    /// the tail of `profile_buffer`.
+    pub(super) local_white_balance: Option<Arc<calibraw_core::pipeline::LocalWhiteBalanceMap>>,
     /// The highlight model `camera.highlight_options` describes, uploaded with
     /// the parameters.
     pub(super) highlight_model: Option<Arc<HighlightModel>>,
@@ -959,7 +965,18 @@ impl GpuParams {
             render_tier: RenderTier::default(),
             look_lut: None,
             profile_color: Arc::clone(profile_color),
+            local_white_balance: None,
         }
+    }
+
+    /// Applies a spatial mixed-light white-balance residual grid in
+    /// `scene_source.wgsl` before camera characterization.
+    pub fn with_local_white_balance(
+        mut self,
+        map: Option<&Arc<calibraw_core::pipeline::LocalWhiteBalanceMap>>,
+    ) -> Self {
+        self.local_white_balance = map.cloned();
+        self
     }
 
     /// Adds `ev` to the camera profile's default exposure, the scene

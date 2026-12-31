@@ -2812,5 +2812,22 @@
   "Show each photo at 100% where the camera focused": "Afișează fiecare fotografie la 100% acolo unde a focalizat aparatul",
   "Shows photos that are softer than the best of their burst, or not sharp anywhere. Photos appear as they are checked.": "Afișează fotografiile mai puțin clare decât cea mai bună din rafala lor sau care nu sunt clare nicăieri. Fotografiile apar pe măsură ce sunt verificate.",
   "the focus check stopped unexpectedly": "verificarea focalizării s-a oprit neașteptat",
-  "the photo could not be read": "fotografia nu a putut fi citită"
+  "the photo could not be read": "fotografia nu a putut fi citită",
+  "estimate white balance and mixed lighting": "estima balansul de alb și iluminarea mixtă",
+  "{name} runs locally on CPU at {edge} × {edge} pixels. License: {license}.": "{name} rulează local pe CPU la {edge} × {edge} pixeli. Licență {license}.",
+  "Estimating white balance": "Se estimează balansul de alb",
+  "Analyzing lighting…": "Se analizează iluminarea…",
+  "Sampling RAW image…": "Se eșantionează imaginea RAW…",
+  "Estimating lighting…": "Se estimează iluminarea…",
+  "White balance already looks good.": "Balansul de alb arată deja bine.",
+  "Auto (mixed lighting)": "Auto (lumină mixtă)",
+  "Neutralize": "Neutralizează",
+  "Neutralize model artifact": "Fișier model Neutralizează",
+  "Neutralize finished": "Neutralizarea s-a încheiat",
+  "The Neutralize worker stopped unexpectedly.": "Procesul Neutralizează s-a oprit neașteptat.",
+  "Neutralize failed: {error}": "Neutralizarea a eșuat: {error}",
+  "Neutralize applied.": "Neutralizează a fost aplicat.",
+  "Neutralize applied with local mixed-light correction.": "Neutralizează a fost aplicat cu corecție locală pentru lumină mixtă.",
+  "Neutralize: detect and correct color cast or mixed lighting": "Neutralizează: detectează și corectează dominantele de culoare sau lumina mixtă",
+  "Neutralize was uncertain; left unchanged.": "Neutralizează a fost nesigur; lăsat nemodificat."
 }

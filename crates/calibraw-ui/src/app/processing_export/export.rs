@@ -174,6 +174,7 @@ pub(in crate::app) fn spawn_export_item(
         masks,
         remove,
         look,
+        local_white_balance,
         source_file_name,
         review,
         gpu_export_prewarm,
@@ -232,6 +233,7 @@ pub(in crate::app) fn spawn_export_item(
                     masks,
                     remove,
                     look,
+                    local_white_balance,
                     files,
                     tile_spec: TileSpec::default(),
                     settings,
@@ -691,6 +693,11 @@ impl CalibRawApp {
                 masks,
                 remove: self.inpaint.edits.as_ref().clone(),
                 look,
+                local_white_balance: self.develop.local_white_balance.clone().filter(|_| {
+                    self.develop
+                        .exposure
+                        .card_on(crate::pipeline::CardSwitch::Color)
+                }),
                 source_file_name,
                 review: self.develop.review,
                 gpu_export_prewarm: self.export.gpu_prewarm.as_ref().map(Arc::clone),
@@ -1182,6 +1189,7 @@ impl CalibRawApp {
         self.select_look_lut(None);
         self.replace_scene_rendering(exposure.scene_rendering);
         self.develop.exposure = exposure;
+        self.develop.local_white_balance = None;
         self.reset_camera_match();
         self.develop_ui.point_color = Default::default();
         self.develop_ui.cancel_area_picker();

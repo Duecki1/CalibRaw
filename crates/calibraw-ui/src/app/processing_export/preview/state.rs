@@ -365,7 +365,8 @@ impl CalibRawApp {
                 raw,
                 self.preview_profile_color(raw),
             )
-            .with_look_lut(self.develop.target_look.as_ref());
+            .with_look_lut(self.develop.target_look.as_ref())
+            .with_local_white_balance(self.develop.target_local_white_balance.as_ref());
             (params, Some(Arc::clone(&self.inpaint.edits)), exposure)
         };
         FittedJob {

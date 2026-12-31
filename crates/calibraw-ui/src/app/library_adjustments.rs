@@ -121,6 +121,9 @@ impl EditTransfer<'_> {
         if self.selection().camera_match && !camera_match_applies {
             destination.camera_match = crate::pipeline::camera_look::CameraMatch::Off;
         }
+        if destination.exposure.film.negative().is_some() {
+            destination.local_white_balance = None;
+        }
         // Fading last leaves the other categories as the full transfer set
         // them. A closed photo has no `raw`, so its faded custom white
         // balance keeps the preset's (`ExposureParams::faded_from`).
@@ -258,6 +261,7 @@ impl CalibRawApp {
         let look_lut_changed =
             (selection.lut || replacing) && merged.look_lut != self.develop.look_lut;
         let camera_match_changed = merged.camera_match != self.develop.camera_match;
+        let local_wb_changed = merged.local_white_balance != self.develop.local_white_balance;
         let pipeline_adjustments_changed =
             adjustments_changed || geometry_changed || camera_profile_category_changed;
         let masks_changed = selection.includes_masks() || replacing;
@@ -306,6 +310,10 @@ impl CalibRawApp {
         }
         if camera_match_changed {
             self.install_camera_match(merged.camera_match.clone());
+            self.note_edit_changed();
+        }
+        if local_wb_changed {
+            self.install_local_white_balance(merged.local_white_balance.clone());
             self.note_edit_changed();
         }
         if pipeline_adjustments_changed {

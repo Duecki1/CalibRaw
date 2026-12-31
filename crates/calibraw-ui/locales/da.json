@@ -2812,5 +2812,22 @@
   "Show each photo at 100% where the camera focused": "Vis hvert foto ved 100 % der, hvor kameraet fokuserede",
   "Shows photos that are softer than the best of their burst, or not sharp anywhere. Photos appear as they are checked.": "Viser fotos, der er mindre skarpe end det bedste i deres serie, eller som ikke er skarpe nogen steder. Fotos vises, efterhånden som de er kontrolleret.",
   "the focus check stopped unexpectedly": "fokuskontrollen stoppede uventet",
-  "the photo could not be read": "fotoet kunne ikke læses"
+  "the photo could not be read": "fotoet kunne ikke læses",
+  "estimate white balance and mixed lighting": "beregne hvidbalance og blandet belysning",
+  "{name} runs locally on CPU at {edge} × {edge} pixels. License: {license}.": "{name} kører lokalt på CPU ved {edge} × {edge} pixels. Licens: {license}.",
+  "Estimating white balance": "Beregner hvidbalance",
+  "Analyzing lighting…": "Analyserer belysning…",
+  "Sampling RAW image…": "Prøvetager RAW-billede…",
+  "Estimating lighting…": "Beregner belysning…",
+  "White balance already looks good.": "Hvidbalancen ser allerede god ud.",
+  "Auto (mixed lighting)": "Auto (blandet belysning)",
+  "Neutralize": "Neutraliser",
+  "Neutralize model artifact": "Modelartefakt til Neutraliser",
+  "Neutralize finished": "Neutraliser fuldført",
+  "The Neutralize worker stopped unexpectedly.": "Neutraliser-baggrundsprocessen stoppede uventet.",
+  "Neutralize failed: {error}": "Neutraliser mislykkedes: {error}",
+  "Neutralize applied.": "Neutraliser anvendt.",
+  "Neutralize applied with local mixed-light correction.": "Neutraliser anvendt med lokal blandingslyskorrektion.",
+  "Neutralize: detect and correct color cast or mixed lighting": "Neutraliser: registrer og korriger farvestik eller blandingslys",
+  "Neutralize was uncertain; left unchanged.": "Neutraliser var usikker; uændret."
 }

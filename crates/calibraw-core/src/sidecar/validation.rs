@@ -46,6 +46,11 @@ pub(super) fn validate_edit_state(edits: &EditState) -> Result<(), SidecarError>
         finite("LUT amount", &[look.amount])?;
         bounded("LUT amount", look.amount, 0.0, 1.0)?;
     }
+    if let Some(local_wb) = &edits.local_white_balance {
+        if let Err(reason) = local_wb.validate() {
+            return invalid(reason);
+        }
+    }
     let stack = &edits.masks;
     if stack.masks.len() > MAX_LOCAL_MASKS {
         return invalid("sidecar contains too many local masks");

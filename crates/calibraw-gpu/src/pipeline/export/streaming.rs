@@ -166,6 +166,7 @@ where
         masks,
         remove,
         look,
+        local_white_balance,
         outputs: _,
         tile_spec,
         window,
@@ -250,7 +251,8 @@ where
         raw.width,
         raw.height,
     ))
-    .with_look_lut(look);
+    .with_look_lut(look)
+    .with_local_white_balance(local_white_balance);
     let export_mask_edge = export_tile_mask_atlas_edge(
         masks,
         [raw.width, raw.height],
@@ -335,6 +337,7 @@ where
         masks,
         remove,
         look,
+        local_white_balance,
         geometry,
         raw_stage_kept: false,
         clock: &clock,
@@ -755,6 +758,7 @@ pub(super) struct ExportTileInputs<'a> {
     masks: &'a MaskStack,
     remove: &'a RemoveEditState,
     look: Option<&'a ResolvedLook>,
+    local_white_balance: Option<&'a Arc<calibraw_core::pipeline::LocalWhiteBalanceMap>>,
     geometry: GeometryTransform,
     /// Whether the tone prepass kept every tile's RAW-stage scene: the RAW
     /// stage, the only reader of the RAW tile's textures, then does not run
@@ -785,6 +789,7 @@ impl ExportTileInputs<'_> {
             masks,
             remove,
             look,
+            local_white_balance,
             geometry,
             clock,
             ..
@@ -823,6 +828,7 @@ impl ExportTileInputs<'_> {
             )
             .with_vignette_geometry(geometry)
             .with_look_lut(look)
+            .with_local_white_balance(local_white_balance)
             .with_global_tone_histogram_bounds(
                 tile.core_x,
                 tile.core_y,
@@ -915,7 +921,8 @@ impl ExportTileInputs<'_> {
             mask_source_region_uv(mask_region, raw.width, raw.height),
             mask_extent,
         )
-        .with_look_lut(self.look);
+        .with_look_lut(self.look)
+        .with_local_white_balance(self.local_white_balance);
         self.mask_ahead.borrow_mut().upload(
             MaskUpload {
                 pipeline: self.pipeline,

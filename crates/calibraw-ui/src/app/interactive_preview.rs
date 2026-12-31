@@ -862,6 +862,7 @@ impl CalibRawApp {
         GpuParams::new(&self.develop.target_exposure, masks, raw)
             .with_vignette_geometry(self.develop.geometry)
             .with_look_lut(self.develop.target_look.as_ref())
+            .with_local_white_balance(self.develop.target_local_white_balance.as_ref())
             .with_render_tier(RenderTier::Draft)
     }
 

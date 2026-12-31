@@ -2812,5 +2812,22 @@
   "Show each photo at 100% where the camera focused": "Afficher chaque photo à 100 % là où l’appareil a fait la mise au point",
   "Shows photos that are softer than the best of their burst, or not sharp anywhere. Photos appear as they are checked.": "Affiche les photos moins nettes que la meilleure de leur rafale, ou nettes nulle part. Les photos apparaissent au fur et à mesure de leur vérification.",
   "the focus check stopped unexpectedly": "la vérification de la mise au point s’est arrêtée de façon inattendue",
-  "the photo could not be read": "la photo n’a pas pu être lue"
+  "the photo could not be read": "la photo n’a pas pu être lue",
+  "estimate white balance and mixed lighting": "estimer la balance des blancs et l’éclairage mixte",
+  "{name} runs locally on CPU at {edge} × {edge} pixels. License: {license}.": "{name} s’exécute localement sur le processeur en {edge} × {edge} pixels. Licence {license}.",
+  "Estimating white balance": "Estimation de la balance des blancs",
+  "Analyzing lighting…": "Analyse de l’éclairage…",
+  "Sampling RAW image…": "Échantillonnage de l’image RAW…",
+  "Estimating lighting…": "Estimation de l’éclairage…",
+  "White balance already looks good.": "La balance des blancs semble déjà correcte.",
+  "Auto (mixed lighting)": "Auto (éclairage mixte)",
+  "Neutralize": "Neutraliser",
+  "Neutralize model artifact": "Artefact du modèle Neutraliser",
+  "Neutralize finished": "Neutralisation terminée",
+  "The Neutralize worker stopped unexpectedly.": "Le processus Neutraliser s’est arrêté de façon inattendue.",
+  "Neutralize failed: {error}": "Échec de Neutraliser : {error}",
+  "Neutralize applied.": "Neutralisation appliquée.",
+  "Neutralize applied with local mixed-light correction.": "Neutralisation appliquée avec correction locale d’éclairage mixte.",
+  "Neutralize: detect and correct color cast or mixed lighting": "Neutraliser : détecter et corriger une dominante de couleur ou un éclairage mixte",
+  "Neutralize was uncertain; left unchanged.": "Neutraliser est resté incertain ; laissé inchangé."
 }

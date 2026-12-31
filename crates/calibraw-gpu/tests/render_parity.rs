@@ -638,6 +638,7 @@ fn render(
             masks: Arc::unwrap_or_clone(edits.masks),
             remove: Arc::unwrap_or_clone(edits.remove),
             look,
+            local_white_balance: edits.local_white_balance,
             files: ExportFiles::Single(ExportTarget::File(path.to_path_buf())),
             tile_spec,
             settings: ExportSettings {
