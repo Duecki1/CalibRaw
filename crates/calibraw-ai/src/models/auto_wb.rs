@@ -1,14 +1,23 @@
-//! Automatic white balance and mixed-lighting correction from a small U-Net
-//! predicting per-pixel linear-sRGB illuminant log-chroma `(u, v)` and
-//! calibrated angular uncertainty `sigma`.
+//! Automatic white balance ("Neutralize") and mixed-lighting correction from a
+//! dual-stream ConvNeXt-Nano + linear-physics network predicting per-pixel
+//! linear-sRGB illuminant log-chroma `(u, v)` and calibrated angular
+//! uncertainty `sigma`.
 //!
-//! Runs on CPU (`~50 ms` at `256 × 256`) on an as-shot linear sRGB grid
-//! sampled directly from the loaded RAW, then applies a scale-free SNR gate
-//! and James-Stein empirical Bayes shrinkage to choose between:
-//! - `NoChange`: already well balanced or uncertain;
+//! Runs on CPU (`~52 ms` warm, `~216 ms` cold session load at `256 × 256`) on
+//! an as-shot linear sRGB grid sampled directly from the loaded RAW, then
+//! applies a scale-free SNR gate and James-Stein empirical Bayes shrinkage to
+//! choose between:
+//! - `AlreadyBalanced` / `Uncertain`: leave the photo untouched;
 //! - `Global`: set Temperature and Tint;
 //! - `Mixed`: set Temperature and Tint plus a smooth `32 × 32` local colour
 //!   residual map.
+//!
+//! Primary references:
+//! - Finlayson & Zakizadeh (2014), "Reproduction angular error: An improved
+//!   performance metric for illuminant estimation", BMVC 2014.
+//! - James & Stein (1961), "Estimation with quadratic loss", Proc. Fourth
+//!   Berkeley Symp. (empirical Bayes shrinkage `s² / (s² + c·σ²)`).
+//! - ITU-R BT.709 / IEC 61966-2-1 linear sRGB luminance `(0.2126, 0.7152, 0.0722)`.
 
 use crate::jobs::{spawn_job, AiDownloads, AiJobEvent, JobKind};
 use crate::models::sigmoid_probability;
@@ -25,26 +34,31 @@ use std::sync::{atomic::AtomicBool, mpsc, Arc};
 
 /// Published metadata of the Auto white balance model.
 pub const MODEL: ModelInfo = AiModel::AutoWhiteBalance.spec().info();
+/// License terms for the shipped Auto white balance model weights.
+pub const MODEL_LICENSE: &str = "GPL-3.0-or-later";
 
 const INPUT_EDGE: u32 = AiModel::AutoWhiteBalance.spec().input.edge();
 const MAP_GRID_EDGE: u32 = LOCAL_WHITE_BALANCE_MAX_EDGE;
 
-/// Empirical calibration factor on the model's raw predicted `sigma` (measured
-/// on held-out SimpleCube++ and MIT Multi-Illumination test splits: raw sigma
-/// underestimates actual angular error by ~1.58×).
-const SIGMA_SCALE: f32 = 1.6;
+/// Empirical calibration factor on the model's raw predicted `sigma`
+/// (measured on the 150-scene held-out Full Cube++ validation split: raw sigma
+/// averages 1.67° against 3.49° actual error; 1.9 balances neutral safety and
+/// mixed/global recall).
+const SIGMA_SCALE: f32 = 1.9;
 
 /// Minimum global illuminant shift (linear sRGB degrees) worth applying.
 const NOOP_ANGLE_DEG: f32 = 2.6;
 /// Scale-free SNR threshold for global white balance (`shift / mean_sigma`).
 const MIN_GLOBAL_SNR: f32 = 0.95;
-/// Extreme uncertainty ceiling when SNR is weak.
-const MAX_WEAK_SNR_SIGMA_DEG: f32 = 14.0;
+/// Hard uncertainty ceiling (calibrated degrees): when mean predicted sigma
+/// exceeds this (e.g. colored stage/neon LEDs or unrecoverable scenes), always
+/// abstain regardless of predicted shift magnitude.
+const MAX_SIGMA_CEILING_DEG: f32 = 13.5;
 /// Spatial spread threshold (90th percentile residual, linear sRGB degrees)
 /// required to activate a local mixed-light map.
-const MIXED_P90_DEG: f32 = 4.0;
+const MIXED_P90_DEG: f32 = 4.5;
 /// Scale-free SNR threshold for mixed lighting (`mixed_p90 / mean_sigma`).
-const MIXED_SNR: f32 = 0.65;
+const MIXED_SNR: f32 = 0.70;
 /// James-Stein shrinkage constants `c` in `s^2 / (s^2 + c * sigma^2)`.
 const GLOBAL_JS_C: f32 = 0.25;
 const LOCAL_JS_C: f32 = 0.35;
@@ -52,6 +66,13 @@ const LOCAL_JS_C: f32 = 0.35;
 /// is below this and uncertainty is elevated, avoid guessing a colour cast.
 const MONO_CHROMA_STD_THRESHOLD: f32 = 0.12;
 const MONO_SIGMA_THRESHOLD_DEG: f32 = 5.0;
+/// Dark-frame abstention guard: abstain before allocating/normalizing the
+/// input tensor if the linear sRGB image lacks usable signal (prevents
+/// amplifying black-level noise on pitch-black frames while still allowing
+/// legitimate dark exposure brackets to reach the model).
+const MIN_USABLE_P75_LUM: f32 = 0.0015;
+const MIN_USABLE_PIXEL_LUM: f32 = 0.002;
+const MIN_USABLE_PIXEL_FRACTION: f32 = 0.01;
 
 const AUTO_WB_JOB: JobKind = JobKind {
     thread: "calibraw-auto-wb",
@@ -133,11 +154,24 @@ pub fn spawn_auto_wb(
             .context(
                 "Auto white balance requires a colour RAW image with white-balance metadata",
             )?;
-        let EncodedInput {
+        let Some(EncodedInput {
             tensor_data,
             reliability,
             midtone_chroma_std,
-        } = encode_input_tensor(&linear_srgb, INPUT_EDGE as usize, INPUT_EDGE as usize);
+        }) = encode_input_tensor(&linear_srgb, INPUT_EDGE as usize, INPUT_EDGE as usize)
+        else {
+            calibraw_core::diagnostics::record(
+                "Auto white balance: dark frame abstain before tensor encoding",
+            );
+            return Ok(AutoWbResult {
+                mode: AutoWbMode::Uncertain,
+                white_balance: None,
+                local_map: None,
+                global_shift_deg: 0.0,
+                mean_sigma_deg: 99.0,
+                mixed_p90_deg: 0.0,
+            });
+        };
         job.ensure_not_cancelled()?;
 
         job.progress(AutoWbProgress::RunningModel);
@@ -172,14 +206,20 @@ struct EncodedInput {
 }
 
 /// Encodes `[H * W]` linear sRGB (`>= 0`) into `[1, 6, H, W]` matching the
-/// training contract:
+/// training contract, returning `None` before allocating the tensor if the
+/// frame is too dark to carry usable colour signal:
 /// - channels 0..3: `ln(1 + 8 * rgb_norm) / ln(9)`
 /// - channels 3..5: `clamp(ln((R+1e-3)/(G+1e-3)), -3, 3) / 3` and B/G
 /// - channel 5: smooth dark/highlight reliability weight
-fn encode_input_tensor(linear_srgb: &[[f32; 3]], width: usize, height: usize) -> EncodedInput {
+fn encode_input_tensor(
+    linear_srgb: &[[f32; 3]],
+    width: usize,
+    height: usize,
+) -> Option<EncodedInput> {
     let n = width * height;
     let mut bright_lums = Vec::with_capacity(n);
     let mut lum_sum = 0.0f64;
+    let mut usable_count = 0usize;
     for &[r, g, b] in linear_srgb {
         let r = r.max(0.0);
         let g = g.max(0.0);
@@ -189,15 +229,26 @@ fn encode_input_tensor(linear_srgb: &[[f32; 3]], width: usize, height: usize) ->
         if lum > 1e-4 {
             bright_lums.push(lum);
         }
+        if lum > MIN_USABLE_PIXEL_LUM {
+            usable_count += 1;
+        }
     }
+    let usable_fraction = if n > 0 {
+        usable_count as f32 / n as f32
+    } else {
+        0.0
+    };
 
     let p75 = if bright_lums.len() >= 64 {
         percentile_in_place(&mut bright_lums, 0.75)
     } else if n > 0 {
         (lum_sum / n as f64) as f32
     } else {
-        1e-4
+        0.0
     };
+    if p75 < MIN_USABLE_P75_LUM || usable_fraction < MIN_USABLE_PIXEL_FRACTION {
+        return None;
+    }
     let scale = 0.25 / p75.max(1e-4);
     let inv_ln9 = 1.0 / 9.0_f32.ln();
 
@@ -250,11 +301,11 @@ fn encode_input_tensor(linear_srgb: &[[f32; 3]], width: usize, height: usize) ->
         0.0
     };
 
-    EncodedInput {
+    Some(EncodedInput {
         tensor_data,
         reliability,
         midtone_chroma_std,
-    }
+    })
 }
 
 fn run_model(model_path: &Path, input_data: Vec<f32>) -> Result<(Vec<f32>, Vec<f32>)> {
@@ -326,16 +377,21 @@ fn decide_and_build(
     let mut u_sum = 0.0f64;
     let mut v_sum = 0.0f64;
     let mut sig_sum = 0.0f64;
+    let mut rel_sum = 0.0f64;
+    let mut arith_sig_sum = 0.0f64;
     for i in 0..n {
+        let rel = f64::from(reliability[i]);
         let sig = (pred_sigma[i] * SIGMA_SCALE).max(0.25);
-        let w = f64::from(reliability[i]) / f64::from(sig * sig).max(0.25);
+        let w = rel / f64::from(sig * sig).max(0.25);
         w_sum += w;
         u_sum += f64::from(u_plane[i]) * w;
         v_sum += f64::from(v_plane[i]) * w;
         sig_sum += f64::from(sig) * w;
+        rel_sum += rel;
+        arith_sig_sum += f64::from(sig) * rel;
     }
 
-    if w_sum < 1e-6 {
+    if w_sum < 1e-6 || rel_sum < 1e-6 {
         return AutoWbResult {
             mode: AutoWbMode::Uncertain,
             white_balance: None,
@@ -349,6 +405,7 @@ fn decide_and_build(
     let global_u = (u_sum / w_sum) as f32;
     let global_v = (v_sum / w_sum) as f32;
     let mean_sigma = (sig_sum / w_sum) as f32;
+    let arith_mean_sigma = (arith_sig_sum / rel_sum) as f32;
     let global_shift_deg = uv_to_repro_deg(global_u, global_v);
 
     let mut valid_resid_deg = Vec::with_capacity(n);
@@ -368,6 +425,21 @@ fn decide_and_build(
         percentile_in_place(&mut valid_resid_deg, 0.90)
     };
 
+    // Hard uncertainty ceiling: check reliability-weighted arithmetic mean
+    // sigma (not inverse-variance mean, which by Cauchy-Schwarz lets a small
+    // low-sigma spotlight mask an otherwise 40°+ neon frame) so extreme-sigma
+    // scenes always abstain regardless of predicted shift magnitude.
+    if arith_mean_sigma > MAX_SIGMA_CEILING_DEG {
+        return AutoWbResult {
+            mode: AutoWbMode::Uncertain,
+            white_balance: None,
+            local_map: None,
+            global_shift_deg,
+            mean_sigma_deg: arith_mean_sigma,
+            mixed_p90_deg: mixed_p90,
+        };
+    }
+
     // Guard against uniform/monochromatic close-ups where the model has few
     // chromatic cues and elevated uncertainty.
     if midtone_chroma_std < MONO_CHROMA_STD_THRESHOLD && mean_sigma > MONO_SIGMA_THRESHOLD_DEG {
@@ -381,9 +453,7 @@ fn decide_and_build(
         };
     }
 
-    let is_mixed = mixed_p90 >= MIXED_P90_DEG
-        && mixed_p90 >= MIXED_SNR * mean_sigma
-        && (mean_sigma <= MAX_WEAK_SNR_SIGMA_DEG || mixed_p90 >= 1.2 * mean_sigma);
+    let is_mixed = mixed_p90 >= MIXED_P90_DEG && mixed_p90 >= MIXED_SNR * mean_sigma;
 
     if is_mixed {
         let g2 = global_shift_deg * global_shift_deg;
@@ -424,13 +494,8 @@ fn decide_and_build(
 
     let global_snr = global_shift_deg / mean_sigma.max(0.25);
     if global_shift_deg < NOOP_ANGLE_DEG {
-        let mode = if mean_sigma > MAX_WEAK_SNR_SIGMA_DEG {
-            AutoWbMode::Uncertain
-        } else {
-            AutoWbMode::AlreadyBalanced
-        };
         return AutoWbResult {
-            mode,
+            mode: AutoWbMode::AlreadyBalanced,
             white_balance: None,
             local_map: None,
             global_shift_deg,
@@ -438,7 +503,7 @@ fn decide_and_build(
             mixed_p90_deg: mixed_p90,
         };
     }
-    if global_snr < MIN_GLOBAL_SNR || (mean_sigma > MAX_WEAK_SNR_SIGMA_DEG && global_snr < 1.5) {
+    if global_snr < MIN_GLOBAL_SNR {
         return AutoWbResult {
             mode: AutoWbMode::Uncertain,
             white_balance: None,

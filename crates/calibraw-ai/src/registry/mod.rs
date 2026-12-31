@@ -909,16 +909,17 @@ const AUTO_WHITE_BALANCE: ModelSpec = ModelSpec {
     feature: AiFeature::AutoWhiteBalance,
     artifact: ModelArtifact {
         name: "CalibRaw Auto White Balance",
-        url: None,
-        sha256: "512449612e7e7b6ccdb6ae8986c75fbbd7d35ff5e3209f450c2cc8554519a196",
-        bytes: 10_291_461,
-        cache_filename: "calibraw-autowb-v2-fp16weights.onnx",
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/b270284b6fe433c6daad3d747e6a14001cd98074/models/autowb/calibraw-autowb-v3-fp16weights.onnx"),
+        sha256: "306327158e0596d80f138aee8b46e7f8b7f05b5fe802f4a519caa452e9b8f4fb",
+        bytes: 35_435_519,
+        cache_filename: "calibraw-autowb-v3-fp16weights.onnx",
     },
-    source: ModelSource::Package {
-        member: "calibraw-autowb-v2-fp16weights.onnx",
+    source: ModelSource::Download {
+        options: MASK_MODEL_DOWNLOAD,
+        progress_label: "Neutralize model",
     },
     input: InputShape::Square { edge: 256 },
-    // ~47 ms on CPU at 256x256 with zero GPU VRAM overhead across all platforms.
+    // ~52 ms warm (~216 ms cold) on CPU at 256x256 with zero GPU VRAM overhead across all platforms.
     session: SessionOptions::new("Auto White Balance").cpu_only(),
     retention: ModelRetention::OneShot,
 };

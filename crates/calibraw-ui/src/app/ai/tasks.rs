@@ -84,7 +84,7 @@ impl ForegroundOperationKind {
             Self::Ai(AiFeature::People) => tr("People mask ready"),
             Self::Ai(AiFeature::Remove) => tr("Remove applied"),
             Self::Ai(AiFeature::Denoise) => tr("AI denoise applied"),
-            Self::Ai(AiFeature::AutoWhiteBalance) => tr("Auto white balance finished"),
+            Self::Ai(AiFeature::AutoWhiteBalance) => tr("Neutralize finished"),
             Self::LensCorrection => tr("Lens correction applied"),
             // Not that the photo changed: it may be level or upright already.
             Self::AutoGeometry(AutoGeometry::Straighten) => tr("Straightening finished"),

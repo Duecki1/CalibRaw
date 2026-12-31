@@ -507,11 +507,12 @@ impl Sidebar {
                             .size()
                             .x
                     });
+                    let auto_label = tr("Neutralize");
                     let auto_width = if show_auto {
                         ui.fonts_mut(|fonts| {
                             fonts
                                 .layout_no_wrap(
-                                    tr("Auto").to_owned(),
+                                    auto_label.to_owned(),
                                     font_id,
                                     ui.visuals().text_color(),
                                 )
@@ -547,10 +548,10 @@ impl Sidebar {
                             && moduwu_design::secondary_button_enabled(
                                 ui,
                                 auto_wb_available,
-                                tr("Auto"),
+                                auto_label,
                             )
                             .on_hover_text(tr(
-                                "Auto white balance: detect and correct color cast or mixed lighting",
+                                "Neutralize: detect and correct color cast or mixed lighting",
                             ))
                             .clicked()
                         {

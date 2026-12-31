@@ -281,7 +281,17 @@ from CalibRaw's GPL license; users must comply with the model terms for their us
 | RAW denoise | [Greycard Fast and Best, Bayer and X-Trans](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/d602d7c85d44ec9ac598c9c689b3300fa84243b9/models/greycard) | GPL-3.0-or-later |
 | People selection: finding people | [RF-DETR-Seg Medium ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/rfdetr) | Apache-2.0 |
 | People selection: body parts | [Sapiens2 0.4B body-part segmentation ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/sapiens2) | [Sapiens2 License](https://github.com/facebookresearch/sapiens2/blob/main/LICENSE.md) |
-| Auto white balance | CalibRaw Auto White Balance U-Net ONNX (trained on [SimpleCube++](https://github.com/Visillect/CubePlusPlus) and [MIT Multi-Illumination](https://projects.csail.mit.edu/illumination/)) | CC BY 4.0 |
+| Auto white balance (Neutralize) | [CalibRaw Auto White Balance ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/b270284b6fe433c6daad3d747e6a14001cd98074/models/autowb) | GPL-3.0-or-later *(adapts Apache-2.0 ConvNeXt-Nano pretrained on ImageNet-12k/1k, fine-tuned on CC BY 4.0 Cube++ and MIT Multi-Illumination)* |
+
+The CalibRaw Auto White Balance ONNX model is published under GPL-3.0-or-later.
+It adapts Ross Wightman's `timm`
+[`convnext_nano.in12k_ft_in1k`](https://huggingface.co/timm/convnext_nano.in12k_ft_in1k/tree/f185680dbe452e7d20db71f4e5020b89fe708945)
+checkpoint (Apache-2.0; originally pretrained on ImageNet-12k and fine-tuned on
+ImageNet-1k) by attaching a linear-space physics stream, global self-attention
+bottleneck, and per-pixel illuminant/uncertainty decoder, then fine-tuning on
+the Cube++ dataset (Ershov et al., IEEE Access 2020, Zenodo record 4153431,
+CC BY 4.0) and the MIT Multi-Illumination dataset (Murmann et al., ICCV 2019,
+CC BY 4.0) and exporting with FP16 weights and FP32 compute.
 
 CalibRaw adapts the variance stabilizer and mosaic packing from
 [Jess Olmstead’s Greycard](https://github.com/jessolmstead/greycard/tree/8a40035f71b4e3c5a35f0f4918d3f35c8980f733)

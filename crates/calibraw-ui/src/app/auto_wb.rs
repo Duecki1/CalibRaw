@@ -125,7 +125,7 @@ impl CalibRawApp {
         let finished = poll_ai_job(
             self.platform.as_ref(),
             receiver,
-            || tr("The Auto white balance worker stopped unexpectedly.").to_owned(),
+            || tr("The Neutralize worker stopped unexpectedly.").to_owned(),
             |update| match update {
                 AiJobUpdate::Download(progress) => {
                     progress_update = Some(model_download_progress(progress));
@@ -157,7 +157,7 @@ impl CalibRawApp {
             Err(error) => {
                 self.report_error(
                     ErrorKind::AiMask,
-                    tr_fmt("Auto white balance failed: {error}", &[("error", &error)]),
+                    tr_fmt("Neutralize failed: {error}", &[("error", &error)]),
                 );
             }
         }
@@ -175,32 +175,30 @@ impl CalibRawApp {
                     self.develop.exposure.white_balance = WhiteBalance::AsShot;
                     self.develop.local_white_balance = None;
                     self.mark_pipeline_dirty();
-                    self.ui.notice = Some(tr("Applied Auto white balance.").to_owned());
+                    self.ui.notice = Some(tr("Neutralize applied.").to_owned());
                 }
             }
             AutoWbMode::Uncertain => {
-                self.ui.notice =
-                    Some(tr("Auto white balance was uncertain; left unchanged.").to_owned());
+                self.ui.notice = Some(tr("Neutralize was uncertain; left unchanged.").to_owned());
             }
             AutoWbMode::Global => {
                 let Some(wb) = result.white_balance else {
                     self.ui.notice =
-                        Some(tr("Auto white balance was uncertain; left unchanged.").to_owned());
+                        Some(tr("Neutralize was uncertain; left unchanged.").to_owned());
                     return;
                 };
                 self.develop.exposure.white_balance = wb;
                 self.develop.local_white_balance = None;
                 self.mark_pipeline_dirty();
-                self.ui.notice = Some(tr("Applied Auto white balance.").to_owned());
+                self.ui.notice = Some(tr("Neutralize applied.").to_owned());
             }
             AutoWbMode::Mixed => {
                 self.develop.exposure.white_balance =
                     result.white_balance.unwrap_or(WhiteBalance::AsShot);
                 self.develop.local_white_balance = result.local_map;
                 self.mark_pipeline_dirty();
-                self.ui.notice = Some(
-                    tr("Applied Auto white balance with local mixed-light correction.").to_owned(),
-                );
+                self.ui.notice =
+                    Some(tr("Neutralize applied with local mixed-light correction.").to_owned());
             }
         }
     }

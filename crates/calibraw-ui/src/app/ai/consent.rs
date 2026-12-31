@@ -288,7 +288,7 @@ impl CalibRawApp {
             AiFeature::AutoWhiteBalance => {
                 let model = calibraw_ai::models::auto_wb::MODEL;
                 AiJobDescription {
-                    label: tr("Auto white balance"),
+                    label: tr("Neutralize"),
                     model: tr_fmt(
                         "{name} (~{size} MB)",
                         &[
@@ -299,12 +299,16 @@ impl CalibRawApp {
                     purpose: tr("estimate white balance and mixed lighting"),
                     details_id: "auto-wb-download-details",
                     artifact: (
-                        tr("Auto white balance model artifact"),
-                        ARTIFACTS_URL.to_owned(),
+                        tr("Neutralize model artifact"),
+                        format!("{ARTIFACTS_URL}/autowb"),
                     ),
                     details: tr_fmt(
-                        "{name} runs locally on CPU at {edge} × {edge} pixels. License: CC BY 4.0.",
-                        &[("name", &model.name), ("edge", &model.input.edge())],
+                        "{name} runs locally on CPU at {edge} × {edge} pixels. License: {license}.",
+                        &[
+                            ("name", &model.name),
+                            ("edge", &model.input.edge()),
+                            ("license", &calibraw_ai::models::auto_wb::MODEL_LICENSE),
+                        ],
                     ),
                     terms: None,
                     restore: None,
