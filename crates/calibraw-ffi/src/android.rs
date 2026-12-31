@@ -464,19 +464,28 @@ pub fn report_frame_presented(app: &AndroidApp) -> Result<(), String> {
     .map_err(|error| format!("could not report a presented frame to Android: {error:#}"))
 }
 
-/// Switches the soft keyboard between its number and text layouts. winit
-/// still decides whether the keyboard is shown.
-pub fn set_numeric_keyboard(app: &AndroidApp, numeric: bool) -> Result<(), String> {
+/// What Java's `SoftKeyboard` shows; the values are its constants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum SoftKeyboard {
+    Hidden = 0,
+    Text = 1,
+    Number = 2,
+}
+
+/// Shows the soft keyboard with a layout, or hides it. Returns before Android
+/// has done so.
+pub fn set_soft_keyboard(app: &AndroidApp, keyboard: SoftKeyboard) -> Result<(), String> {
     with_activity(app, |env, activity| {
         env.call_method(
             activity,
-            jni::jni_str!("setNumericKeyboard"),
+            jni::jni_str!("setSoftKeyboard"),
             jni::jni_sig!((i32) -> void),
-            &[JValue::Int(i32::from(numeric))],
+            &[JValue::Int(keyboard as i32)],
         )?;
         Ok(())
     })
-    .map_err(|error| format!("could not switch the Android keyboard layout: {error:#}"))
+    .map_err(|error| format!("could not change the Android keyboard: {error:#}"))
 }
 
 pub fn set_light_system_bars(app: &AndroidApp, light: bool) -> Result<(), String> {

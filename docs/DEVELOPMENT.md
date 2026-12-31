@@ -692,6 +692,13 @@ canvases, mask cards, and colour controls in their existing components.
   Game controllers press these keys (`app::gamepad`), following the
   fallbacks Android gives controller buttons: A is Enter, B Escape, X
   Backspace, Y Space, and Start and Select open the focused control's menu.
+- Android's on-screen keyboard follows the focus (`ui::soft_keyboard`) and
+  opens for any editable egui text field. Add a `NumberField` with
+  `add_number_field`, which opens the number layout. A view with a text field
+  ends above the keyboard (`above_keyboard`; docked panels and dialogs already
+  do) and keeps its widget ids when that changes its height: a field whose id
+  changes loses the focus, which closes the keyboard. Leave no widget or panel
+  out for want of room before a field that egui numbers; give it no height.
 - Work that may run while the app stays usable (exports, Edit Replays, HDR
   merges, focus stacks, panoramas) reports through the toolbar task indicator
   (`ui/background_tasks.rs`), not a dialog. Work that edits the open document,

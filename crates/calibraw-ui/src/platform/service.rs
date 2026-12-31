@@ -18,6 +18,15 @@ use std::time::Duration;
 /// no setting of its own: Android's default Touch & hold delay.
 pub(super) const DEFAULT_LONG_PRESS: Duration = Duration::from_millis(400);
 
+/// What the on-screen keyboard shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SoftKeyboard {
+    #[default]
+    Hidden,
+    Text,
+    Number,
+}
+
 /// How Edit In reaches other editors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EditInSupport {
@@ -401,9 +410,10 @@ pub(crate) trait Platform: Send + Sync {
     fn keyboard_inset_points(&self, _pixels_per_point: f32) -> f32 {
         0.0
     }
-    /// Shows the on-screen keyboard's number layout instead of its text
-    /// layout while `numeric`.
-    fn set_numeric_keyboard(&self, _numeric: bool) -> Result<(), String> {
+    /// Shows the on-screen keyboard with a layout, or hides it, where the
+    /// window backend leaves that to the app (Android). Asking for the layout
+    /// on screen brings back a keyboard the user closed.
+    fn set_soft_keyboard(&self, _keyboard: SoftKeyboard) -> Result<(), String> {
         Ok(())
     }
     fn set_light_system_bars(&self, _light: bool) -> Result<(), String> {

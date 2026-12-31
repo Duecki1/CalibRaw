@@ -1080,13 +1080,8 @@ impl Window {
 
     pub fn set_ime_cursor_area(&self, _position: Position, _size: Size) {}
 
-    pub fn set_ime_allowed(&self, allowed: bool) {
-        if allowed {
-            self.app.show_soft_input(true);
-        } else {
-            self.app.hide_soft_input(true);
-        }
-    }
+    // CalibRaw patch: the app shows and hides the soft keyboard itself.
+    pub fn set_ime_allowed(&self, _allowed: bool) {}
 
     pub fn set_ime_purpose(&self, _purpose: ImePurpose) {}
 

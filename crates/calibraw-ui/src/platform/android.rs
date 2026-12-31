@@ -269,8 +269,13 @@ impl Platform for AndroidPlatform {
         calibraw_ffi::keyboard_inset_points(pixels_per_point)
     }
 
-    fn set_numeric_keyboard(&self, numeric: bool) -> Result<(), String> {
-        calibraw_ffi::set_numeric_keyboard(&self.app, numeric)
+    fn set_soft_keyboard(&self, keyboard: super::SoftKeyboard) -> Result<(), String> {
+        let keyboard = match keyboard {
+            super::SoftKeyboard::Hidden => calibraw_ffi::SoftKeyboard::Hidden,
+            super::SoftKeyboard::Text => calibraw_ffi::SoftKeyboard::Text,
+            super::SoftKeyboard::Number => calibraw_ffi::SoftKeyboard::Number,
+        };
+        calibraw_ffi::set_soft_keyboard(&self.app, keyboard)
     }
 
     fn set_light_system_bars(&self, light: bool) -> Result<(), String> {

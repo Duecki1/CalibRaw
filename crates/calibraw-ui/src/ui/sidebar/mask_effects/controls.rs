@@ -2,6 +2,7 @@ use super::Ui;
 use crate::i18n::tr;
 use crate::pipeline::effect_params::FloatParamSpec;
 use crate::pipeline::graphics::BlendMode;
+use crate::ui::soft_keyboard::add_number_field;
 
 /// Keep the detail sliders full-width even in narrow portrait cards.
 pub(in crate::ui::sidebar) fn effect_details(
@@ -60,13 +61,10 @@ pub(super) fn blend_choice(ui: &mut Ui, id_salt: &'static str, value: &mut Blend
 pub(super) fn pattern_seed(ui: &mut Ui, value: &mut f32, spec: FloatParamSpec) -> bool {
     let mut changed = false;
     moduwu_design::property_row(ui, tr(spec.label), |ui| {
-        changed |= ui
-            .add(
-                moduwu_design::NumberField::new(value, spec.range())
-                    .speed(spec.step)
-                    .decimals(spec.decimals),
-            )
-            .changed();
+        let field = moduwu_design::NumberField::new(value, spec.range())
+            .speed(spec.step)
+            .decimals(spec.decimals);
+        changed |= add_number_field(ui, field).changed();
         let shuffle = moduwu_design::labelled_icon_button(
             ui,
             moduwu_design::ButtonKind::Secondary,

@@ -857,13 +857,17 @@ impl Sidebar {
             Some(_) => mask_effects::PhotoTiles::HIDDEN,
         };
         let height = crate::ui::layout::add_row_height(ui.ctx());
-        let row = crate::ui::layout::pinned_panel_row(ui, "develop-add-effect", height, |ui| {
-            let components = match mask_index {
-                None => &app.masks.stack.global_effects,
-                Some(index) => &app.masks.stack.masks[index].effect_components,
-            };
-            mask_effects::add_effect_button(ui, components, photo_tiles)
-        });
+        let Some(row) =
+            crate::ui::layout::pinned_panel_row(ui, "develop-add-effect", height, |ui| {
+                let components = match mask_index {
+                    None => &app.masks.stack.global_effects,
+                    Some(index) => &app.masks.stack.masks[index].effect_components,
+                };
+                mask_effects::add_effect_button(ui, components, photo_tiles)
+            })
+        else {
+            return;
+        };
         if mask_index.is_none() {
             anchors::mark(ui, Anchor::AddEffect, row.response.rect);
         }
