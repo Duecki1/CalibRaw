@@ -41,9 +41,9 @@ const INPUT_EDGE: u32 = AiModel::AutoWhiteBalance.spec().input.edge();
 const MAP_GRID_EDGE: u32 = LOCAL_WHITE_BALANCE_MAX_EDGE;
 
 /// Empirical calibration factor on the model's raw predicted `sigma`
-/// (measured on the 150-scene held-out Full Cube++ validation split: raw sigma
-/// averages 1.67° against 3.49° actual error; 1.9 balances neutral safety and
-/// mixed/global recall).
+/// (measured on the v4 held-out RAW + Open Images V7 validation benchmarks:
+/// Spearman r = 0.639, raw sigma averages 2.49° against 3.63° actual error;
+/// 1.9 preserves neutral safety while retaining mixed and global recall).
 const SIGMA_SCALE: f32 = 1.9;
 
 /// Minimum global illuminant shift (linear sRGB degrees) worth applying.

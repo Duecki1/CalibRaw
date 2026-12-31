@@ -75,6 +75,8 @@
 //!   and the blend mode of both. Edits with one are written with schema 19.
 //! - Readers before schema 20 cannot decode the Surface effect. Edits with
 //!   one are written with schema 20.
+//! - Readers before schema 21 would drop a spatial mixed-light white-balance
+//!   map (`local_white_balance`). Edits with one are written with schema 21.
 
 use super::effect_sliders::GlobalSliders;
 use crate::pipeline::graphics::BlendMode;
@@ -211,7 +213,8 @@ pub(crate) fn serialize_color_range<S: Serializer>(
 /// need schema 14, scene depth from the current model schema 15, Depth Range
 /// masks that select by distance schema 16, an image Camera match is fitted to
 /// schema 18, the parametric curve, Text's width, Image's crop and their blend
-/// modes schema 19 and the Surface effect schema 20.
+/// modes schema 19, the Surface effect schema 20 and a spatial mixed-light
+/// white-balance map schema 21.
 pub(crate) fn schema_version(edits: &EditState) -> u32 {
     let masks = &edits.masks;
     let uses_effect = |effects: &[MaskEffect]| {

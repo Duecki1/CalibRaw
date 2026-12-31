@@ -909,10 +909,10 @@ const AUTO_WHITE_BALANCE: ModelSpec = ModelSpec {
     feature: AiFeature::AutoWhiteBalance,
     artifact: ModelArtifact {
         name: "CalibRaw Auto White Balance",
-        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/b270284b6fe433c6daad3d747e6a14001cd98074/models/autowb/calibraw-autowb-v3-fp16weights.onnx"),
-        sha256: "306327158e0596d80f138aee8b46e7f8b7f05b5fe802f4a519caa452e9b8f4fb",
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/9b949809c28dc36572e4c63108bcfe3136415d12/models/autowb/calibraw-autowb-v4-fp16weights.onnx"),
+        sha256: "dfcbabb2e7dacd26a0ed1f11403ce03fdf11911be048f589528b7c21887f7daf",
         bytes: 35_435_519,
-        cache_filename: "calibraw-autowb-v3-fp16weights.onnx",
+        cache_filename: "calibraw-autowb-v4-fp16weights.onnx",
     },
     source: ModelSource::Download {
         options: MASK_MODEL_DOWNLOAD,
