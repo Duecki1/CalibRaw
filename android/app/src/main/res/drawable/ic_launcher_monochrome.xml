@@ -5,16 +5,16 @@
     android:viewportWidth="1669.57"
     android:viewportHeight="1669.57">
     <group
-        android:translateX="322.78"
-        android:translateY="322.78">
+        android:translateX="308.78"
+        android:translateY="336.78">
         <path
             android:fillColor="#FFFFFFFF"
             android:pathData="M618.92 182.93A346 346 0 1 0 841.07 405.08L753.57 433.51A254 254 0 1 1 590.49 270.43Z" />
     </group>
     <group
         android:rotation="45"
-        android:translateX="834.78"
-        android:translateY="834.78">
+        android:translateX="820.78"
+        android:translateY="848.78">
         <path
             android:fillColor="#FFFFFFFF"
             android:pathData="M-40 66V-396L0 -470L40 -396V66Z" />

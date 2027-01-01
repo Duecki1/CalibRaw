@@ -10,7 +10,7 @@ This writes
 It prints the tile colours. They are repeated in CalibRaw.icon/icon.json, calibraw.svg and Android's values/colors.xml;
 change them there too.
 
-Lengths are pixels of the 1024 px tile with the origin at its centre and y up. Heights are in units of 100 px.
+Lengths are pixels of the 1024 px tile with the origin at the ring's centre and y up. Heights are in units of 100 px.
 """
 
 import math
@@ -29,7 +29,12 @@ ICONS = os.path.join(ROOT, "packaging/icons")
 ANDROID = os.path.join(ROOT, "android/app/src/main/res")
 SAMPLES = 256
 TILE = 1024
-# An adaptive icon layer is 108 dp wide and shows 72 dp of it, here the tile. At 92 % the sword's tip is 30.4 dp from
+# How far the mark sits left of the tile's centre, and as far below it: 20 px on the diagonal. With the ring centred,
+# the sword's tip comes much closer to the edge than the ring does opposite it, and the lower left looks empty. The
+# circle around the whole mark is centred 44 px right of and above the ring. Moving the mark that far makes the ring
+# look off centre, so this was picked by eye. calibraw.svg and Android's ic_launcher_monochrome.xml repeat the shift.
+OPTICAL_SHIFT = 14
+# An adaptive icon layer is 108 dp wide and shows 72 dp of it, here the tile. At 92 % the sword's tip is 29.1 dp from
 # the centre, inside the 33 dp safe zone: https://developer.android.com/develop/ui/views/launch/icon_design_adaptive
 ANDROID_LAYER = 864
 ANDROID_VIEW = TILE * 108 / 72 / 0.92
@@ -165,7 +170,7 @@ def build(appearance, bold):
     camera = bpy.data.cameras.new("camera")
     camera.type = "ORTHO"
     scene.camera = add("camera", camera)
-    scene.camera.location.z = 30
+    scene.camera.location = (OPTICAL_SHIFT / 100, OPTICAL_SHIFT / 100, 30)
 
     tile_colour, ring_colour, blade_colour = COLOURS[appearance]
     bpy.ops.mesh.primitive_plane_add(size=60)
