@@ -62,7 +62,7 @@ impl RawCompanions {
 
 /// Folder and case-insensitive base name: `DSC_0001.NEF` pairs with
 /// `DSC_0001.JPG` in the same folder only.
-fn pair_key(asset: &LibraryAsset) -> (String, String) {
+pub(super) fn pair_key(asset: &LibraryAsset) -> (String, String) {
     let folder = Path::new(&asset.display_path)
         .parent()
         .map(|parent| parent.to_string_lossy().into_owned())

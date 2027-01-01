@@ -14,7 +14,7 @@ pub(super) use reviews::ReviewWriter;
 pub(super) use selection::LibrarySelection;
 
 /// Library settings restored from the persisted performance settings.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct LibraryPreferences {
     /// The manual worker limit, used while `automatic_thumbnail_workers` is off.
     pub(crate) thumbnail_workers: usize,
@@ -24,12 +24,13 @@ pub(crate) struct LibraryPreferences {
     pub(crate) view: LibraryView,
     pub(crate) sort_order: LibrarySortOrder,
     pub(crate) stack_raw_companions: bool,
+    pub(crate) pinned_folders: Vec<crate::performance_settings::PinnedFolder>,
 }
 
 impl LibraryPreferences {
     /// Clamps the manual worker limit and applies the active worker count to
     /// the shared rendered-thumbnail limit.
-    fn thumbnail_workers(self) -> usize {
+    fn thumbnail_workers(&self) -> usize {
         let thumbnail_workers = self
             .thumbnail_workers
             .clamp(1, maximum_thumbnail_worker_count());
@@ -154,15 +155,16 @@ impl LibraryState {
         platform: Arc<dyn Platform>,
         media: MediaLibraryState,
     ) -> Self {
+        let thumbnail_workers = preferences.thumbnail_workers();
         let LibraryPreferences {
             view,
             sort_order,
             stack_raw_companions,
             automatic_thumbnail_workers,
             hdd_mode,
+            pinned_folders,
             ..
         } = preferences;
-        let thumbnail_workers = preferences.thumbnail_workers();
         Self {
             location,
             folder: None,
@@ -170,6 +172,7 @@ impl LibraryState {
             folder_tree: None,
             expanded_folders: HashSet::new(),
             folder_sidebar_open,
+            pinned: PinnedFolders::new(pinned_folders),
             platform,
             media,
             entries: Vec::new(),
@@ -203,15 +206,16 @@ impl LibraryState {
             image_clipboard: None,
             adjustment_clipboard: None,
             chosen_copy_selection: None,
-            asset_transfer_receiver: None,
+            asset_transfer: None,
             merge: None,
             merge_dialog: None,
             merge_choices: HashMap::new(),
-            raw_import_receiver: None,
-            folder_operation_receiver: None,
+            raw_import: None,
+            folder_operation: None,
             folder_clipboard: None,
             folder_name_dialog: None,
             folder_delete_confirmation: None,
+            folder_move_confirmation: None,
             delete_confirmation: None,
             permanent_delete_confirmation: None,
             raw_name_dialog: None,
@@ -278,7 +282,11 @@ impl LibraryState {
         assets: Vec<LibraryAsset>,
         edit: crate::sidecar::BatchEdit,
     ) {
-        self.batch_edit_dialog = Some(LibraryBatchEditDialog { assets, edit });
+        self.batch_edit_dialog = Some(LibraryBatchEditDialog {
+            assets,
+            edit,
+            rename: None,
+        });
     }
 
     /// Whether a dialog asks which adjustments to copy, how to paste them, or
@@ -287,10 +295,6 @@ impl LibraryState {
         self.adjustment_copy_dialog.is_some()
             || self.adjustment_paste_dialog.is_some()
             || self.batch_edit_dialog.is_some()
-    }
-
-    pub(crate) fn asset_transfer_in_progress(&self) -> bool {
-        self.asset_transfer_receiver.is_some()
     }
 
     /// Closes the dialog Android's Back closes before it leaves the
@@ -318,18 +322,14 @@ impl LibraryState {
         common
             || self.folder_name_dialog.is_some()
             || self.folder_delete_confirmation.is_some()
+            || self.folder_move_confirmation.is_some()
             || self.media.folder_name_dialog.is_some()
             || self.media.link_dialog
             || self.media.unlink_dialog.is_some()
     }
 
     pub(crate) fn local_mutation_in_progress(&self) -> bool {
-        if self.asset_transfer_in_progress() {
-            return true;
-        }
-        self.raw_import_receiver.is_some()
-            || self.folder_operation_receiver.is_some()
-            || self.merge.is_some()
+        self.file_action_running() || self.merge.is_some()
     }
 
     pub(crate) fn search_query_mut(&mut self) -> &mut String {
@@ -447,6 +447,37 @@ impl LibraryState {
 
     pub(super) fn hides_raw_companion(&self, asset: &LibraryAssetId) -> bool {
         self.stack_raw_companions && self.raw_companions.is_companion(asset)
+    }
+
+    /// The JPEGs hidden behind the RAWs among `assets`.
+    pub(super) fn hidden_companions_of(&self, assets: &[LibraryAsset]) -> Vec<LibraryAsset> {
+        let photos: HashSet<_> = assets.iter().map(pair_key).collect();
+        self.entries
+            .iter()
+            .map(|entry| &entry.asset)
+            .filter(|asset| {
+                self.hides_raw_companion(&asset.id) && photos.contains(&pair_key(asset))
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// The names ([`pair_key`]) of the photos other than `files`, each with the
+    /// file name of one that has it.
+    pub(super) fn names_of_others(
+        &self,
+        files: &[LibraryAsset],
+    ) -> HashMap<(String, String), String> {
+        let files: HashSet<_> = files
+            .iter()
+            .map(|asset| LibraryAssetId::from(&asset.locator.with_copy(None)))
+            .collect();
+        self.entries
+            .iter()
+            .map(|entry| &entry.asset)
+            .filter(|asset| !files.contains(&LibraryAssetId::from(&asset.locator.with_copy(None))))
+            .map(|asset| (pair_key(asset), asset.locator.file_name().into_owned()))
+            .collect()
     }
 
     /// Rendered formats stacked under the RAW `asset`, for its hover details.

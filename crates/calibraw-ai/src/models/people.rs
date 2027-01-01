@@ -893,6 +893,12 @@ fn infer_people_masks(
         anyhow::Ok(())
     };
     let (width, height) = image.dimensions();
+    // Cancelling also fails the model call it interrupts. What was found
+    // before that is saved below all the same, before the job says so.
+    let unless_cancelled = |ran: Result<()>| match job.ensure_not_cancelled() {
+        Ok(()) => ran,
+        Err(_) => Ok(()),
+    };
 
     if let Some(model) = models.foreground() {
         let outline: Vec<usize> = order
@@ -904,7 +910,7 @@ fn infer_people_masks(
             let ai_model = model.ai_model();
             let spec = ai_model.spec();
             let edge = spec.input.edge();
-            with_model_session(
+            unless_cancelled(with_model_session(
                 ai_model,
                 &model.path,
                 spec.session,
@@ -935,7 +941,7 @@ fn infer_people_masks(
                     }
                     Ok(())
                 },
-            )?;
+            ))?;
         }
     }
 
@@ -949,7 +955,7 @@ fn infer_people_masks(
         .filter(|_| !segment.is_empty() && job.ensure_not_cancelled().is_ok());
     if let Some(body_parts_path) = body_parts_path {
         let spec = AiModel::BodyParts.spec();
-        with_model_session(
+        unless_cancelled(with_model_session(
             AiModel::BodyParts,
             body_parts_path,
             spec.session,
@@ -969,7 +975,7 @@ fn infer_people_masks(
                 }
                 Ok(())
             },
-        )?;
+        ))?;
     }
 
     if let Some(file) = keep.filter(|_| detects || found_any) {

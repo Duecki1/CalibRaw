@@ -564,6 +564,9 @@ pub(crate) trait Platform: Send + Sync {
     fn take_import_progress(&self) -> Option<ImportProgress> {
         None
     }
+    /// Ends the running multi-photo imports, whose results follow as they do
+    /// for a finished one. Only sets a flag.
+    fn cancel_photo_imports(&self) {}
     fn take_camera_profile_folder_result(&self) -> Option<CameraProfileFolderResult> {
         None
     }

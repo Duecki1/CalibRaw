@@ -19,6 +19,8 @@ pub(crate) enum BackgroundTaskId {
     Export,
     /// A merge of several Library photos.
     Merge,
+    /// A paste, duplicate, import or folder operation of the Library.
+    LibraryFiles,
 }
 
 /// What the indicator shows for one task.

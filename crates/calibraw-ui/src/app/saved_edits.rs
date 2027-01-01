@@ -437,6 +437,7 @@ fn render_saved_edits(render: SavedEditsRender<'_>) -> Result<(RawThumbnail, boo
                     &preview_raw,
                     &exposure,
                     preview,
+                    &|| false,
                 ),
                 MatchSource::of(camera_match.reference()),
             )

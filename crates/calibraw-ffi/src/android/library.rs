@@ -268,6 +268,21 @@ pub fn unlink_folder(app: &AndroidApp, key: &str) -> Result<(), String> {
     .map_err(|error| format!("{error:#}"))
 }
 
+/// Ends the running imports of several photos, which then report what they
+/// imported. Only sets a flag that the import threads read.
+pub fn cancel_photo_imports(app: &AndroidApp) -> Result<(), String> {
+    with_storage_manager(app, |env, storage_manager| {
+        env.call_method(
+            storage_manager,
+            jni::jni_str!("cancelPhotoImports"),
+            jni::jni_sig!(() -> void),
+            &[],
+        )?;
+        Ok(())
+    })
+    .map_err(|error| format!("{error:#}"))
+}
+
 /// Lists from the top of a linked folder, or of the app's library for an
 /// empty key.
 pub fn select_library_root(app: &AndroidApp, key: &str) -> Result<(), String> {

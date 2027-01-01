@@ -544,6 +544,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
                     &preview_raw,
                     &exposure,
                     &preview,
+                    &cancelled,
                 ),
                 match_source,
             );

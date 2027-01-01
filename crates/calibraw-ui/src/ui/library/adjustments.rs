@@ -57,12 +57,14 @@ pub(super) fn inspect_adjustment_paste(
     frame: &eframe::Frame,
 ) {
     let mut reader = app.library_edit_reader(&assets);
-    app.queue_adjustment_job(
+    app.queue_library_steps(
+        LibraryJob::Adjust,
         frame,
-        move || {
+        assets.len(),
+        move |steps| {
             let mut edited_count = 0;
             let mut failures = Vec::new();
-            for asset in &assets {
+            for asset in steps.each(&assets) {
                 match reader.read(asset) {
                     Ok(edits) => {
                         edited_count +=
@@ -71,10 +73,12 @@ pub(super) fn inspect_adjustment_paste(
                     Err(error) => failures.push(format!("{}: {error}", photo_name(&asset.locator))),
                 }
             }
-            (assets, edited_count, failures)
+            (assets, edited_count, failures, steps.cancelled())
         },
-        |app, frame, _, (assets, edited_count, failures)| {
-            if !failures.is_empty() {
+        |app, frame, _, (assets, edited_count, failures, cancelled)| {
+            if cancelled {
+                // Nothing was pasted yet.
+            } else if !failures.is_empty() {
                 let status = tr_fmt(
                     "Could not inspect selected adjustments. {details}",
                     &[("details", &failures.join(" · "))],
@@ -178,8 +182,20 @@ pub(super) fn apply_library_preset(
 
 pub(super) fn start_transfer(
     app: &mut CalibRawApp,
+    assets: Vec<LibraryAsset>,
+    transfer: LibraryTransfer,
+    frame: &eframe::Frame,
+) {
+    start_transfer_then_open(app, assets, transfer, None, frame);
+}
+
+/// [`start_transfer`], after which `closed`, a photo closed for an action
+/// before it, opens again.
+pub(super) fn start_transfer_then_open(
+    app: &mut CalibRawApp,
     mut assets: Vec<LibraryAsset>,
     transfer: LibraryTransfer,
+    closed: Option<SidecarTarget>,
     frame: &eframe::Frame,
 ) {
     let total = assets.len();
@@ -188,8 +204,8 @@ pub(super) fn start_transfer(
         .position(|asset| app.library_asset_is_current(asset))
         .map(|index| assets.remove(index));
     let mut files = app.library_edit_reader(&[]);
-    let work = move || {
-        let outcome = files.transfer(assets, transfer.transfer());
+    let work = move |steps: &JobSteps| {
+        let outcome = files.transfer(assets, transfer.transfer(), steps);
         (transfer, outcome)
     };
     let finish =
@@ -197,7 +213,10 @@ pub(super) fn start_transfer(
               frame: &eframe::Frame,
               ctx: &egui::Context,
               (transfer, mut outcome): (LibraryTransfer, LibraryEditTransferOutcome)| {
-            if let Some(asset) = current {
+            if outcome.cancelled {
+                let undone = outcome.completed + outcome.failures.len() < total;
+                note_cancelled(&mut outcome.failures, undone);
+            } else if let Some(asset) = current {
                 let result = if app.library_asset_is_current(&asset) {
                     app.apply_edit_transfer_to_current(
                         transfer.transfer(),
@@ -223,13 +242,11 @@ pub(super) fn start_transfer(
                 }
             }
             finish_library_edit_transfer(app, &transfer, total, outcome, ctx);
+            if let Some(photo) = closed {
+                app.reopen_photo(photo, frame);
+            }
         };
-    // Many photos would hold up the frame on any storage.
-    if total > 1 {
-        app.start_library_job(LibraryJob::Adjust, work, finish);
-    } else {
-        app.queue_adjustment_job(frame, work, finish);
-    }
+    app.queue_library_steps(LibraryJob::Adjust, frame, total, work, finish);
 }
 
 pub(super) fn reset_adjustments(
@@ -250,14 +267,15 @@ pub(super) fn reset_adjustments(
     let camera_match = app.camera_match_enabled();
     let platform = Arc::clone(&app.platform);
     let total = assets.len();
-    app.queue_adjustment_job(
+    app.queue_library_steps(
+        LibraryJob::Adjust,
         frame,
-        move || {
+        total,
+        move |steps| {
             let mut changed = 0;
             let mut failures = Vec::new();
             let mut cleared = Vec::new();
-            let mut reopen = None;
-            for asset in assets {
+            for asset in steps.each(assets) {
                 let is_current = current.as_ref().is_some_and(|open| open.id == asset.id);
                 let time = editing_time.filter(|_| is_current);
                 let reset = match &asset.locator {
@@ -268,10 +286,6 @@ pub(super) fn reset_adjustments(
                         .reset_adjustments(photo, time, camera_match)
                         .map(|()| true),
                 };
-                // Restore the editor's save target, including after a failed provider write.
-                if is_current {
-                    reopen = Some(asset.clone());
-                }
                 match reset {
                     Ok(reset) => {
                         changed += usize::from(reset);
@@ -280,16 +294,22 @@ pub(super) fn reset_adjustments(
                     Err(error) => failures.push(format!("{}: {error}", photo_name(&asset.locator))),
                 }
             }
-            (changed, failures, cleared, reopen)
+            let undone = cleared.len() + failures.len() < total;
+            note_cancelled(&mut failures, undone);
+            // Restore the editor's save target, including after a failed
+            // provider write or a cancel before its turn.
+            (changed, failures, cleared, current)
         },
         move |app, frame, ctx, (changed, failures, cleared, reopen)| {
+            let count = cleared.len();
             for asset in cleared {
                 app.library
                     .invalidate_adjustment_thumbnail_for_asset(&asset);
             }
             app.library.clear_selection();
             app.library.refresh(ctx);
-            app.library.report(reset_status(total, changed, &failures));
+            app.library
+                .report(reset_status(total, count, changed, &failures));
             if let Some(asset) = reopen {
                 app.reload_library_photo(asset.locator, crate::app::ReloadAfter::Reset, frame);
             }
@@ -414,7 +434,7 @@ fn restore_imported_edit(
     );
 }
 
-fn reset_status(total: usize, changed: usize, failures: &[String]) -> String {
+fn reset_status(total: usize, cleared: usize, changed: usize, failures: &[String]) -> String {
     match (failures.is_empty(), total == 1) {
         (true, true) => tr_fmt(
             "Cleared all adjustments for {total} selected image ({changed} changed)",
@@ -427,11 +447,19 @@ fn reset_status(total: usize, changed: usize, failures: &[String]) -> String {
         (false, _) => tr_fmt(
             "Cleared all adjustments for {cleared} of {total} selected images. {details}",
             &[
-                ("cleared", &total.saturating_sub(failures.len())),
+                ("cleared", &cleared),
                 ("total", &total),
                 ("details", &failures.join(" · ")),
             ],
         ),
+    }
+}
+
+/// Adds to `failures`, which a status lists after its counts, that the person
+/// cancelled the job where that left photos undone.
+pub(super) fn note_cancelled(failures: &mut Vec<String>, undone: bool) {
+    if undone {
+        failures.push(tr("Cancelled").to_owned());
     }
 }
 
@@ -553,6 +581,7 @@ fn finish_library_edit_transfer(
         ai_refresh,
         failures,
         saved,
+        cancelled,
     } = outcome;
     for (id, edited) in saved {
         app.library.show_saved_edit_state(&id, edited);
@@ -564,6 +593,6 @@ fn finish_library_edit_transfer(
     app.library.ai_mask_refresh_prompt =
         (!ai_refresh.is_empty()).then(|| LibraryAiMaskRefreshPrompt {
             photos: ai_refresh,
-            requested: transfer.requests_ai_results(),
+            requested: transfer.requests_ai_results() && !cancelled,
         });
 }

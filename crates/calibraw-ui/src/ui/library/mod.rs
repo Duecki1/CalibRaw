@@ -1,4 +1,5 @@
 use crate::app::CalibRawApp;
+use crate::app::JobSteps;
 use crate::app::LibraryExportDestination;
 use crate::app::LibraryJob;
 use crate::i18n::{tr, tr_fmt};
@@ -26,12 +27,14 @@ mod actions;
 mod adjustments;
 mod badges;
 mod batch_edit;
+mod batch_rename;
 mod catalog;
 mod clipboard;
 mod companions;
 mod deferred_metadata;
 mod dialogs;
 mod export;
+mod file_action;
 mod filter;
 mod focus;
 mod folders;
@@ -40,6 +43,7 @@ mod keys;
 mod local;
 mod media_library;
 mod merge;
+mod pinned;
 mod review;
 mod select_by_list;
 mod sources;
@@ -60,12 +64,14 @@ use actions::*;
 use adjustments::*;
 use badges::*;
 use batch_edit::{show_batch_edit_dialog, LibraryBatchEditDialog};
+use batch_rename::{show_rename_controls, start_batch_rename, RenameTemplate};
 use catalog::*;
 use clipboard::*;
 use companions::*;
 use deferred_metadata::*;
 use dialogs::*;
 use export::*;
+use file_action::FileAction;
 use filter::*;
 use focus::{paint_verdict_badge, show_quick_preview, EntryFocus, LibraryFocus, FOCUS_ICON};
 use folders::catalog::*;
@@ -75,6 +81,7 @@ use media_library::catalog::*;
 use media_library::{
     android_folder_ancestors, android_folder_parent, android_library_location_label,
 };
+use pinned::{pin_menu_item, show_pinned_folders, PinnedFolders, PinnedRow, PinnedRowAction};
 use sources::*;
 use storage::*;
 use thumbnails::*;
@@ -890,6 +897,7 @@ struct LibraryAiMaskRefreshPrompt {
     requested: bool,
 }
 
+#[derive(Default)]
 struct RawImportResult {
     imported: Vec<PathBuf>,
     imported_folders: Vec<PathBuf>,
@@ -898,6 +906,8 @@ struct RawImportResult {
     /// Sidecars chosen without the photo they are named after.
     without_photo: usize,
     failures: Vec<String>,
+    /// The person stopped it with items left.
+    cancelled: bool,
 }
 
 enum RawImportOutcome {
@@ -919,6 +929,12 @@ struct LibraryFolderClipboard {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LibraryFolderDrag(PathBuf);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LibraryFolderMove {
+    source: PathBuf,
+    destination_parent: PathBuf,
+}
 
 enum LibraryFolderOperation {
     Create {
@@ -971,10 +987,9 @@ enum LibraryFolderUiAction {
     ImportPhotos(PathBuf),
     Rename(PathBuf),
     Delete(PathBuf),
-    Move {
-        source: PathBuf,
-        destination_parent: PathBuf,
-    },
+    /// Asks whether to move a folder that was dropped onto another one.
+    Move(LibraryFolderMove),
+    TogglePin(crate::performance_settings::PinnedFolder),
     Refresh,
 }
 
@@ -1068,6 +1083,7 @@ enum AndroidLibraryFolderUiAction {
     Refresh,
     Link,
     Unlink(crate::platform::LinkedFolder),
+    TogglePin(crate::performance_settings::PinnedFolder),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1109,6 +1125,7 @@ pub(crate) struct LibraryState {
     folder_tree: Option<LibraryFolderNode>,
     expanded_folders: HashSet<PathBuf>,
     folder_sidebar_open: bool,
+    pinned: PinnedFolders,
     platform: Arc<dyn Platform>,
     media: MediaLibraryState,
     entries: Vec<LibraryEntry>,
@@ -1150,16 +1167,18 @@ pub(crate) struct LibraryState {
     /// The last selection confirmed in the copy dialog, which opens with it
     /// again until CalibRaw quits.
     chosen_copy_selection: Option<crate::sidecar::EditSelection>,
-    asset_transfer_receiver: Option<mpsc::Receiver<AssetTransferCompletion>>,
+    asset_transfer: Option<FileAction<AssetTransferCompletion>>,
     merge: Option<merge::MergeTask>,
     merge_dialog: Option<merge::MergeDialog>,
     /// By merge, the choices last confirmed or left in its dialog.
     merge_choices: HashMap<MergeKind, merge::MergeChoices>,
-    raw_import_receiver: Option<mpsc::Receiver<RawImportResult>>,
-    folder_operation_receiver: Option<mpsc::Receiver<LibraryFolderOperationCompletion>>,
+    raw_import: Option<FileAction<RawImportResult>>,
+    folder_operation: Option<FileAction<LibraryFolderOperationCompletion>>,
     folder_clipboard: Option<LibraryFolderClipboard>,
     folder_name_dialog: Option<LibraryFolderNameDialog>,
     folder_delete_confirmation: Option<PathBuf>,
+    /// A folder dropped onto another one, until the move is confirmed.
+    folder_move_confirmation: Option<LibraryFolderMove>,
     delete_confirmation: Option<LibraryDeleteConfirmation>,
     permanent_delete_confirmation: Option<LibraryPermanentDeleteConfirmation>,
     raw_name_dialog: Option<LibraryRawNameDialog>,

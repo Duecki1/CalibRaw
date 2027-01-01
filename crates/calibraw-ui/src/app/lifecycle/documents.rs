@@ -44,22 +44,30 @@ impl CalibRawApp {
     /// Opens the media-library photo a tap asks for. Develop shows it opening
     /// from the tap on, before the platform has handed its file over.
     pub(crate) fn open_android_library_document(&mut self, requested: LibraryPhoto) {
+        if self.start_opening_library_document(requested) {
+            self.activate_tab(AppTab::Develop);
+        }
+    }
+
+    /// Starts opening a media-library photo and keeps the tab. Returns whether
+    /// it opens, perhaps after the one the platform hands over now.
+    fn start_opening_library_document(&mut self, requested: LibraryPhoto) -> bool {
         if self.android_foreground_task_active() {
             self.report_error(ErrorKind::OpenPhoto, tr_fmt("{display_name} cannot be opened while an export or another foreground operation is running. Wait for it to finish or cancel it first.", &[("display_name", &requested.display_name)]));
             self.egui_ctx.request_repaint();
-            return;
+            return false;
         }
         let target = SidecarTarget::Android(requested.clone());
         if self.android.picker_pending {
             // The platform is still opening an earlier tap's file, which can
             // mean copying all of it. The latest tap opens once it answers;
             // other workflows own the picker, and the tap is dropped.
-            if let Some(open) = self.android.library_open.as_mut() {
-                open.next = (open.requested != requested).then_some(requested);
-                self.prepare_develop_loading_thumbnail(&target);
-                self.activate_tab(AppTab::Develop);
-            }
-            return;
+            let Some(open) = self.android.library_open.as_mut() else {
+                return false;
+            };
+            open.next = (open.requested != requested).then_some(requested);
+            self.prepare_develop_loading_thumbnail(&target);
+            return true;
         }
 
         let already_loaded = self.develop.loaded_raw.is_some()
@@ -72,11 +80,10 @@ impl CalibRawApp {
             .as_ref()
             .is_some_and(|load| *load.target() == target);
         if already_loaded || already_opening {
-            self.activate_tab(AppTab::Develop);
             self.ui.notice = None;
             self.refresh_status();
             self.egui_ctx.request_repaint();
-            return;
+            return true;
         }
 
         if self
@@ -87,10 +94,22 @@ impl CalibRawApp {
         {
             // A batch export or a library AI-mask refresh waits for its load.
             self.announce(tr("Wait for the current photo to finish opening.").to_owned());
-            return;
+            return false;
         }
-        if self.request_android_library_document(requested) {
-            self.activate_tab(AppTab::Develop);
+        self.request_android_library_document(requested)
+    }
+
+    /// Opens `photo` again, which was closed for a library action and is still
+    /// there. Keeps the tab.
+    pub(crate) fn reopen_photo(&mut self, photo: SidecarTarget, frame: &eframe::Frame) {
+        match photo {
+            SidecarTarget::Desktop(photo) => {
+                let label = photo.path().display().to_string();
+                self.open_document(DocumentSource::desktop(photo, label), frame);
+            }
+            SidecarTarget::Android(photo) => {
+                self.start_opening_library_document(photo);
+            }
         }
     }
 
@@ -134,10 +153,7 @@ impl CalibRawApp {
         frame: &eframe::Frame,
     ) {
         match photo {
-            SidecarTarget::Desktop(photo) => {
-                let label = photo.path().display().to_string();
-                self.open_document(DocumentSource::desktop(photo, label), frame);
-            }
+            photo @ SidecarTarget::Desktop(_) => self.reopen_photo(photo, frame),
             SidecarTarget::Android(photo) => self.reload_android_library_document(&photo, after),
         }
     }
@@ -399,9 +415,10 @@ impl CalibRawApp {
         }
     }
 
-    /// Stops the running load for an open that replaces it. Its worker
-    /// stops at its next check and its result is never received.
-    fn abandon_document_load(&mut self) {
+    /// Stops the running load for an open that replaces it, or for a library
+    /// action on its photo. Its worker stops at its next check and its result
+    /// is never received.
+    pub(in crate::app) fn abandon_document_load(&mut self) {
         if let Some(label) = self.develop.loading_label.take() {
             calibraw_core::diagnostics::record(format!("RAW open replaced: label=\"{label}\""));
         }

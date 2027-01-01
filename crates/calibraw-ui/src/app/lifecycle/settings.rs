@@ -703,6 +703,14 @@ impl CalibRawApp {
         }
     }
 
+    /// Shows the pinned `folder`, in the tree open now where it has it and in
+    /// that of `root` otherwise.
+    pub(crate) fn show_pinned_library_folder(&mut self, root: PathBuf, folder: PathBuf) {
+        if self.library.show_folder_below(root, folder, &self.egui_ctx) {
+            self.persist_performance_settings();
+        }
+    }
+
     pub(crate) fn set_mask_list_placement(
         &mut self,
         placement: crate::performance_settings::MaskListPlacement,
@@ -890,6 +898,7 @@ impl CalibRawApp {
                 .root_folder()
                 .map(|folder| folder.to_path_buf()),
             last_library_selected_folder: self.library.folder().map(|folder| folder.to_path_buf()),
+            pinned_library_folders: self.library.pinned_folders().to_vec(),
             library_folder_sidebar_open: self.library.folder_sidebar_open(),
             develop_filmstrip_open: self.develop_ui.filmstrip_open,
             develop_side_panel_open: self.develop_ui.side_panel_open,

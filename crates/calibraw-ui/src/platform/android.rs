@@ -426,6 +426,12 @@ impl Platform for AndroidPlatform {
         })
     }
 
+    fn cancel_photo_imports(&self) {
+        if let Err(error) = calibraw_ffi::cancel_photo_imports(&self.app) {
+            log::warn!("could not cancel the photo import: {error}");
+        }
+    }
+
     fn take_camera_profile_folder_result(&self) -> Option<CameraProfileFolderResult> {
         calibraw_ffi::take_camera_profile_folder_result().map(|result| match result {
             calibraw_ffi::CameraProfileFolderResult::ImportStarted { label } => {

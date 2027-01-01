@@ -69,6 +69,11 @@ impl Library {
                             ui.close();
                         }
                     }
+                    if let Some(folder) = app.library.shown_folder() {
+                        if pin_menu_item(ui, &app.library.pinned, &folder) {
+                            app.library.toggle_pinned_folder(folder);
+                        }
+                    }
                 });
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     moduwu_design::toolbar_title(ui, tr("Folders"));

@@ -4,7 +4,7 @@ use crate::photo_label::{photo_label, photo_name};
 use crate::pipeline::{AdjustmentGroup, FilmSettlement, FilmSource, PixelLayout, WhiteBalance};
 use crate::sidecar::{BatchEdit, LensEditState, LensSource, PhotoFile, SidecarTarget};
 use crate::ui::library::{LibraryAsset, LibraryAssetId};
-use crate::ui::progress_dialog::TaskDone;
+use crate::ui::progress_dialog::{ProgressCancel, ProgressDialog, TaskDone};
 
 /// Settings to apply to one or more photos.
 #[derive(Clone, Copy)]
@@ -202,6 +202,8 @@ pub(crate) struct LibraryEditTransferOutcome {
     /// denoise without a result.
     pub(crate) ai_refresh: Vec<AiRefreshPhoto>,
     pub(crate) failures: Vec<String>,
+    /// The person stopped it, perhaps after the last photo.
+    pub(crate) cancelled: bool,
 }
 
 impl CalibRawApp {
@@ -490,9 +492,10 @@ impl LibraryEditReader {
         &mut self,
         assets: Vec<LibraryAsset>,
         transfer: EditTransfer<'_>,
+        steps: &JobSteps,
     ) -> LibraryEditTransferOutcome {
         let mut outcome = LibraryEditTransferOutcome::default();
-        for asset in assets {
+        for asset in steps.each(assets) {
             let saved = (|| {
                 let edits = self.read(&asset)?;
                 let raster = library_asset_is_raster(&asset);
@@ -539,6 +542,7 @@ impl LibraryEditReader {
                     .push(format!("{}: {error}", photo_name(&asset.locator))),
             }
         }
+        outcome.cancelled = steps.cancelled();
         outcome
     }
 
@@ -1163,7 +1167,7 @@ impl CalibRawApp {
 /// What a library job does, which its progress dialog says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LibraryJob {
-    /// Edits are read and written in one step that cannot be stopped.
+    /// Reads and writes edits.
     Adjust,
     CreateFolder,
     /// Adds virtual copies.
@@ -1214,10 +1218,19 @@ impl LibraryJob {
     }
 }
 
+/// A library job and what its dialog shows of it.
+pub(super) struct RunningLibraryJob {
+    job: LibraryJob,
+    /// The photos of a job that can stop between them. One photo is changed in
+    /// a step that cannot be stopped.
+    steps: Option<JobSteps>,
+    state: AdjustmentJob,
+}
+
 type FinishAdjustment = Box<dyn FnOnce(&mut CalibRawApp, &eframe::Frame, &egui::Context) + Send>;
 type ReadAdjustments = Box<dyn FnOnce() -> FinishAdjustment + Send>;
 
-pub(super) enum AdjustmentJob {
+enum AdjustmentJob {
     AfterSaves(ReadAdjustments),
     Running(mpsc::Receiver<FinishAdjustment>),
 }
@@ -1242,6 +1255,24 @@ impl CalibRawApp {
         self.start_library_job(LibraryJob::Adjust, read, finish);
     }
 
+    /// [`Self::start_library_steps`], except that a single photo of a folder is
+    /// done right away: several would hold up the frame on any storage.
+    pub(crate) fn queue_library_steps<T: Send + 'static>(
+        &mut self,
+        job: LibraryJob,
+        frame: &eframe::Frame,
+        photos: usize,
+        work: impl FnOnce(&JobSteps) -> T + Send + 'static,
+        finish: impl FnOnce(&mut CalibRawApp, &eframe::Frame, &egui::Context, T) + Send + 'static,
+    ) {
+        if photos > 1 || !self.caps().has_folders() {
+            self.start_library_steps(job, photos, work, finish);
+        } else {
+            let result = work(&JobSteps::new(photos));
+            finish(self, frame, &self.egui_ctx.clone(), result);
+        }
+    }
+
     /// Runs `work` on a worker once the saves queued so far have been written,
     /// then `finish` with its result between two frames. A dialog says what
     /// `job` does and blocks the app until then.
@@ -1251,11 +1282,36 @@ impl CalibRawApp {
         work: impl FnOnce() -> T + Send + 'static,
         finish: impl FnOnce(&mut CalibRawApp, &eframe::Frame, &egui::Context, T) + Send + 'static,
     ) {
-        let work = AdjustmentJob::AfterSaves(Box::new(move || {
+        self.install_library_job(job, None, work, finish);
+    }
+
+    /// [`Self::start_library_job`] for a job that `work` does on `photos`
+    /// photos with the steps it gets. With several, the dialog counts them and
+    /// offers Cancel; `finish` runs also after that, with what was done.
+    pub(crate) fn start_library_steps<T: Send + 'static>(
+        &mut self,
+        job: LibraryJob,
+        photos: usize,
+        work: impl FnOnce(&JobSteps) -> T + Send + 'static,
+        finish: impl FnOnce(&mut CalibRawApp, &eframe::Frame, &egui::Context, T) + Send + 'static,
+    ) {
+        let steps = JobSteps::new(photos);
+        let shown = (photos > 1).then(|| steps.clone());
+        self.install_library_job(job, shown, move || work(&steps), finish);
+    }
+
+    fn install_library_job<T: Send + 'static>(
+        &mut self,
+        job: LibraryJob,
+        steps: Option<JobSteps>,
+        work: impl FnOnce() -> T + Send + 'static,
+        finish: impl FnOnce(&mut CalibRawApp, &eframe::Frame, &egui::Context, T) + Send + 'static,
+    ) {
+        let state = AdjustmentJob::AfterSaves(Box::new(move || {
             let result = work();
             Box::new(move |app, frame, ctx| finish(app, frame, ctx, result))
         }));
-        self.adjustment_job = Some((job, work));
+        self.adjustment_job = Some(RunningLibraryJob { job, steps, state });
         // The status the job leaves is its own report (`LibraryJob::done`).
         self.library.set_status("");
         self.egui_ctx.request_repaint();
@@ -1263,19 +1319,32 @@ impl CalibRawApp {
 
     pub(super) fn poll_adjustment_job(&mut self, frame: &eframe::Frame) {
         match self.adjustment_job.as_ref() {
-            Some((_, AdjustmentJob::AfterSaves(_)))
-                if !self.library.review_saves_pending()
-                    && self.persistence.sidecar_in_flight.is_none()
-                    && self.persistence.sidecar_pending.is_empty() =>
+            Some(RunningLibraryJob {
+                state: AdjustmentJob::AfterSaves(_),
+                ..
+            }) if !self.library.review_saves_pending()
+                && self.persistence.sidecar_in_flight.is_none()
+                && self.persistence.sidecar_pending.is_empty() =>
             {
-                let Some((job, AdjustmentJob::AfterSaves(work))) = self.adjustment_job.take()
+                let Some(RunningLibraryJob {
+                    job,
+                    steps,
+                    state: AdjustmentJob::AfterSaves(work),
+                }) = self.adjustment_job.take()
                 else {
                     return;
                 };
-                let running = AdjustmentJob::Running(spawn_ui_worker(&self.egui_ctx, work));
-                self.adjustment_job = Some((job, running));
+                self.adjustment_job = Some(RunningLibraryJob {
+                    job,
+                    steps,
+                    state: AdjustmentJob::Running(spawn_ui_worker(&self.egui_ctx, work)),
+                });
             }
-            Some((job, AdjustmentJob::Running(receiver))) => {
+            Some(RunningLibraryJob {
+                job,
+                state: AdjustmentJob::Running(receiver),
+                ..
+            }) => {
                 let job = *job;
                 let result = receiver.try_recv();
                 if matches!(result, Err(mpsc::TryRecvError::Empty)) {
@@ -1294,6 +1363,46 @@ impl CalibRawApp {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The blocking dialog of the running library job.
+    pub(super) fn show_library_job_dialog(&mut self, ctx: &egui::Context) {
+        let Some(RunningLibraryJob { job, steps, .. }) = self.adjustment_job.as_ref() else {
+            return;
+        };
+        let (job, steps) = (*job, steps.clone());
+        let (progress, cancel) = match &steps {
+            Some(steps) => {
+                let (done, total) = steps.done();
+                (
+                    ForegroundProgress::units(done as u64, total as u64, None, job.status()),
+                    if steps.cancelled() {
+                        ProgressCancel::Stopping
+                    } else {
+                        ProgressCancel::Offered
+                    },
+                )
+            }
+            None => (
+                ForegroundProgress::indeterminate(job.status()),
+                ProgressCancel::Unavailable,
+            ),
+        };
+        let tip = self.progress_tip(ctx);
+        let cancelled = ProgressDialog {
+            id: "library-adjustment-progress",
+            title: job.title(),
+            tiles: None,
+            progress: &progress,
+            cancel,
+            warning: None,
+            tip,
+            done: job.done(),
+        }
+        .show(ctx);
+        if let Some(steps) = steps.filter(|_| cancelled) {
+            steps.cancel();
         }
     }
 }

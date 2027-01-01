@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::performance_settings::PinnedFolder;
 use egui_phosphor::bold;
 use moduwu_design::MenuItem;
 
@@ -64,6 +65,7 @@ pub(super) fn show_library_folder_node(
     depth: usize,
     root_folder: &Path,
     selected_folder: Option<&Path>,
+    pinned: &PinnedFolders,
     clipboard: Option<&LibraryFolderClipboard>,
     image_clipboard: Option<&ImageClipboard>,
     action_in_progress: bool,
@@ -103,6 +105,11 @@ pub(super) fn show_library_folder_node(
     moduwu_design::context_menu(&response, |ui| {
         let enabled = !action_in_progress;
         let path = &node.path;
+        if let Some(folder) = PinnedFolder::local(root_folder, path) {
+            if pin_menu_item(ui, pinned, &folder) {
+                *requested_action = Some(LibraryFolderUiAction::TogglePin(folder));
+            }
+        }
         let mut row = |ui: &mut Ui, enabled: bool, item, action| {
             if ui.add_enabled(enabled, item).clicked() {
                 *requested_action = Some(action);
@@ -186,7 +193,7 @@ pub(super) fn show_library_folder_node(
         let source = &payload.0;
         let can_drop = !action_in_progress
             && source != root_folder
-            && source != &node.path
+            && source.parent() != Some(node.path.as_path())
             && !node.path.starts_with(source);
         if can_drop {
             ui.painter().rect_stroke(
@@ -196,10 +203,10 @@ pub(super) fn show_library_folder_node(
                 StrokeKind::Inside,
             );
             if let Some(payload) = response.dnd_release_payload::<LibraryFolderDrag>() {
-                *requested_action = Some(LibraryFolderUiAction::Move {
+                *requested_action = Some(LibraryFolderUiAction::Move(LibraryFolderMove {
                     source: payload.0.clone(),
                     destination_parent: node.path.clone(),
-                });
+                }));
             }
         }
     }
@@ -212,6 +219,7 @@ pub(super) fn show_library_folder_node(
                 depth + 1,
                 root_folder,
                 selected_folder,
+                pinned,
                 clipboard,
                 image_clipboard,
                 action_in_progress,
@@ -341,30 +349,20 @@ pub(super) fn apply_library_folder_ui_action(
         LibraryFolderUiAction::Delete(path) => {
             app.library.folder_delete_confirmation = Some(path);
         }
-        LibraryFolderUiAction::Move {
-            source,
-            destination_parent,
-        } => {
+        LibraryFolderUiAction::Move(folder_move) => {
             if app
                 .develop
                 .current_path
                 .as_ref()
-                .is_some_and(|path| path.starts_with(&source))
+                .is_some_and(|path| path.starts_with(&folder_move.source))
             {
                 app.library
                     .report(tr("Open an image outside this folder before moving it."));
                 return;
             }
-            app.library.start_folder_operation(
-                LibraryFolderOperation::Move {
-                    root,
-                    source,
-                    destination_parent,
-                    new_name: None,
-                },
-                context,
-            );
+            app.library.folder_move_confirmation = Some(folder_move);
         }
+        LibraryFolderUiAction::TogglePin(folder) => app.library.toggle_pinned_folder(folder),
         LibraryFolderUiAction::Refresh => app.library.refresh(context),
     }
 }
@@ -426,6 +424,39 @@ pub(in crate::ui::library) fn apply_local_toolbar_action(
     apply_library_folder_ui_action(app, action, context);
 }
 
+/// The pinned folders as rows. One in another tree than that of `root_folder`
+/// waits for a running file action, as opening another folder does.
+fn pinned_rows<'a>(
+    pinned: &'a [PinnedFolder],
+    root_folder: Option<&Path>,
+    selected_folder: Option<&Path>,
+    action_in_progress: bool,
+) -> Vec<PinnedRow<'a>> {
+    let name = |path: &Path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    };
+    pinned
+        .iter()
+        .filter_map(|folder| {
+            let PinnedFolder::Local { path, .. } = folder else {
+                return None;
+            };
+            let location = path.display().to_string();
+            Some(PinnedRow {
+                folder,
+                name: name(path).unwrap_or_else(|| location.clone()),
+                parent: path.parent().and_then(name),
+                location,
+                selected: selected_folder == Some(path.as_path()),
+                enabled: !action_in_progress
+                    || root_folder.is_some_and(|root| path.starts_with(root)),
+                available: true,
+            })
+        })
+        .collect()
+}
+
 pub(in crate::ui::library) fn show_local_folder_tree(
     ui: &mut Ui,
     app: &mut CalibRawApp,
@@ -436,9 +467,19 @@ pub(in crate::ui::library) fn show_local_folder_tree(
     let selected_folder = app.library.folder.as_deref();
     let clipboard = app.library.folder_clipboard.as_ref();
     let image_clipboard = app.library.image_clipboard.as_ref();
-    let expanded_folders = &mut app.library.expanded_folders;
+    let pinned = &app.library.pinned;
     let mut requested_folder = None;
     let mut requested_action = None;
+    let pinned_action = show_pinned_folders(
+        ui,
+        &pinned_rows(
+            app.library.pinned_folders(),
+            root_folder,
+            selected_folder,
+            action_in_progress,
+        ),
+    );
+    let expanded_folders = &mut app.library.expanded_folders;
 
     if let (Some(tree), Some(root_folder)) = (tree, root_folder) {
         moduwu_design::tree(ui, |ui| {
@@ -448,6 +489,7 @@ pub(in crate::ui::library) fn show_local_folder_tree(
                 0,
                 root_folder,
                 selected_folder,
+                pinned,
                 clipboard,
                 image_clipboard,
                 action_in_progress,
@@ -469,6 +511,14 @@ pub(in crate::ui::library) fn show_local_folder_tree(
     }
     if let Some(action) = requested_action {
         apply_library_folder_ui_action(app, action, ui.ctx());
+    }
+    // These need no top-level folder to be open.
+    match pinned_action {
+        Some(PinnedRowAction::Open(PinnedFolder::Local { root, path })) => {
+            app.show_pinned_library_folder(root, path);
+        }
+        Some(PinnedRowAction::Unpin(folder)) => app.library.toggle_pinned_folder(folder),
+        Some(PinnedRowAction::Open(PinnedFolder::Media { .. })) | None => {}
     }
 }
 

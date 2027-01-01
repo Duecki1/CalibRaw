@@ -209,12 +209,18 @@ impl PanoramaBuilder {
         Ok(())
     }
 
-    /// Registers the frames and lays out the panorama in `projection`.
-    pub fn solve(self, projection: ProjectionChoice) -> Result<PanoramaLayout> {
+    /// Registers the frames and lays out the panorama in `projection`. `proceed` is asked
+    /// between the steps and returns false to cancel.
+    pub fn solve(
+        self,
+        projection: ProjectionChoice,
+        mut proceed: impl FnMut() -> bool,
+    ) -> Result<PanoramaLayout> {
         let Self { frames, features } = self;
         ensure!(frames.len() >= 2, "Select at least two RAW frames");
         let labels: Vec<String> = frames.iter().map(|f| f.label.clone()).collect();
         let putative = matching::match_frames(&features);
+        ensure!(proceed(), "Merge cancelled");
         let (pinholes, lens, pairs) = verify_pairs(&frames, &features, &putative);
         crate::diagnostics::record(format!(
             "Panorama: {} of {} frame pairs verified",
@@ -269,7 +275,8 @@ impl PanoramaBuilder {
             &gains,
             (1u64 << levels) as f64,
             output.scale,
-        );
+            &mut proceed,
+        )?;
         Ok(PanoramaLayout {
             frames: frames
                 .into_iter()

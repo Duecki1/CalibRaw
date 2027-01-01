@@ -302,6 +302,8 @@ final class FileLibraryStore implements LibraryStore {
         // Rejects a name no companion can have before anything takes it.
         AndroidStorageContract.sidecarDisplayName(requestedName);
         List<CompanionName> companions = CompanionName.allOfPhoto(names, displayName);
+        String xmp = AndroidStorageContract.basenameXmpToRename(
+                names, displayName, requestedName);
 
         // The photo itself, then what cannot be made again: all of it moves, or none.
         ArrayList<String> suffixes = new ArrayList<>();
@@ -332,6 +334,11 @@ final class FileLibraryStore implements LibraryStore {
                     && !moveBeside(parent, displayName + suffix, requestedName + suffix)) {
                 Log.w(LOG_TAG, "Renamed RAW but could not keep its " + suffix);
             }
+        }
+        if (xmp != null
+                && !moveBeside(
+                        parent, xmp, AndroidStorageContract.xmpDisplayName(requestedName, true))) {
+            Log.w(LOG_TAG, "Renamed RAW but could not take its XMP along");
         }
         return Uri.fromFile(destination);
     }

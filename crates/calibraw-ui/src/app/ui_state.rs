@@ -332,6 +332,26 @@ pub(crate) struct AndroidState {
     pub(crate) photo_import: Option<PhotoImportStatus>,
 }
 
+impl AndroidState {
+    /// Whether the running multi-photo import is ending because Cancel was chosen.
+    pub(crate) fn photo_import_cancelled(&self) -> bool {
+        matches!(
+            self.photo_import,
+            Some(PhotoImportStatus::Copying {
+                cancelling: true,
+                ..
+            })
+        )
+    }
+
+    pub(crate) fn cancel_photo_import(&mut self, platform: &dyn crate::platform::Platform) {
+        if let Some(PhotoImportStatus::Copying { cancelling, .. }) = &mut self.photo_import {
+            *cancelling = true;
+            platform.cancel_photo_imports();
+        }
+    }
+}
+
 /// An interactive open of a media-library photo, while the platform opens it.
 pub(crate) struct LibraryOpen {
     pub(crate) requested: LibraryPhoto,
@@ -342,7 +362,11 @@ pub(crate) struct LibraryOpen {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PhotoImportStatus {
     /// The platform is copying the picked photos into the library.
-    Copying(crate::platform::ImportProgress),
+    Copying {
+        progress: crate::platform::ImportProgress,
+        /// Cancel was chosen and the copy is ending.
+        cancelling: bool,
+    },
     /// The copy finished; the library is rescanning to show the photos.
     Loading,
 }

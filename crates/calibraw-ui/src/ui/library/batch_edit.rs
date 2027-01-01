@@ -30,6 +30,7 @@ const TEMPERATURE_START: f32 = 5500.0;
 pub(super) struct LibraryBatchEditDialog {
     pub(super) assets: Vec<LibraryAsset>,
     pub(super) edit: BatchEdit,
+    pub(super) rename: Option<RenameTemplate>,
 }
 
 /// Lens correction, once turned on, starts with `lens_corrections`.
@@ -50,18 +51,27 @@ pub(super) fn show_batch_edit_dialog(
         .show_with_footer(
             ui.ctx(),
             |ui| {
-                let edit = &mut dialog.edit;
+                let LibraryBatchEditDialog {
+                    assets,
+                    edit,
+                    rename,
+                } = dialog;
+                let mut can_rename = true;
                 if ui.available_width() >= 440.0 {
                     ui.columns(2, |columns| {
                         show_settings(&mut columns[0], edit, lens_corrections);
+                        can_rename = show_file_name(&mut columns[1], rename, assets);
+                        moduwu_design::card_gap(&mut columns[1]);
                         show_changes(&mut columns[1], edit);
                     });
                 } else {
+                    can_rename = show_file_name(ui, rename, assets);
+                    moduwu_design::card_gap(ui);
                     show_settings(ui, edit, lens_corrections);
                     moduwu_design::card_gap(ui);
                     show_changes(ui, edit);
                 }
-                can_apply.set(!edit.is_empty());
+                can_apply.set(can_rename && (rename.is_some() || !edit.is_empty()));
             },
             |ui| {
                 action = moduwu_design::dialog_confirmation_actions(
@@ -104,6 +114,32 @@ fn show_changes(ui: &mut Ui, edit: &mut BatchEdit) {
             |a, b| a == b,
         );
     });
+}
+
+/// How to name the photos. Returns whether a chosen name works.
+fn show_file_name(
+    ui: &mut Ui,
+    rename: &mut Option<RenameTemplate>,
+    assets: &[LibraryAsset],
+) -> bool {
+    let mut valid = true;
+    settings_card(ui, |ui| {
+        let mut chosen = rename.is_some().then_some(());
+        choice_row(
+            ui,
+            tr("File name"),
+            Some(tr("A JPEG hidden behind its RAW is renamed with it.")),
+            &mut chosen,
+            &[((), tr("Custom"))],
+            |(), ()| true,
+        );
+        if chosen.is_none() {
+            *rename = None;
+        } else {
+            valid = show_rename_controls(ui, rename.get_or_insert_default(), assets);
+        }
+    });
+    valid
 }
 
 fn settings_card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {

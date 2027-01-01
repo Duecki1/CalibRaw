@@ -616,6 +616,8 @@ final class TreeLibraryStore implements LibraryStore {
             }
             List<CompanionName> companions =
                     CompanionName.allOfPhoto(entries.keySet(), displayName);
+            String xmp = AndroidStorageContract.basenameXmpToRename(
+                    entries.keySet(), displayName, requestedName);
             synchronized (this) {
                 // What has its new name already, by its old one.
                 Map<String, Entry> renamed = new LinkedHashMap<>();
@@ -662,6 +664,16 @@ final class TreeLibraryStore implements LibraryStore {
                                 requestedName + suffix);
                     } catch (Exception error) {
                         Log.w(LOG_TAG, "Renamed photo but could not keep " + suffix, error);
+                    }
+                }
+                if (xmp != null) {
+                    try {
+                        renameExact(
+                                place.folder,
+                                entries.get(xmp),
+                                AndroidStorageContract.xmpDisplayName(requestedName, true));
+                    } catch (Exception error) {
+                        Log.w(LOG_TAG, "Renamed photo but could not take its XMP along", error);
                     }
                 }
                 noteWrite(place.folder);

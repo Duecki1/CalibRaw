@@ -47,6 +47,54 @@ const DEVELOP_CARD_ORDER_BEFORE_V7: [crate::app::DevelopCard; 11] = [
 ];
 const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
 
+/// A folder pinned to the top of the library's folder list.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PinnedFolder {
+    /// A folder on the file system, and the top-level folder open when it was
+    /// pinned, whose tree shows it.
+    Local { root: PathBuf, path: PathBuf },
+    /// The folder `path` of the linked folder with the key `root`, or of the
+    /// media library for an empty key. An empty path is a linked folder itself.
+    Media { root: String, path: String },
+}
+
+impl PinnedFolder {
+    /// `path` below `root`, unless a settings file, which is text, cannot hold it.
+    pub(crate) fn local(root: &Path, path: &Path) -> Option<Self> {
+        let folder = Self::Local {
+            root: root.to_path_buf(),
+            path: path.to_path_buf(),
+        };
+        folder.bytes().is_some().then_some(folder)
+    }
+
+    /// `None` for the top of the media library, which always leads the list.
+    pub(crate) fn media(root: &str, path: &str) -> Option<Self> {
+        (!root.is_empty() || !path.is_empty()).then(|| Self::Media {
+            root: root.to_owned(),
+            path: path.to_owned(),
+        })
+    }
+
+    /// Whether both are the same folder, whichever top-level folder a local one
+    /// was pinned under.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Local { path, .. }, Self::Local { path: other, .. }) => path == other,
+            _ => self == other,
+        }
+    }
+
+    /// The length of its paths; `None` where one is not text.
+    pub(crate) fn bytes(&self) -> Option<usize> {
+        match self {
+            Self::Local { root, path } => Some(root.to_str()?.len() + path.to_str()?.len()),
+            Self::Media { root, path } => Some(root.len() + path.len()),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum MaskListPlacement {
@@ -357,6 +405,10 @@ pub(crate) struct PerformanceSettings {
     pub last_library_folder: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_library_selected_folder: Option<PathBuf>,
+    /// The folders pinned to the top of the library's folder list. Missing in
+    /// files written before folders could be pinned, which have none.
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient")]
+    pub(crate) pinned_library_folders: Vec<PinnedFolder>,
     /// Desktop window layout.
     pub library_folder_sidebar_open: bool,
     pub develop_filmstrip_open: bool,
@@ -944,6 +996,7 @@ impl PerformanceSettings {
             last_android_library_root: String::new(),
             last_library_folder: None,
             last_library_selected_folder: None,
+            pinned_library_folders: Vec::new(),
             library_folder_sidebar_open: true,
             develop_filmstrip_open: true,
             develop_side_panel_open: caps.is_desktop(),

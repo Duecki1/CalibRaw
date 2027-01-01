@@ -47,6 +47,8 @@ struct IosState {
     export_results: Mutex<VecDeque<ExportPublishResult>>,
     import_progress: Mutex<Option<ImportProgress>>,
     import_active: AtomicBool,
+    /// Ends the running import before its next photo.
+    import_cancelled: AtomicBool,
     repaint: Mutex<Option<RepaintCallback>>,
 }
 
@@ -87,6 +89,9 @@ impl IosState {
         errors.truncate(16);
         let mut single_document = None;
         for (index, path) in paths.iter().enumerate() {
+            if self.import_cancelled.load(Ordering::Acquire) {
+                break;
+            }
             let name = path.file_name().and_then(|name| name.to_str());
             let result = name
                 .ok_or_else(|| "The selected file has an invalid name".to_owned())
@@ -328,6 +333,7 @@ impl Platform for IosPlatform {
             .import_active
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| "A photo import is already in progress".to_owned())?;
+        self.state.import_cancelled.store(false, Ordering::Release);
         let context = Box::into_raw(Box::new(Arc::clone(&self.state))).cast::<c_void>();
         // SAFETY: UIKit owns this callback context until its exactly-once
         // completion; documents_selected reclaims it. Presentation is dispatched
@@ -343,6 +349,10 @@ impl Platform for IosPlatform {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .pop_front()
+    }
+
+    fn cancel_photo_imports(&self) {
+        self.state.import_cancelled.store(true, Ordering::Release);
     }
 
     fn take_import_progress(&self) -> Option<ImportProgress> {
@@ -703,6 +713,7 @@ pub(crate) fn main() -> eframe::Result {
             export_results: Mutex::new(VecDeque::new()),
             import_progress: Mutex::new(None),
             import_active: AtomicBool::new(false),
+            import_cancelled: AtomicBool::new(false),
             repaint: Mutex::new(None),
         }),
     });

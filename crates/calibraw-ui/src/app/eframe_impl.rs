@@ -63,6 +63,14 @@ impl CalibRawApp {
         self.finish_library_review_saves_on_exit();
     }
 
+    /// Saves folders pinned or unpinned, and pins that followed a moved or
+    /// deleted folder.
+    fn save_changed_pinned_folders(&mut self) {
+        if self.library.take_pinned_folders_changed() {
+            self.persist_performance_settings();
+        }
+    }
+
     fn stop_ai_after_gpu_failure(&mut self) {
         self.cancel_foreground_operation();
         if self.ai.update.is_some() {
@@ -409,20 +417,7 @@ impl CalibRawApp {
         self.show_background_task_dialog(ctx);
         self.show_batch_edits_dialog(ctx);
         self.show_remove_progress_dialog(ctx);
-        if let Some(job) = self.adjustment_job.as_ref().map(|(job, _)| *job) {
-            let tip = self.progress_tip(ctx);
-            crate::ui::progress_dialog::ProgressDialog {
-                id: "library-adjustment-progress",
-                title: job.title(),
-                tiles: None,
-                progress: &ForegroundProgress::indeterminate(job.status()),
-                cancel: crate::ui::progress_dialog::ProgressCancel::Unavailable,
-                warning: None,
-                tip,
-                done: job.done(),
-            }
-            .show(ctx);
-        }
+        self.show_library_job_dialog(ctx);
         // Every progress view of the frame has been drawn.
         self.end_progress_tips();
         // Over the views and behind any dialog above.
@@ -470,6 +465,7 @@ impl eframe::App for CalibRawApp {
         if caps.has_folders() {
             self.import_dropped_files(ui.ctx());
         }
+        self.save_changed_pinned_folders();
 
         self.poll_desktop_picker(frame);
         self.poll_open_requests(frame);
@@ -497,7 +493,9 @@ impl eframe::App for CalibRawApp {
         self.begin_guide_frame(ui.ctx());
 
         if self.android_foreground_task_active() && !self.adjusting_photos() {
-            show_android_foreground_task_blocker(ui.ctx());
+            // A short file action ends before its dialog shows.
+            let dimmed = self.library.file_action_shows_in().is_none();
+            show_android_foreground_task_blocker(ui.ctx(), dimmed);
         }
 
         let viewport_size = ui.max_rect().size();
@@ -853,7 +851,7 @@ impl eframe::App for CalibRawApp {
 /// task started from a panel shows its dialog a frame before this blocker,
 /// so in the same order the blocker would cover the dialog and take every
 /// tap on its Cancel button.
-pub(super) fn show_android_foreground_task_blocker(ctx: &egui::Context) {
+pub(super) fn show_android_foreground_task_blocker(ctx: &egui::Context, dimmed: bool) {
     let content_rect = ctx.content_rect();
     egui::Area::new(egui::Id::new("android-foreground-task-input-blocker"))
         .order(egui::Order::Middle)
@@ -863,8 +861,10 @@ pub(super) fn show_android_foreground_task_blocker(ctx: &egui::Context) {
         .show(ctx, |ui| {
             let (rect, _response) =
                 ui.allocate_exact_size(content_rect.size(), egui::Sense::click_and_drag());
-            ui.painter()
-                .rect_filled(rect, 0.0, egui::Color32::from_black_alpha(96));
+            if dimmed {
+                ui.painter()
+                    .rect_filled(rect, 0.0, egui::Color32::from_black_alpha(96));
+            }
         });
 }
 

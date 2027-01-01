@@ -62,8 +62,8 @@ pub(crate) use version_update::{
 };
 mod worker;
 use worker::drain_worker_events;
-pub(crate) use worker::spawn_ui_worker;
 use worker::{model_download_progress, poll_ai_job, AiJobUpdate};
+pub(crate) use worker::{spawn_ui_worker, JobSteps};
 
 mod decoded_raw_cache;
 mod develop_cards;
@@ -159,7 +159,7 @@ pub struct CalibRawApp {
     gamepad: gamepad::GamepadKeys,
     egui_ctx: egui::Context,
     task_service: TaskServiceState,
-    adjustment_job: Option<(LibraryJob, library_adjustments::AdjustmentJob)>,
+    adjustment_job: Option<library_adjustments::RunningLibraryJob>,
     foreground_operation: Option<ForegroundOperation>,
     pub(crate) android: AndroidState,
     pub(crate) platform: Arc<dyn Platform>,

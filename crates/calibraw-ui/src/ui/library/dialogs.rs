@@ -541,6 +541,59 @@ pub(super) fn show_android_library_folder_dialog(ui: &mut Ui, app: &mut CalibRaw
     }
 }
 
+/// Asks before a folder dropped onto another one moves: a drag is easily made
+/// by accident, and its drop is easily missed.
+fn show_library_folder_move_dialog(ui: &mut Ui, app: &mut CalibRawApp) {
+    let Some(LibraryFolderMove {
+        source,
+        destination_parent,
+    }) = &app.library.folder_move_confirmation
+    else {
+        return;
+    };
+    let mut action = moduwu_design::DialogAction::None;
+    moduwu_design::Dialog::new("library-folder-move-confirmation", tr("Move folder?"))
+        .show_with_footer(
+            ui.ctx(),
+            |ui| {
+                ui.label(tr_fmt(
+                    "Move {source} into {destination}?",
+                    &[
+                        ("source", &source.display()),
+                        ("destination", &destination_parent.display()),
+                    ],
+                ));
+            },
+            |ui| {
+                action = moduwu_design::dialog_confirmation_actions(
+                    ui,
+                    tr("Cancel"),
+                    tr("Move folder"),
+                    true,
+                    false,
+                    moduwu_design::DialogKeyboard::CONFIRM_ON_ENTER,
+                );
+            },
+        );
+    if action == moduwu_design::DialogAction::None {
+        return;
+    }
+    let confirmed = app.library.folder_move_confirmation.take();
+    if action == moduwu_design::DialogAction::Confirm {
+        if let (Some(root), Some(folder_move)) = (app.library.root_folder.clone(), confirmed) {
+            app.library.start_folder_operation(
+                LibraryFolderOperation::Move {
+                    root,
+                    source: folder_move.source,
+                    destination_parent: folder_move.destination_parent,
+                    new_name: None,
+                },
+                ui.ctx(),
+            );
+        }
+    }
+}
+
 pub(super) fn show_library_folder_dialogs(ui: &mut Ui, app: &mut CalibRawApp) {
     let mut close_name_dialog = false;
     let mut name_operation = None;
@@ -619,6 +672,8 @@ pub(super) fn show_library_folder_dialogs(ui: &mut Ui, app: &mut CalibRawApp) {
     if let Some(operation) = name_operation {
         app.library.start_folder_operation(operation, ui.ctx());
     }
+
+    show_library_folder_move_dialog(ui, app);
 
     let delete_target = app.library.folder_delete_confirmation.clone();
     let mut close_delete = false;

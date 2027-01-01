@@ -39,6 +39,7 @@ use crate::pipeline::camera_look::{
     FitVerdict, MatchReference, ReferenceImage,
 };
 use crate::pipeline::{load_raw_embedded_thumbnail, CardSwitch, RawThumbnail, SceneRendering};
+use std::sync::atomic::Ordering;
 
 /// The title of the Camera match card, which its preview eye is keyed by.
 pub(crate) const CAMERA_MATCH_CARD_TITLE: &str = "Camera match";
@@ -137,7 +138,8 @@ pub(in crate::app) fn camera_match_applies(raw: &LoadedRaw, exposure: &ExposureP
 /// Fits the camera look of `preview`, rendering the canonical edit of `raw`
 /// (`ExposureParams::source_reference` of `exposure`) on `pipeline`, a graph
 /// built for `raw`. Leaves the pipeline holding a canonical render, which the
-/// caller replaces.
+/// caller replaces. The fit renders many times and fails before the next render
+/// once `cancelled`.
 pub(in crate::app) fn fit_on_pipeline(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -145,10 +147,12 @@ pub(in crate::app) fn fit_on_pipeline(
     raw: &LoadedRaw,
     exposure: &ExposureParams,
     preview: &RawThumbnail,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<CameraLookFit, CameraLookFitError> {
     let reference = exposure.source_reference();
     let masks = MaskStack::default();
     fit_camera_look(preview, |exposure_ev, balance| {
+        anyhow::ensure!(!cancelled(), "Camera match cancelled");
         let params = GpuParams::new(&reference, &masks, raw)
             .with_profile_exposure_offset(exposure_ev)
             .with_camera_balance(balance);
@@ -210,6 +214,12 @@ pub(in crate::app) enum OpenPhotoFit {
     Failed(String),
 }
 
+/// The image a fit matches a photo to, and what it is.
+pub(in crate::app) struct FitTarget<'a> {
+    pub(in crate::app) image: &'a RawThumbnail,
+    pub(in crate::app) source: MatchSource,
+}
+
 /// Renders on a graph of its own and fits: for a fit on the open photo, and
 /// for a batch export, which has no graph of its own until it exports.
 pub(in crate::app) fn run_open_photo_fit(
@@ -217,9 +227,9 @@ pub(in crate::app) fn run_open_photo_fit(
     queue: &wgpu::Queue,
     full_raw: &LoadedRaw,
     exposure: &ExposureParams,
-    preview: &RawThumbnail,
-    source: MatchSource,
+    target: FitTarget<'_>,
     template: Option<&RawGpuProgramTemplate>,
+    cancelled: &dyn Fn() -> bool,
 ) -> OpenPhotoFit {
     let reference = exposure.source_reference();
     if full_raw.uses_highlight_model(&reference) {
@@ -247,8 +257,9 @@ pub(in crate::app) fn run_open_photo_fit(
         Ok(pipeline) => pipeline,
         Err(error) => return OpenPhotoFit::Failed(prepare_failed_message(&format!("{error:#}"))),
     };
+    let FitTarget { image, source } = target;
     fit_outcome(
-        fit_on_pipeline(device, queue, &pipeline, raw, exposure, preview),
+        fit_on_pipeline(device, queue, &pipeline, raw, exposure, image, cancelled),
         source,
     )
 }
@@ -649,6 +660,7 @@ impl CalibRawApp {
             .map(RawGpuPipeline::program_template)
             .or_else(|| self.preview.program_template.clone());
         let cancellation = Arc::new(AtomicBool::new(false));
+        let worker_cancellation = Arc::clone(&cancellation);
         let repaint = self.egui_ctx.clone();
         let (sender, receiver) = mpsc::channel();
         let spawn_result = std::thread::Builder::new()
@@ -663,9 +675,12 @@ impl CalibRawApp {
                         &queue,
                         &full_raw,
                         &exposure,
-                        &preview,
-                        source,
+                        FitTarget {
+                            image: &preview,
+                            source,
+                        },
                         template.as_ref(),
+                        &|| worker_cancellation.load(Ordering::Acquire),
                     ),
                     Err(message) => OpenPhotoFit::NotMatched(message),
                 };

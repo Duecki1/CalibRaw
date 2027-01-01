@@ -166,7 +166,7 @@ pub fn merge_panorama(
         frames.push(developed.rgb, camera.width as usize)?;
     }
     ensure!(progress(MergeStep::AligningPhotos), "Merge cancelled");
-    let layout = builder.solve(panorama.projection)?;
+    let layout = builder.solve(panorama.projection, || progress(MergeStep::AligningPhotos))?;
     let camera = developer.into_camera().context("Nothing to merge")?;
     Ok(PanoramaMaster {
         layout,

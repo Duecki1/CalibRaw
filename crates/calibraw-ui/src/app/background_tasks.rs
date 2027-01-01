@@ -1,5 +1,5 @@
-//! Work that runs while the app stays usable: exports, Edit Replays and the
-//! Library's merges. Views follow them through the toolbar indicator
+//! Work that runs in the background: exports, Edit Replays and the Library's
+//! merges and file actions. Views follow it through the toolbar indicator
 //! or, where the platform runs long tasks in a service, through a blocking
 //! progress dialog; results arrive as a status notice or, for failures, the
 //! shared error dialog.
@@ -9,14 +9,18 @@ use crate::i18n::{tr, tr_fmt};
 use crate::ui::background_tasks::{BackgroundTaskId, BackgroundTaskView};
 use crate::ui::progress_dialog::{ProgressCancel, ProgressDialog, TaskDone};
 impl CalibRawApp {
-    /// The running background tasks, export first.
-    pub(crate) fn background_tasks(&self) -> Vec<BackgroundTaskView> {
+    /// The running background tasks to show, export first.
+    fn background_tasks(&self, ctx: &egui::Context) -> Vec<BackgroundTaskView> {
         let mut tasks = Vec::new();
         if let Some(task) = self.export.task.as_ref() {
             tasks.push(export_task_view(task));
         }
         if let Some(task) = self.library.merge_task() {
             tasks.push(task);
+        }
+        match self.library.file_action_shows_in() {
+            Some(remaining) => ctx.request_repaint_after(remaining),
+            None => tasks.extend(self.library.file_action_task()),
         }
         tasks
     }
@@ -28,7 +32,7 @@ impl CalibRawApp {
         if self.caps().tasks_run_in_service {
             return;
         }
-        let tasks = self.background_tasks();
+        let tasks = self.background_tasks(ui.ctx());
         if tasks.is_empty() {
             return;
         }
@@ -38,21 +42,31 @@ impl CalibRawApp {
         }
     }
 
-    /// Where the platform runs long tasks in a service, exports and merges
-    /// show their progress as a blocking dialog; the input blocker of
+    /// Where the platform runs long tasks in a service, exports, merges and
+    /// file actions show their progress as a blocking dialog; the input blocker of
     /// `android_foreground_task_active` covers the rest of the app. Returns
     /// without a task, and while a batch export asks about its photos.
     pub(crate) fn show_background_task_dialog(&mut self, ctx: &egui::Context) {
         if !self.caps().tasks_run_in_service || self.batch_edits_question().is_some() {
             return;
         }
-        let Some(task) = self.background_tasks().into_iter().next() else {
+        let Some(task) = self.background_tasks(ctx).into_iter().next() else {
             return;
         };
         let tip = self.progress_tip(ctx);
         let (dialog_id, done) = match task.id {
-            BackgroundTaskId::Export => ("background-task-progress-export", tr("Export finished")),
-            BackgroundTaskId::Merge => ("background-task-progress-merge", tr("Merge finished")),
+            BackgroundTaskId::Export => (
+                "background-task-progress-export",
+                TaskDone::Notice(tr("Export finished")),
+            ),
+            BackgroundTaskId::Merge => (
+                "background-task-progress-merge",
+                TaskDone::Notice(tr("Merge finished")),
+            ),
+            BackgroundTaskId::LibraryFiles => (
+                "background-task-progress-library-files",
+                TaskDone::LibraryStatus(tr("Library")),
+            ),
         };
         let progress = background_task_progress(&task);
         let cancel = if task.cancelling {
@@ -68,7 +82,7 @@ impl CalibRawApp {
             cancel,
             warning: None,
             tip,
-            done: TaskDone::Notice(done),
+            done,
         })
         .show(ctx)
         {
@@ -83,6 +97,10 @@ impl CalibRawApp {
             }
             BackgroundTaskId::Merge => {
                 self.library.cancel_merge();
+                self.egui_ctx.request_repaint();
+            }
+            BackgroundTaskId::LibraryFiles => {
+                self.library.cancel_file_action();
                 self.egui_ctx.request_repaint();
             }
         }

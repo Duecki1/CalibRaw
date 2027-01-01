@@ -5,6 +5,7 @@
 use super::masks::mask_model_retention;
 use super::normalized_rgb_input;
 use crate::config::{AiCapabilities, MemoryClass, CAPABILITIES};
+use crate::job_stop;
 use crate::jobs::{spawn_job, AiDownloads, AiJobEvent, JobKind};
 use crate::registry::install::ModelPresence;
 use crate::registry::{AiModel, InputShape};
@@ -391,6 +392,7 @@ fn infer_object_mask(
         request.source_height,
         crop,
     );
+    job_stop::ensure_running()?;
     let crop_rgba =
         image::imageops::crop_imm(&source, crop.x, crop.y, crop.width, crop.height).to_image();
     let crop_mask = refine_object_crop_mask(

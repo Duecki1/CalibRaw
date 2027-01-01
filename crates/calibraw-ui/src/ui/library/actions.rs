@@ -539,11 +539,13 @@ fn create_virtual_copies(app: &mut CalibRawApp, assets: Vec<LibraryAsset>) {
         app.save_open_photo();
     }
     let platform = Arc::clone(&app.library.platform);
-    app.start_library_job(
+    let total = assets.len();
+    app.start_library_steps(
         LibraryJob::VirtualCopy,
-        move || {
-            assets
-                .into_iter()
+        total,
+        move |steps| {
+            steps
+                .each(assets)
                 .map(|asset| {
                     let created = match &asset.locator {
                         SidecarTarget::Desktop(photo) => crate::sidecar::create_virtual_copy(photo)
@@ -557,17 +559,18 @@ fn create_virtual_copies(app: &mut CalibRawApp, assets: Vec<LibraryAsset>) {
                 })
                 .collect::<Vec<_>>()
         },
-        |app, _, ctx, results| {
+        move |app, _, ctx, results| {
             app.library.clear_selection();
             app.library.refresh(ctx);
-            let total = results.len();
-            let failures = results
+            let mut failures = results
                 .iter()
                 .filter_map(|(name, created)| {
                     let error = created.as_ref().err()?;
                     Some(format!("{name}: {error}"))
                 })
                 .collect::<Vec<_>>();
+            let created = results.len() - failures.len();
+            note_cancelled(&mut failures, results.len() < total);
             app.library
                 .report(match (failures.as_slice(), &results[..]) {
                     ([], [(name, _)]) => {
@@ -577,7 +580,7 @@ fn create_virtual_copies(app: &mut CalibRawApp, assets: Vec<LibraryAsset>) {
                     (failures, _) => tr_fmt(
                         "Created {count} of {total} virtual copies. {details}",
                         &[
-                            ("count", &(total - failures.len())),
+                            ("count", &created),
                             ("total", &total),
                             ("details", &failures.join(" · ")),
                         ],
@@ -587,62 +590,47 @@ fn create_virtual_copies(app: &mut CalibRawApp, assets: Vec<LibraryAsset>) {
     );
 }
 
-fn delete_confirmed_library_assets(ui: &Ui, app: &mut CalibRawApp, assets: Vec<LibraryAsset>) {
-    if app.caps().has_media_library() {
-        delete_media_library_assets(app, assets);
-        return;
-    }
-    let results = assets
-        .into_iter()
-        .map(|asset| {
-            let deleted = delete_desktop_asset(app, &asset);
-            (asset, deleted)
-        })
-        .collect();
-    report_deleted_library_assets(app, ui.ctx(), results);
-}
-
-/// Deletes media-library photos on a worker, where their provider can take as
-/// long as it needs. The open photo is closed first, and opened again if it
-/// could not be deleted.
-fn delete_media_library_assets(app: &mut CalibRawApp, assets: Vec<LibraryAsset>) {
+/// Deletes `assets` as `deletion` says, then has `report` say what was done:
+/// the outcome of each photo before the person cancelled. The open photo is
+/// closed first, and opened again if it is still there.
+fn delete_library_assets(
+    app: &mut CalibRawApp,
+    frame: &eframe::Frame,
+    assets: Vec<LibraryAsset>,
+    deletion: Deletion,
+    report: impl FnOnce(&mut CalibRawApp, &egui::Context, Vec<DeletedAsset>) + Send + 'static,
+) {
     let open = assets
         .iter()
         .enumerate()
         .find_map(|(index, asset)| Some((index, close_for_deletion(app, &asset.locator)?)));
     let platform = Arc::clone(&app.library.platform);
-    app.start_library_job(
+    app.queue_library_steps(
         LibraryJob::Delete,
-        move || {
-            assets
-                .into_iter()
+        frame,
+        assets.len(),
+        move |steps| {
+            steps
+                .each(assets)
                 .map(|asset| {
-                    let deleted = match &asset.locator {
-                        SidecarTarget::Android(LibraryPhoto {
-                            raw_uri,
-                            display_name,
-                            copy: Some(copy),
-                        }) => platform.delete_virtual_copy(raw_uri, display_name, *copy),
-                        SidecarTarget::Android(photo) => {
-                            platform.delete_library_document(&photo.raw_uri, &photo.display_name)
-                        }
-                        SidecarTarget::Desktop(_) => {
-                            Err(tr("Library asset is not available from Android storage")
-                                .to_owned())
-                        }
-                    }
-                    .map_err(DeleteAssetError::Failed);
+                    let deleted = delete_library_asset(&asset, deletion, &*platform);
                     (asset, deleted)
                 })
                 .collect::<Vec<_>>()
         },
         move |app, frame, ctx, results| {
             if let Some((index, photo)) = open {
-                if let Some((_, Err(_))) = results.get(index) {
-                    app.open_photo(photo, frame);
+                match results.get(index) {
+                    Some((_, Ok(()))) if app.caps().has_folders() => {
+                        app.develop.current_path = None;
+                    }
+                    Some((_, Ok(()))) => {}
+                    // One the trash refused closes again if the person then
+                    // has it deleted without the trash.
+                    Some((_, Err(_))) | None => app.reopen_photo(photo, frame),
                 }
             }
-            report_deleted_library_assets(app, ctx, results);
+            report(app, ctx, results);
         },
     );
 }
@@ -650,9 +638,10 @@ fn delete_media_library_assets(app: &mut CalibRawApp, assets: Vec<LibraryAsset>)
 fn report_deleted_library_assets(
     app: &mut CalibRawApp,
     ctx: &egui::Context,
-    results: Vec<(LibraryAsset, Result<(), DeleteAssetError>)>,
+    total: usize,
+    results: Vec<DeletedAsset>,
 ) {
-    let total = results.len();
+    let undone = results.len() < total;
     let only_copies = results
         .iter()
         .all(|(asset, _)| asset.virtual_copy().is_some());
@@ -676,6 +665,8 @@ fn report_deleted_library_assets(
             }
         }
     }
+    note_cancelled(&mut failures, undone);
+    note_cancelled(&mut other_failures, undone);
     app.library.clear_selection();
     app.library.refresh(ctx);
     let status = match (failures.is_empty(), app.caps().has_folders(), deleted == 1) {
@@ -731,8 +722,8 @@ fn report_deleted_library_assets(
 /// Deletes the photos the trash refused without it, after the person
 /// confirmed that, and reports the whole delete.
 fn delete_refused_library_assets_permanently(
-    ui: &Ui,
     app: &mut CalibRawApp,
+    frame: &eframe::Frame,
     confirmation: LibraryPermanentDeleteConfirmation,
 ) {
     let LibraryPermanentDeleteConfirmation {
@@ -742,43 +733,50 @@ fn delete_refused_library_assets_permanently(
         mut failures,
         outcome: _,
     } = confirmation;
-    let mut deleted = 0usize;
-    for (asset, _) in &refused {
-        match delete_library_asset_permanently(app, asset) {
-            Ok(()) => deleted += 1,
-            Err(DeleteAssetError::NotRecycled(error) | DeleteAssetError::Failed(error)) => {
-                failures.push(format!("{}: {error}", photo_name(&asset.locator)));
+    let count = refused.len();
+    let assets = refused.into_iter().map(|(asset, _)| asset).collect();
+    let report = move |app: &mut CalibRawApp, ctx: &egui::Context, results: Vec<DeletedAsset>| {
+        let undone = results.len() < count;
+        let mut deleted = 0usize;
+        for (asset, result) in results {
+            match result {
+                Ok(()) => deleted += 1,
+                Err(DeleteAssetError::NotRecycled(error) | DeleteAssetError::Failed(error)) => {
+                    failures.push(format!("{}: {error}", photo_name(&asset.locator)));
+                }
             }
         }
-    }
-    app.library.refresh(ui.ctx());
-    let status = match (failures.is_empty(), recycled, deleted == 1) {
-        (true, 0, true) => tr_fmt(
-            "Deleted {deleted} original permanently",
-            &[("deleted", &deleted)],
-        ),
-        (true, 0, false) => tr_fmt(
-            "Deleted {deleted} originals permanently",
-            &[("deleted", &deleted)],
-        ),
-        (true, recycled, _) => tr_fmt(
-            "Moved to the {trash}: {recycled} · Deleted permanently: {deleted}",
-            &[
-                ("trash", &crate::platform::trash_name()),
-                ("recycled", &recycled),
-                ("deleted", &deleted),
-            ],
-        ),
-        (false, recycled, _) => tr_fmt(
-            "Removed {deleted} of {total} selected originals. {details}",
-            &[
-                ("deleted", &(recycled + deleted)),
-                ("total", &total),
-                ("details", &failures.join(" · ")),
-            ],
-        ),
+        note_cancelled(&mut failures, undone);
+        app.library.refresh(ctx);
+        let status = match (failures.is_empty(), recycled, deleted == 1) {
+            (true, 0, true) => tr_fmt(
+                "Deleted {deleted} original permanently",
+                &[("deleted", &deleted)],
+            ),
+            (true, 0, false) => tr_fmt(
+                "Deleted {deleted} originals permanently",
+                &[("deleted", &deleted)],
+            ),
+            (true, recycled, _) => tr_fmt(
+                "Moved to the {trash}: {recycled} · Deleted permanently: {deleted}",
+                &[
+                    ("trash", &crate::platform::trash_name()),
+                    ("recycled", &recycled),
+                    ("deleted", &deleted),
+                ],
+            ),
+            (false, recycled, _) => tr_fmt(
+                "Removed {deleted} of {total} selected originals. {details}",
+                &[
+                    ("deleted", &(recycled + deleted)),
+                    ("total", &total),
+                    ("details", &failures.join(" · ")),
+                ],
+            ),
+        };
+        app.library.report(status);
     };
-    app.library.report(status);
+    delete_library_assets(app, frame, assets, Deletion::Permanent, report);
 }
 
 fn set_library_clipboard(
@@ -1180,7 +1178,16 @@ pub(crate) fn show_library_action_overlays(
     if let Some(confirmed) = delete_choice {
         if let Some(confirmation) = app.library.delete_confirmation.take() {
             if confirmed {
-                delete_confirmed_library_assets(ui, app, confirmation.assets);
+                let total = confirmation.assets.len();
+                delete_library_assets(
+                    app,
+                    frame,
+                    confirmation.assets,
+                    Deletion::Trash,
+                    move |app, ctx, results| {
+                        report_deleted_library_assets(app, ctx, total, results);
+                    },
+                );
             }
         }
     }
@@ -1193,7 +1200,7 @@ pub(crate) fn show_library_action_overlays(
     if let Some(confirmed) = permanent_choice {
         if let Some(confirmation) = app.library.permanent_delete_confirmation.take() {
             if confirmed {
-                delete_refused_library_assets_permanently(ui, app, confirmation);
+                delete_refused_library_assets_permanently(app, frame, confirmation);
             } else if confirmation.recycled > 0 || !confirmation.failures.is_empty() {
                 // The dialog itself named the photos the trash refused.
                 app.library.report(confirmation.outcome);
@@ -1262,10 +1269,16 @@ pub(crate) fn show_library_action_overlays(
         .map(|dialog| show_batch_edit_dialog(ui, dialog, lens_corrections));
     match batch_choice {
         Some(moduwu_design::DialogAction::Confirm) => {
-            if let Some(LibraryBatchEditDialog { assets, edit }) =
-                app.library.batch_edit_dialog.take()
+            if let Some(LibraryBatchEditDialog {
+                assets,
+                edit,
+                rename,
+            }) = app.library.batch_edit_dialog.take()
             {
-                start_transfer(app, assets, LibraryTransfer::Batch(edit), frame);
+                match rename {
+                    Some(template) => start_batch_rename(app, assets, template, edit),
+                    None => start_transfer(app, assets, LibraryTransfer::Batch(edit), frame),
+                }
             }
         }
         Some(moduwu_design::DialogAction::Cancel) => app.library.batch_edit_dialog = None,

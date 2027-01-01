@@ -105,6 +105,7 @@ impl CalibRawApp {
             },
             sort_order: performance.library_sort_order,
             stack_raw_companions: performance.library_stack_raw_companions,
+            pinned_folders: performance.pinned_library_folders,
         };
         let app = Self {
             develop: DevelopState {
