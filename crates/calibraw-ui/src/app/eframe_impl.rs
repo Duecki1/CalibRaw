@@ -173,7 +173,10 @@ impl CalibRawApp {
                 && !self.library.transient_dialog_open()
             {
                 self.library.close_quick_preview();
-            } else if self.ui.active_tab == AppTab::Library && self.library.is_selecting() {
+            } else if self.ui.active_tab == AppTab::Library
+                && self.library.is_selecting()
+                && !self.library.transient_dialog_open()
+            {
                 self.library.clear_selection();
             } else if self.ui.active_tab == AppTab::Settings {
                 self.back_from_settings(true);

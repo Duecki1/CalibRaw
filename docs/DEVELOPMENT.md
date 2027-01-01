@@ -400,7 +400,9 @@ exports in sRGB. Supported formats are `png`, `jpg`, `tif` and `dng`. Append
 `-binned` to the input name to exercise preview reduction to a 144-pixel
 long edge. A `thumbnail-<format>-<stem>/default.json` case uses an empty
 object and compares the library loader's 144-pixel sRGB thumbnail
-directly, before JPEG caching. A `masks-<input>` case exports the masks of
+directly, before JPEG caching. A `merge-<merge>` case develops the master the
+Library's merge makes of a short photo sequence in `data/formats/merge/`
+(`merged_input` describes each). A `masks-<input>` case exports the masks of
 its edit as the mask export writes them, one 16-bit greyscale golden per mask
 (`<name>-mask-<NN>.png`). Export cases render on the
 machine's GPU, or wgpu's software adapter without one (lavapipe in CI). GPUs
@@ -699,8 +701,8 @@ canvases, mask cards, and colour controls in their existing components.
   do) and keeps its widget ids when that changes its height: a field whose id
   changes loses the focus, which closes the keyboard. Leave no widget or panel
   out for want of room before a field that egui numbers; give it no height.
-- Work that may run while the app stays usable (exports, Edit Replays, HDR
-  merges, focus stacks, panoramas) reports through the toolbar task indicator
+- Work that may run while the app stays usable (exports, Edit Replays and the
+  Library's merges) reports through the toolbar task indicator
   (`ui/background_tasks.rs`), not a dialog. Work that edits the open document,
   such as AI masks and denoise, keeps its blocking progress dialog.
   Where long tasks run in a service (Android), exports and merges show that
@@ -721,6 +723,10 @@ canvases, mask cards, and colour controls in their existing components.
   true on every device it shows on, giving a wording per device where taps,
   clicks or the place of a control differ. It names a feature by its label
   in the app and adds its translations in the same change.
+- A merge is a `MergeKind` (`ui/library/merge.rs`): its name, icon, help, file
+  suffix, error title and which options its dialog offers. The dialog keeps the
+  choices of each kind apart, so an option one kind does not offer cannot be left
+  on by another.
 - Every local-AI model run passes the one AI consent dialog
   (`app/ai/consent.rs`), which asks before a model or the ONNX Runtime is
   downloaded. Work outside the editor, such as a Library merge's AI denoise,
@@ -993,6 +999,12 @@ nor writes sidecars. Run it in release with
 `cargo run --release -p calibraw-cli --bin calibraw-camera-match -- FOLDER`.
 The guard's thresholds in `pipeline/camera_look/fit.rs` and
 `colour_groups.rs` were set from its numbers; measure again before changing them.
+
+`calibraw-merge` runs the Library's merges without the app and prints their
+progress, time and diagnostics: `cargo run --release -p calibraw-cli --bin
+calibraw-merge -- --kind hdr --output merged.tif PHOTO...`; `--help` lists the
+kinds and options. Merges are deterministic on one GPU, so equal checksums
+before and after a change show that it left a merge alone.
 
 The workspace crates are application-internal and explicitly set
 `publish = false`; their package manifests intentionally retain repository

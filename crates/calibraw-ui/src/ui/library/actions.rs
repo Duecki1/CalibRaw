@@ -110,7 +110,11 @@ pub(crate) fn photo_actions_menu(
     }
     if assets.len() >= 2 {
         let merge = ui.add_enabled_ui(enabled, |ui| {
-            moduwu_design::submenu(ui, MenuItem::new(tr("Merge")).icon(bold::STACK), merge_menu)
+            moduwu_design::submenu(
+                ui,
+                MenuItem::new(tr("Merge")).icon(BarAction::Merge.icon().glyph()),
+                merge_menu,
+            )
         });
         if let Some(Some(kind)) = merge.inner.inner {
             action = Some(LibraryAction::Merge(kind, assets.to_vec()));
@@ -330,25 +334,15 @@ fn film_menu(ui: &mut Ui) -> Option<FilmSource> {
     chosen
 }
 
-/// HDR merge, focus stacking and panoramas, for two or more photos.
+/// The merges, for two or more photos.
 fn merge_menu(ui: &mut Ui) -> Option<super::MergeKind> {
     let mut chosen = None;
-    for (kind, help) in [
-        (
-            super::MergeKind::Hdr,
-            tr("Auto-align and merge RAW exposures into an editable 32-bit float TIFF"),
-        ),
-        (
-            super::MergeKind::FocusStack,
-            tr("Auto-align photos focused at different distances and combine their sharpest parts into an editable TIFF"),
-        ),
-        (
-            super::MergeKind::Panorama,
-            tr("Auto-align overlapping photos shot from one spot and stitch them into an editable TIFF"),
-        ),
-    ] {
-        let item = MenuItem::new(kind.title()).icon(BarAction::Merge(kind).icon().glyph());
-        if menu_row(ui, true, item).on_hover_text(help).clicked() {
+    for kind in super::MergeKind::ALL {
+        let item = MenuItem::new(kind.title()).icon(kind.icon());
+        if menu_row(ui, true, item)
+            .on_hover_text(kind.help())
+            .clicked()
+        {
             chosen = Some(kind);
         }
     }
@@ -823,7 +817,8 @@ fn set_library_clipboard(
 enum BarAction {
     Export,
     BatchEdit,
-    Merge(super::MergeKind),
+    /// Opens the menu of merges.
+    Merge,
     CopyAdjustments,
     PasteAdjustments,
     Copy,
@@ -835,12 +830,7 @@ impl BarAction {
     fn available(count: usize, caps: PlatformCaps, can_paste_adjustments: bool) -> Vec<Self> {
         let mut actions = vec![Self::Export];
         if count >= 2 {
-            actions.extend([
-                Self::BatchEdit,
-                Self::Merge(super::MergeKind::Hdr),
-                Self::Merge(super::MergeKind::FocusStack),
-                Self::Merge(super::MergeKind::Panorama),
-            ]);
+            actions.extend([Self::BatchEdit, Self::Merge]);
         }
         if count == 1 {
             actions.push(Self::CopyAdjustments);
@@ -859,9 +849,7 @@ impl BarAction {
     fn icon(self) -> Icon {
         match self {
             Self::Export => Icon::Export,
-            Self::Merge(super::MergeKind::Hdr) => Icon::Layers,
-            Self::Merge(super::MergeKind::FocusStack) => Icon::FocusStack,
-            Self::Merge(super::MergeKind::Panorama) => Icon::Panorama,
+            Self::Merge => Icon::Layers,
             Self::BatchEdit | Self::CopyAdjustments => Icon::Sliders,
             Self::PasteAdjustments => Icon::Paste,
             Self::Copy => Icon::Copy,
@@ -872,18 +860,25 @@ impl BarAction {
         match self {
             Self::Export => tr("Export"),
             Self::BatchEdit => tr("Batch edit"),
-            Self::Merge(kind) => kind.title(),
+            Self::Merge => tr("Merge"),
             Self::CopyAdjustments => tr("Copy edits"),
             Self::PasteAdjustments => tr("Paste edits"),
             Self::Copy => tr("Copy"),
         }
     }
 
-    fn action(self, assets: &[LibraryAsset]) -> Option<LibraryAction> {
+    /// What its button, `response`, asks for on `assets`.
+    fn action(self, response: &egui::Response, assets: &[LibraryAsset]) -> Option<LibraryAction> {
+        if self != Self::Merge && !response.clicked() {
+            return None;
+        }
         Some(match self {
+            Self::Merge => {
+                let kind = moduwu_design::dropdown_menu(response, merge_menu)??;
+                LibraryAction::Merge(kind, assets.to_vec())
+            }
             Self::Export => LibraryAction::Export(assets.to_vec()),
             Self::BatchEdit => LibraryAction::BatchEdit(assets.to_vec()),
-            Self::Merge(kind) => LibraryAction::Merge(kind, assets.to_vec()),
             Self::CopyAdjustments => LibraryAction::CopyAdjustments(assets.first()?.clone()),
             Self::PasteAdjustments => LibraryAction::PasteAdjustments(assets.to_vec()),
             Self::Copy => LibraryAction::Copy(assets.to_vec()),
@@ -1111,10 +1106,14 @@ pub(super) fn show_library_selection_action_bar(
                             }
                         }
                         for bar_action in inline {
-                            if selection_bar_action_button(ui, *bar_action, action_enabled, labeled)
-                                .clicked()
-                            {
-                                *library_action = bar_action.action(&selected);
+                            let button = selection_bar_action_button(
+                                ui,
+                                *bar_action,
+                                action_enabled,
+                                labeled,
+                            );
+                            if let Some(action) = bar_action.action(&button, &selected) {
+                                *library_action = Some(action);
                             }
                         }
                         let more = ui

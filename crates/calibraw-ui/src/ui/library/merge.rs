@@ -7,25 +7,72 @@ use crate::ui::background_tasks::{BackgroundTaskId, BackgroundTaskView};
 use anyhow::{Context, Result};
 use calibraw_ai::{AiDownloads, AiFeature};
 use calibraw_gpu::pipeline::panorama::ProjectionChoice;
+use calibraw_gpu::pipeline::stack::StackBlend;
 use calibraw_gpu::pipeline::{
-    merge_hdr_bracket, merge_panorama, stack_focus, MergeOptions, PanoramaOptions, SourceDenoiser,
+    denoise_burst, merge_hdr_bracket, merge_panorama, stack_exposures, stack_focus, Development,
+    MergeJob, MergeOptions, MergePhotos, MergeStep, PanoramaOptions, PhotoWork, SourceDenoiser,
 };
+use egui_phosphor::bold;
+use moduwu_design::{Glyph, Icon};
+use std::cell::OnceCell;
+use std::ffi::OsString;
 use std::fs::File;
 
-/// Library actions that merge several RAW files into one floating-point TIFF.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Library actions that merge several photos into one TIFF.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum MergeKind {
     Hdr,
     FocusStack,
     Panorama,
+    LongExposure,
+    StarTrails,
+    BurstDenoise,
 }
 
 impl MergeKind {
+    /// In the order the menus list them.
+    pub(super) const ALL: [Self; 6] = [
+        Self::Hdr,
+        Self::FocusStack,
+        Self::Panorama,
+        Self::LongExposure,
+        Self::StarTrails,
+        Self::BurstDenoise,
+    ];
+
     pub(crate) fn title(self) -> &'static str {
         match self {
             Self::Hdr => tr("HDR merge"),
             Self::FocusStack => tr("Focus stack"),
             Self::Panorama => tr("Panorama"),
+            Self::LongExposure => tr("Long exposure"),
+            Self::StarTrails => tr("Star trails"),
+            Self::BurstDenoise => tr("Burst denoise"),
+        }
+    }
+
+    pub(super) fn icon(self) -> Glyph<'static> {
+        match self {
+            Self::Hdr => Icon::Layers.into(),
+            Self::FocusStack => Icon::FocusStack.into(),
+            Self::Panorama => Icon::Panorama.into(),
+            Self::LongExposure => bold::TIMER.into(),
+            Self::StarTrails => bold::SHOOTING_STAR.into(),
+            Self::BurstDenoise => Icon::Grain.into(),
+        }
+    }
+
+    /// The tooltip of its menu entry.
+    pub(super) fn help(self) -> &'static str {
+        match self {
+            Self::Hdr => {
+                tr("Auto-align and merge RAW exposures into an editable 32-bit float TIFF")
+            }
+            Self::FocusStack => tr("Auto-align photos focused at different distances and combine their sharpest parts into an editable TIFF"),
+            Self::Panorama => tr("Auto-align overlapping photos shot from one spot and stitch them into an editable TIFF"),
+            Self::LongExposure => tr("Merge photos shot from a tripod into one long exposure, as an editable TIFF"),
+            Self::StarTrails => tr("Merge night sky photos shot from a tripod into star trails, as an editable TIFF"),
+            Self::BurstDenoise => tr("Auto-align RAW photos of one burst and average out their noise into an editable 32-bit float TIFF"),
         }
     }
 
@@ -34,6 +81,9 @@ impl MergeKind {
             Self::Hdr => ErrorKind::HdrMerge,
             Self::FocusStack => ErrorKind::FocusStack,
             Self::Panorama => ErrorKind::Panorama,
+            Self::LongExposure => ErrorKind::LongExposure,
+            Self::StarTrails => ErrorKind::StarTrails,
+            Self::BurstDenoise => ErrorKind::BurstDenoise,
         }
     }
 
@@ -43,22 +93,64 @@ impl MergeKind {
             Self::Hdr => "HDR",
             Self::FocusStack => "FocusStack",
             Self::Panorama => "Pano",
+            Self::LongExposure => "LongExposure",
+            Self::StarTrails => "StarTrails",
+            Self::BurstDenoise => "BurstDenoise",
         }
+    }
+
+    /// Whether the dialog offers Auto-align. A panorama is always aligned: its frames are
+    /// taken from different directions. Aligning on the stars would cancel their trails.
+    fn offers_align(self) -> bool {
+        !matches!(self, Self::Panorama | Self::StarTrails)
+    }
+
+    /// Whether the dialog offers Deghost, for merges whose photos should show the same.
+    fn offers_deghost(self) -> bool {
+        matches!(self, Self::Hdr | Self::BurstDenoise)
+    }
+
+    /// Whether the dialog offers AI denoise, which takes too long for the hundreds of
+    /// photos a long exposure or star trails can have.
+    fn offers_ai_denoise(self) -> bool {
+        !matches!(self, Self::LongExposure | Self::StarTrails)
     }
 }
 
-/// What the merge dialog chose. The last confirmed choice opens the dialog
-/// again until CalibRaw quits.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What the dialog of one kind of merge chose, which opens it again until CalibRaw quits.
+/// A choice the dialog does not offer keeps its initial value.
+#[derive(Clone, Copy, Debug)]
 pub(super) struct MergeChoices {
     options: MergeOptions,
     panorama: PanoramaOptions,
+    /// How a long exposure shows what moved.
+    long_exposure: StackBlend,
     /// AI-denoise every source with Greycard before it develops.
     ai_denoise: bool,
 }
 
+impl MergeChoices {
+    fn initial(kind: MergeKind) -> Self {
+        Self {
+            options: MergeOptions {
+                // Long exposures come from a tripod, and what moves in them, or the dark of
+                // a night, could only mislead the alignment.
+                align: !matches!(kind, MergeKind::LongExposure | MergeKind::StarTrails),
+                // Each would show as a dot among the trails.
+                remove_hot_pixels: kind == MergeKind::StarTrails,
+                ..MergeOptions::default()
+            },
+            panorama: PanoramaOptions::default(),
+            long_exposure: StackBlend::Average,
+            ai_denoise: false,
+        }
+    }
+}
+
 /// Width of the panorama projection choice.
 const PROJECTION_WIDTH: f32 = 340.0;
+/// Width of the choice of how a long exposure shows motion.
+const MOTION_WIDTH: f32 = 220.0;
 
 /// Whether a merge AI-denoises its sources.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,8 +166,7 @@ enum MergeAiDenoise {
 /// A merge the dialog confirmed.
 struct MergeRequest {
     kind: MergeKind,
-    options: MergeOptions,
-    panorama: PanoramaOptions,
+    choices: MergeChoices,
     ai_denoise: MergeAiDenoise,
     /// Open the result in Develop once it is saved.
     open: bool,
@@ -92,6 +183,13 @@ pub(super) struct MergeDialog {
     /// The confirmed merge waits for the AI consent dialog, which asks before
     /// the models AI denoise needs are downloaded; `open` as confirmed.
     awaiting_consent: Option<bool>,
+}
+
+impl MergeDialog {
+    /// Whether the AI consent dialog is in front of it and owes it an answer.
+    pub(super) fn awaits_consent(&self) -> bool {
+        self.awaiting_consent.is_some()
+    }
 }
 
 /// How the merge dialog was closed.
@@ -121,7 +219,7 @@ pub(super) fn ask(app: &mut CalibRawApp, kind: MergeKind, assets: Vec<LibraryAss
 }
 
 /// The open merge dialog: one switch per option, each starting from the
-/// choice of the previous merge. A merge with AI denoise first passes the AI
+/// choice of the previous merge of its kind. A merge with AI denoise first passes the AI
 /// consent dialog, which asks when Greycard or the ONNX Runtime must be
 /// downloaded; declining it returns to this dialog.
 pub(super) fn show_dialog(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Frame) {
@@ -147,7 +245,11 @@ pub(super) fn show_dialog(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fr
     };
     let kind = dialog.kind;
     let raw_sources = dialog.raw_sources;
-    let choices = &mut app.library.merge_choices;
+    let choices = app
+        .library
+        .merge_choices
+        .entry(kind)
+        .or_insert_with(|| MergeChoices::initial(kind));
     let mut choice = None;
     moduwu_design::Dialog::new("library-merge-options", kind.title()).show_with_footer(
         ui.ctx(),
@@ -156,7 +258,6 @@ pub(super) fn show_dialog(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fr
             if raw_sources {
                 moduwu_design::toggle_row(ui, &mut options.lens_correction, tr("Lens correction"));
             }
-            // A panorama is always aligned: its frames are taken from different directions.
             if kind == MergeKind::Panorama {
                 moduwu_design::form_row(ui, tr("Projection"), PROJECTION_WIDTH, |ui, width| {
                     moduwu_design::segmented_control(
@@ -171,10 +272,24 @@ pub(super) fn show_dialog(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fr
                         width,
                     );
                 });
-            } else {
+            }
+            if kind == MergeKind::LongExposure {
+                moduwu_design::form_row(ui, tr("Motion"), MOTION_WIDTH, |ui, width| {
+                    moduwu_design::segmented_control(
+                        ui,
+                        &mut choices.long_exposure,
+                        &[
+                            (StackBlend::Average, tr("Smooth")),
+                            (StackBlend::Brightest, tr("Light trails")),
+                        ],
+                        width,
+                    );
+                });
+            }
+            if kind.offers_align() {
                 moduwu_design::toggle_row(ui, &mut options.align, tr("Auto-align"));
             }
-            if kind == MergeKind::Hdr {
+            if kind.offers_deghost() {
                 moduwu_design::toggle_with_help(
                     ui,
                     &mut options.reject_motion,
@@ -184,7 +299,9 @@ pub(super) fn show_dialog(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fr
             }
             moduwu_design::toggle_row(ui, &mut options.remove_hot_pixels, tr("Remove hot pixels"));
             moduwu_design::toggle_row(ui, &mut options.denoise, tr("Noise reduction"));
-            moduwu_design::toggle_row(ui, &mut choices.ai_denoise, tr("AI denoise"));
+            if kind.offers_ai_denoise() {
+                moduwu_design::toggle_row(ui, &mut choices.ai_denoise, tr("AI denoise"));
+            }
         },
         |ui| {
             if moduwu_design::primary_action_button(ui, tr("Merge")).clicked() {
@@ -208,10 +325,11 @@ pub(super) fn show_dialog(ui: &mut Ui, app: &mut CalibRawApp, frame: &eframe::Fr
             }
         },
     );
+    let ai_denoise = choices.ai_denoise;
     match choice {
         None => {}
         Some(MergeDialogChoice::Cancel) => app.library.merge_dialog = None,
-        Some(MergeDialogChoice::Merge { open }) if !app.library.merge_choices.ai_denoise => {
+        Some(MergeDialogChoice::Merge { open }) if !ai_denoise => {
             confirm(app, frame, open, MergeAiDenoise::Off, ui.ctx());
         }
         Some(MergeDialogChoice::Merge { open }) => {
@@ -245,15 +363,14 @@ fn confirm(
     let Some(dialog) = app.library.merge_dialog.take() else {
         return;
     };
+    let Some(mut choices) = app.library.merge_choices.get(&dialog.kind).copied() else {
+        return;
+    };
     // The remembered choice stays for the next RAW merge.
-    let chosen = app.library.merge_choices.options;
+    choices.options.lens_correction &= dialog.raw_sources;
     let request = MergeRequest {
         kind: dialog.kind,
-        options: MergeOptions {
-            lens_correction: chosen.lens_correction && dialog.raw_sources,
-            ..chosen
-        },
-        panorama: app.library.merge_choices.panorama,
+        choices,
         ai_denoise,
         open,
         assets: dialog.assets,
@@ -276,6 +393,8 @@ pub(crate) struct SavedMerge {
     /// A panorama was reduced below its frames' resolution to stay within the
     /// largest photo CalibRaw opens.
     pub(crate) reduced: bool,
+    /// Photos that could not be aligned and are not in the merge.
+    pub(crate) left_out: usize,
 }
 
 pub(super) struct MergeTask {
@@ -293,8 +412,7 @@ fn start(
 ) {
     let MergeRequest {
         kind,
-        options,
-        panorama,
+        choices,
         ai_denoise,
         open,
         assets,
@@ -381,82 +499,65 @@ fn start(
             };
             let denoise = (ai_denoise != MergeAiDenoise::Off)
                 .then_some(&mut denoise_source as &mut SourceDenoiser);
-            // The merge reads files: media-library photos are staged as local copies.
-            let mut staged = Vec::with_capacity(assets.len());
             let result = (|| -> Result<SavedMerge> {
-                for (index, asset) in assets.iter().enumerate() {
-                    anyhow::ensure!(
-                        report(tr_fmt(
-                            "Reading photo {index}/{count}",
-                            &[("index", &(index + 1)), ("count", &assets.len())]
-                        )),
-                        tr("Merge cancelled")
-                    );
-                    staged.push(
-                        materialize_library_asset(asset, &*platform).map_err(anyhow::Error::msg)?,
-                    );
-                }
-                let paths: Vec<_> = staged
-                    .iter()
-                    .map(|staged| staged.photo.path().to_owned())
-                    .collect();
-                let saving = || report(tr("Saving TIFF…").to_owned());
-                let (name, photo, lens_corrected, reduced) = match kind {
-                    MergeKind::Hdr | MergeKind::FocusStack => {
-                        let merged = if kind == MergeKind::Hdr {
-                            merge_hdr_bracket(
-                                &device, &queue, &paths, options, denoise, prewarm, report,
-                            )
-                        } else {
-                            stack_focus(&device, &queue, &paths, options, denoise, prewarm, report)
-                        }?;
-                        anyhow::ensure!(!cancelled.load(Ordering::Relaxed), tr("Merge cancelled"));
-                        saving();
-                        let (name, photo) = save_merged(
-                            |file| merged.write_tiff(file),
-                            &assets[0],
-                            &paths[0],
-                            kind,
-                            &*platform,
-                            &cancelled,
-                        )?;
-                        (name, photo, merged.lens_corrected, false)
-                    }
-                    MergeKind::Panorama => {
-                        let staging = paths[0]
-                            .parent()
-                            .context(tr("Merge source has no parent folder"))?
-                            .to_path_buf();
-                        let master = merge_panorama(
-                            &device, &queue, &paths, options, panorama, denoise, prewarm, &staging,
-                            report,
-                        )?;
-                        anyhow::ensure!(!cancelled.load(Ordering::Relaxed), tr("Merge cancelled"));
-                        saving();
-                        // Compositing runs while the file is written.
-                        let (name, photo) = save_merged(
-                            |file| master.write_tiff(file, report),
-                            &assets[0],
-                            &paths[0],
-                            kind,
-                            &*platform,
-                            &cancelled,
-                        )?;
-                        (name, photo, master.lens_corrected(), master.reduced())
-                    }
+                let photos = StagedPhotos::new(&assets, &*platform);
+                let progress = |step| report(step_text(step));
+                let job = MergeJob {
+                    device: &device,
+                    queue: &queue,
+                    photos: &photos,
+                    options: choices.options,
+                    denoise,
+                    program_prewarm: prewarm,
                 };
+                let save = |write: &dyn Fn(&mut File) -> Result<()>| {
+                    anyhow::ensure!(!cancelled.load(Ordering::Relaxed), tr("Merge cancelled"));
+                    report(tr("Saving TIFF…").to_owned());
+                    // Named after the first photo as the library sorts them.
+                    let source = &assets[0];
+                    save_merged(
+                        write,
+                        source,
+                        photos.folder_of(source)?,
+                        kind,
+                        &*platform,
+                        &cancelled,
+                    )
+                };
+                let merged = match kind {
+                    MergeKind::Hdr => merge_hdr_bracket(job, progress),
+                    MergeKind::FocusStack => stack_focus(job, progress),
+                    MergeKind::LongExposure => {
+                        stack_exposures(job, choices.long_exposure, progress)
+                    }
+                    MergeKind::StarTrails => stack_exposures(job, StackBlend::Brightest, progress),
+                    MergeKind::BurstDenoise => denoise_burst(job, progress),
+                    MergeKind::Panorama => {
+                        let master = merge_panorama(job, choices.panorama, None, progress)?;
+                        // Compositing runs while the file is written.
+                        let (name, photo) = save(&|file| master.write_tiff(file, progress))?;
+                        return Ok(SavedMerge {
+                            name,
+                            photo,
+                            open,
+                            lens_uncorrected: choices.options.lens_correction
+                                && !master.lens_corrected(),
+                            reduced: master.reduced(),
+                            left_out: 0,
+                        });
+                    }
+                }?;
+                let (name, photo) = save(&|file| merged.write_tiff(file))?;
                 Ok(SavedMerge {
                     name,
                     photo,
                     open,
-                    lens_uncorrected: options.lens_correction && !lens_corrected,
-                    reduced,
+                    lens_uncorrected: choices.options.lens_correction && !merged.lens_corrected,
+                    reduced: false,
+                    left_out: merged.left_out,
                 })
             })()
             .map_err(|error| format!("{error:#}"));
-            for staged in &staged {
-                staged.cleanup();
-            }
             let _ = sender.send(result);
             repaint.request_repaint();
         });
@@ -472,24 +573,134 @@ fn start(
     }
 }
 
-/// Saves the TIFF `write` produces as `{stem}-{suffix}.tif` for the first
-/// `source`, staged at `staged`: beside a folder photo, or into the media library
-/// for a media-library photo. Returns the saved file name and where it is.
+/// What the task indicator shows while a merge takes `step`.
+fn step_text(step: MergeStep) -> String {
+    let (number, count, work) = match step {
+        MergeStep::Photo {
+            number,
+            count,
+            work,
+        } => (number, count, work),
+        MergeStep::AligningPhotos => return tr("Aligning photos…").to_owned(),
+        MergeStep::Blending { part, parts } => {
+            return tr_fmt(
+                "Blending part {part}/{parts}",
+                &[("part", &part), ("parts", &parts)],
+            )
+        }
+        MergeStep::Finishing => return tr("Finishing the merge…").to_owned(),
+    };
+    let photo: [(&str, &dyn std::fmt::Display); 2] = [("index", &number), ("count", &count)];
+    match work {
+        PhotoWork::Reading => tr_fmt("Reading photo {index}/{count}", &photo),
+        PhotoWork::FindingHotPixels => {
+            tr_fmt("Finding hot pixels in photo {index}/{count}", &photo)
+        }
+        PhotoWork::Correcting => tr_fmt("Correcting photo {index}/{count}", &photo),
+        PhotoWork::AiDenoising => tr("Applying AI denoise").to_owned(),
+        PhotoWork::Developing(development) => {
+            let phase = tr_fmt("Developing photo {index}/{count}", &photo);
+            match development {
+                Development::Developed(percent) => format!("{phase} ({percent:.0}%)"),
+                Development::WaitingForGpu(waited) => {
+                    let waiting = tr_fmt(
+                        "waiting for the GPU ({seconds} s)",
+                        &[("seconds", &waited.as_secs())],
+                    );
+                    tr_fmt(
+                        "{phase}: {waiting}",
+                        &[("phase", &phase), ("waiting", &waiting)],
+                    )
+                }
+            }
+        }
+        PhotoWork::FindingFeatures => tr_fmt("Finding details in photo {index}/{count}", &photo),
+        PhotoWork::Aligning => tr_fmt("Aligning photo {index}/{count}", &photo),
+        PhotoWork::Merging => tr_fmt("Merging photo {index}/{count}", &photo),
+    }
+}
+
+/// The photos of a merge as the files it reads: folder photos themselves, and copies of
+/// media-library photos, each made when the merge opens the photo and deleted when it is
+/// done with it.
+struct StagedPhotos<'a> {
+    /// In the order the merge takes them: that of their file names. The names of the copies
+    /// are random.
+    assets: Vec<&'a LibraryAsset>,
+    platform: &'a dyn Platform,
+    /// Where the copies are made, once there was one.
+    copies: OnceCell<PathBuf>,
+}
+
+impl<'a> StagedPhotos<'a> {
+    fn new(assets: &'a [LibraryAsset], platform: &'a dyn Platform) -> Self {
+        let mut assets: Vec<_> = assets.iter().collect();
+        assets.sort_by_key(|asset| (asset.desktop_path(), asset.display_name.as_str()));
+        Self {
+            assets,
+            platform,
+            copies: OnceCell::new(),
+        }
+    }
+
+    /// Where to write a file for `source`: its own folder, or that of the copies.
+    fn folder_of(&self, source: &'a LibraryAsset) -> Result<&Path> {
+        match source.desktop_path() {
+            Some(path) => path.parent(),
+            None => self.copies.get().map(PathBuf::as_path),
+        }
+        .context(tr("Merge source has no parent folder"))
+    }
+}
+
+/// A photo [`StagedPhotos`] opened.
+struct StagedPhoto(MaterializedLibraryAsset);
+
+impl AsRef<Path> for StagedPhoto {
+    fn as_ref(&self) -> &Path {
+        self.0.photo.path()
+    }
+}
+
+impl MergePhotos for StagedPhotos<'_> {
+    fn count(&self) -> usize {
+        self.assets.len()
+    }
+
+    fn identity(&self, index: usize) -> Result<OsString> {
+        Ok(match &self.assets[index].locator {
+            SidecarTarget::Desktop(photo) => fs::canonicalize(photo.path())?.into_os_string(),
+            SidecarTarget::Android(photo) => photo.raw_uri.clone().into(),
+        })
+    }
+
+    fn open(&self, index: usize) -> Result<Box<dyn AsRef<Path> + '_>> {
+        let photo = StagedPhoto(
+            materialize_library_asset(self.assets[index], self.platform)
+                .map_err(anyhow::Error::msg)?,
+        );
+        if let Some(folder) = photo.as_ref().parent() {
+            self.copies.get_or_init(|| folder.to_path_buf());
+        }
+        Ok(Box::new(photo))
+    }
+}
+
+/// Saves the TIFF `write` produces as `{stem}-{suffix}.tif` for `source`: beside a folder
+/// photo, or into the media library for a media-library photo. It is written in `folder`
+/// first. Returns the saved file name and where it is.
 fn save_merged(
-    write: impl FnOnce(&mut File) -> Result<()>,
+    write: &dyn Fn(&mut File) -> Result<()>,
     source: &LibraryAsset,
-    staged: &Path,
+    folder: &Path,
     kind: MergeKind,
     platform: &dyn Platform,
     cancelled: &AtomicBool,
 ) -> Result<(String, SidecarTarget)> {
-    let parent = staged
-        .parent()
-        .context(tr("Merge source has no parent folder"))?;
     let mut temporary = tempfile::Builder::new()
         .prefix(".calibraw-merge-")
         .suffix(".tmp")
-        .tempfile_in(calibraw_core::file_ops::staging_directory(parent))?;
+        .tempfile_in(calibraw_core::file_ops::staging_directory(folder))?;
     write(temporary.as_file_mut())?;
     calibraw_core::file_ops::sync_file(temporary.as_file())?;
     anyhow::ensure!(!cancelled.load(Ordering::Relaxed), tr("Merge cancelled"));
@@ -609,7 +820,7 @@ pub(crate) enum MergeOutcome {
 }
 
 impl LibraryState {
-    /// Whether an HDR merge or focus stack is running. The caller decides
+    /// Whether a merge is running. The caller decides
     /// what a running merge means; its detail lives in [`Self::merge_task`].
     pub(crate) fn merge_running(&self) -> bool {
         self.merge.is_some()

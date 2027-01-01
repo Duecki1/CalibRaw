@@ -1,18 +1,24 @@
 pub use calibraw_core::pipeline::*;
 
 mod export;
+mod exposure_stack;
 pub mod focus_stack;
 mod gpu;
 mod lanczos;
 pub(crate) use gpu::in_flight_summary;
 mod gpu_cache;
 pub mod hdr;
+mod merge_progress;
 mod panorama_merge;
 mod raw_merge;
+pub use exposure_stack::stack_exposures;
 pub use focus_stack::stack_focus;
-pub use hdr::merge_hdr_bracket;
+pub use hdr::{denoise_burst, merge_hdr_bracket};
+pub use merge_progress::{MergeStep, PhotoWork};
 pub use panorama_merge::{merge_panorama, PanoramaMaster, PanoramaOptions};
-pub use raw_merge::{MergeOptions, MergedImage, SourceDenoiser};
+pub use raw_merge::{
+    Development, MergeJob, MergeOptions, MergePhotos, MergedImage, SourceDenoiser,
+};
 
 pub use export::{
     compile_export_programs, compile_programs_for_edits, export_mask_pngs, render_export_still,

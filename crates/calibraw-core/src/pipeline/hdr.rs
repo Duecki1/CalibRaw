@@ -25,8 +25,12 @@
 //! A frame that measured the pixel counts there unless it is darker than that. Rejecting
 //! it then replaces its brightness but keeps its color, which the reference did not
 //! measure.
+//!
+//! A burst of equal exposures merges the same way to reduce noise
+//! ([`FrameSet::Burst`]), with each photo's own noise telling it from motion.
 
 use super::alignment::{warp, Alignment, Registration, Warped};
+use super::noise::NoiseProfile;
 use super::raw_loader::validate_raw_dimensions;
 use anyhow::{ensure, Result};
 use rayon::prelude::*;
@@ -61,6 +65,59 @@ pub fn collected_light(shutter_seconds: f32, aperture: f32) -> Result<f32> {
     Ok(light)
 }
 
+/// The exposure settings a photo records; 0 where it records none.
+#[derive(Clone, Copy, Debug)]
+pub struct ExposureSettings {
+    pub shutter_seconds: f32,
+    pub iso: f32,
+    pub aperture: f32,
+}
+
+/// A photo's exposure, in units it shares with the photos it is compared to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PhotoExposure {
+    /// Exposure: light × sensor gain.
+    pub exposure: f32,
+    /// Light collected: shutter time × aperture area.
+    pub light: f32,
+}
+
+impl PhotoExposure {
+    /// Any photo's exposure relative to one exposed the same.
+    pub const EQUAL: Self = Self {
+        exposure: 1.0,
+        light: 1.0,
+    };
+
+    pub fn relative_to(self, reference: Self) -> Self {
+        Self {
+            exposure: self.exposure / reference.exposure,
+            light: self.light / reference.light,
+        }
+    }
+}
+
+impl ExposureSettings {
+    /// This exposure relative to `reference`. A setting that either photo does not record
+    /// counts as equal in both, such as the aperture of a lens without contacts.
+    pub fn relative_to(self, reference: Self) -> PhotoExposure {
+        let ratio = |own: f32, reference: f32| {
+            let ratio = own / reference;
+            if own > 0.0 && reference > 0.0 && ratio.is_finite() && ratio > 0.0 {
+                ratio
+            } else {
+                1.0
+            }
+        };
+        let light = ratio(self.shutter_seconds, reference.shutter_seconds)
+            / ratio(self.aperture, reference.aperture).powi(2);
+        PhotoExposure {
+            exposure: light * ratio(self.iso, reference.iso),
+            light,
+        }
+    }
+}
+
 /// darktable's safety margin below sensor saturation for demosaic interpolation and
 /// quantization: a pixel whose footprint peak reaches `1 − ENVELOPE_OFFSET` is saturated.
 const ENVELOPE_OFFSET: f32 = 3000.0 / 65535.0;
@@ -81,15 +138,75 @@ const MIN_GAIN_SAMPLES: usize = 256;
 const CELL: usize = 8;
 /// Samples a cell needs for a comparison to count.
 const MIN_CELL_SAMPLES: usize = 16;
-/// Generic sensor noise in normalized units (white = 1): variance `A·x + B`. Pessimistic
-/// for low ISO, so only differences well above noise read as motion.
-const NOISE_SHOT: f32 = 1e-3;
-const NOISE_READ: f32 = 1e-6;
+/// Standard deviations of the noise in a cell's mean that do not read as motion.
 const NOISE_SIGMAS: f32 = 4.0;
 /// Brightness difference between a frame and the reference that is still accepted as
 /// residual vignetting or flicker; a frame fades out between one and two times this. Where
 /// the reference clipped, it applies to how far the frame stays below the clip.
 const RELATIVE_TOLERANCE: f32 = 0.1;
+
+/// The noise of a frame in normalized sensor units (white = 1): the mean luminance of `n`
+/// photosites that see signal `x` varies by `(shot·x + read) / n`.
+#[derive(Clone, Copy, Debug)]
+pub struct FrameNoise {
+    shot: f32,
+    read: f32,
+}
+
+impl FrameNoise {
+    /// Assumed for every frame of a bracket. Pessimistic for low ISO, so only differences
+    /// well above noise read as motion.
+    const GENERIC: Self = Self {
+        shot: 1e-3,
+        read: 1e-6,
+    };
+
+    /// The noise a photo's profile gives its luminance.
+    ///
+    /// A quarter of a Bayer cell's `n` photosites are red, a quarter blue and half green,
+    /// so the green-weighted mean `(R + 2G + B) / 4` varies by
+    /// `(4·var R + 4·2·var G + 4·var B) / 16n`: the green-weighted mean of the channels'
+    /// own variances. X-Trans, with more green, varies a little less in green and more in
+    /// the others, and a sensor without filters has one variance for all. The profile
+    /// describes the mosaic: a vignetting correction raises the noise of the corners above
+    /// it, and noise reduction lowers it.
+    pub fn of_photo(profile: &NoiseProfile) -> Self {
+        let weighted = |[red, green, blue, green2]: [f32; 4]| 0.25 * (red + green + green2 + blue);
+        Self {
+            shot: weighted(profile.shot),
+            read: weighted(profile.read),
+        }
+    }
+
+    /// The variance of one photosite at `signal`, both in reference units; `exposure`
+    /// converts those to this frame's.
+    fn variance(self, signal: f32, exposure: f32) -> f32 {
+        (self.shot * signal.max(0.0) * exposure + self.read) / (exposure * exposure)
+    }
+}
+
+/// What the frames of a merge are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameSet {
+    /// Different exposures of one scene. Each counts most where it used the middle of the
+    /// sensor's range ([`envelope`]), and is assumed to have [`FrameNoise::GENERIC`].
+    Bracket,
+    /// Equal exposures in quick succession, with the noise each was measured to have.
+    Burst,
+}
+
+impl FrameSet {
+    /// The weight of a pixel whose footprint peaks at `peak`, besides the frame's light.
+    fn weight(self, peak: f32) -> f32 {
+        match self {
+            Self::Bracket => envelope(peak),
+            // Equal up to the middle of the range, where the envelope falls. Its rise in
+            // the shadows would favour the samples that noise made brighter on sensors
+            // without filters, where a pixel's footprint is its own photosite.
+            Self::Burst => envelope(peak.max(0.5 - ENVELOPE_OFFSET)),
+        }
+    }
+}
 
 /// darktable's envelope, applied to `peak + ENVELOPE_OFFSET`: a quadratic rise to one at
 /// half range, then a smoothstep fall to zero at saturation.
@@ -110,7 +227,7 @@ fn saturated(peak: f32) -> bool {
 }
 
 /// Green-weighted camera luminance, the same estimate alignment registers on.
-fn luminance(rgb: [f32; 3]) -> f32 {
+pub(super) fn luminance(rgb: [f32; 3]) -> f32 {
     (rgb[0] + 2.0 * rgb[1] + rgb[2]) * 0.25
 }
 
@@ -120,7 +237,7 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
 }
 
 /// `a` at 0, `b` at 1.
-fn mix(a: [f32; 3], b: [f32; 3], amount: f32) -> [f32; 3] {
+pub(super) fn mix(a: [f32; 3], b: [f32; 3], amount: f32) -> [f32; 3] {
     std::array::from_fn(|c| (1.0 - amount) * a[c] + amount * b[c])
 }
 
@@ -140,6 +257,8 @@ pub struct HdrFrame<'a> {
     /// Maps the reference grid onto this frame. Its gain is used only when too few pixels
     /// are exposed well in both frames to measure the exposure ratio directly.
     pub registration: Registration,
+    /// Used in a [`FrameSet::Burst`].
+    pub noise: FrameNoise,
 }
 
 /// A streaming accumulator: only one decoded bracket needs to be resident at a time. The
@@ -152,6 +271,7 @@ pub struct HdrAccumulator {
     /// Without it every frame counts wherever it measured the pixel, which suits a
     /// static scene whose brightness differences are not motion.
     reject_motion: bool,
+    frames: FrameSet,
     reference: Option<Reference>,
     pixels: Vec<MergePixel>,
     min_light: f32,
@@ -162,6 +282,7 @@ struct Reference {
     /// Camera RGB.
     rgb: Vec<[f32; 3]>,
     peak: Vec<f32>,
+    noise: FrameNoise,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -174,12 +295,13 @@ struct MergePixel {
 
 impl HdrAccumulator {
     /// `reject_motion` deghosts: the reference replaces frames where they disagree with it.
-    pub fn new(width: u32, height: u32, reject_motion: bool) -> Result<Self> {
+    pub fn new(width: u32, height: u32, reject_motion: bool, frames: FrameSet) -> Result<Self> {
         let count = validate_raw_dimensions(width, height)?;
         Ok(Self {
             width: width as usize,
             height: height as usize,
             reject_motion,
+            frames,
             reference: None,
             pixels: vec![MergePixel::default(); count],
             min_light: f32::INFINITY,
@@ -229,12 +351,19 @@ impl HdrAccumulator {
         };
         // Converts reference units to the frame's normalized sensor units.
         let exposure = frame.exposure * gain;
+        let noise = match self.frames {
+            FrameSet::Bracket => FrameNoise::GENERIC,
+            FrameSet::Burst => frame.noise,
+        };
         let agreement = self
             .reference
             .as_ref()
             .filter(|_| self.reject_motion)
-            .map(|reference| reference.agreement([self.width, self.height], &warped, exposure));
+            .map(|reference| {
+                reference.agreement([self.width, self.height], &warped, exposure, noise)
+            });
         let scale = 1.0 / exposure;
+        let frames = self.frames;
         let fallback_preference = frame.exposure.powi(-FALLBACK_SELECTIVITY);
         self.pixels
             .par_iter_mut()
@@ -245,7 +374,7 @@ impl HdrAccumulator {
                 if let Some(agreement) = &agreement {
                     value = agreement.apply(i, value);
                 }
-                let weight = frame.light * envelope(warped.peak[i]);
+                let weight = frame.light * frames.weight(warped.peak[i]);
                 for (c, value) in value.into_iter().enumerate() {
                     merged.sum[c] += weight * value;
                     merged.fallback[c] += fallback_preference * value;
@@ -258,6 +387,7 @@ impl HdrAccumulator {
             self.reference = Some(Reference {
                 rgb: warped.rgb,
                 peak: warped.peak,
+                noise,
             });
         }
         Ok(())
@@ -343,6 +473,7 @@ impl Reference {
         [width, height]: [usize; 2],
         frame: &Warped,
         exposure: f32,
+        noise: FrameNoise,
     ) -> Agreement<'_> {
         let (cells_x, cells_y) = (width.div_ceil(CELL), height.div_ceil(CELL));
         let cells: Vec<f32> = (0..cells_x * cells_y)
@@ -366,11 +497,9 @@ impl Reference {
                 if both >= MIN_CELL_SAMPLES {
                     let n = both as f32;
                     let (frame_mean, reference_mean) = (frame_sum / n, reference_sum / n);
-                    let frame_variance = (NOISE_SHOT * frame_mean.max(0.0) * exposure + NOISE_READ)
-                        / (exposure * exposure);
-                    let reference_variance = NOISE_SHOT * reference_mean.max(0.0) + NOISE_READ;
-                    let tolerance = NOISE_SIGMAS
-                        * ((frame_variance + reference_variance) / n).sqrt()
+                    let variance = noise.variance(frame_mean, exposure)
+                        + self.noise.variance(reference_mean, 1.0);
+                    let tolerance = NOISE_SIGMAS * (variance / n).sqrt()
                         + RELATIVE_TOLERANCE * frame_mean.max(reference_mean).max(0.0);
                     agreement = 1.0
                         - smoothstep(

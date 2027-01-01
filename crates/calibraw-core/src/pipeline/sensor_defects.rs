@@ -11,7 +11,8 @@
 //! A photosite is defective when its sample does not measure the light that
 //! reached it: one the RAW declares (LibRaw's zero samples and DNG bad pixel
 //! lists, repaired as the RAW decodes), or a hot pixel found in the mosaic
-//! ([`remove_hot_pixels`], an edit's source correction). [`repair`] replaces
+//! ([`remove_hot_pixels`], an edit's source correction) or in several mosaics of one
+//! sequence ([`HotPixelSurvey`]). [`repair`] replaces
 //! each from the photosites of its colour around it and never from another
 //! defect, so the order in which defects are repaired does not matter.
 //!
@@ -28,6 +29,9 @@ use std::time::Instant;
 /// white balance; here the threshold applies before it, so what is found does
 /// not depend on the edit.
 const HOT_PIXEL_THRESHOLD: f32 = 0.05;
+/// The threshold where several frames must agree ([`HotPixelSurvey`]): noise does not
+/// repeat, so dimmer hot pixels can be told from it. Above the read noise of high ISOs.
+const RECURRING_THRESHOLD: f32 = 0.01;
 /// A photosite is hot when this share of its sample still exceeds the sample
 /// of each of its four nearest photosites of the same CFA channel, that is
 /// when it is more than eight times as bright as all four: darktable's
@@ -370,12 +374,17 @@ pub(crate) fn repair(
 }
 
 /// The hot pixels of a mosaic as darktable's hot pixels module finds them at
-/// its defaults: above [`HOT_PIXEL_THRESHOLD`], and with [`HOT_PIXEL_SHARE`]
+/// its defaults: above `threshold`, and with [`HOT_PIXEL_SHARE`]
 /// of their sample above the sample of each of their four nearest photosites
 /// of the same CFA channel. Two hot photosites that are among each other's
 /// four hide each other, and the two photosites along each edge, which lack
 /// some of those neighbours, are left alone, as darktable leaves them.
-fn find_hot_pixels(layout: &MosaicLayout<'_>, samples: &[u16], period: usize) -> SensorDefects {
+fn find_hot_pixels(
+    layout: &MosaicLayout<'_>,
+    samples: &[u16],
+    period: usize,
+    threshold: f32,
+) -> SensorDefects {
     let mut defects = SensorDefects::none(layout.len());
     // A mosaic with a table is at least 2 * period + 2 photosites high.
     let Some(neighbours) = layout.neighbour_table(period) else {
@@ -387,7 +396,7 @@ fn find_hot_pixels(layout: &MosaicLayout<'_>, samples: &[u16], period: usize) ->
         .into_par_iter()
         .map(|first| {
             let last = (first + SCAN_ROWS).min(layout.height - 2);
-            scan_band(layout, samples, &neighbours, period, first..last)
+            scan_band(layout, samples, &neighbours, period, threshold, first..last)
         })
         .collect::<Vec<_>>();
     for index in bands.into_iter().flatten() {
@@ -402,6 +411,7 @@ fn scan_band(
     samples: &[u16],
     neighbours: &[[(isize, isize); 4]],
     period: usize,
+    threshold: f32,
     rows: std::ops::Range<usize>,
 ) -> Vec<usize> {
     let width = layout.width;
@@ -418,7 +428,7 @@ fn scan_band(
         let row_start = (y - top) * width;
         for x in 2..width - 2 {
             let value = values[row_start + x];
-            if value <= HOT_PIXEL_THRESHOLD {
+            if value <= threshold {
                 continue;
             }
             let share = value * HOT_PIXEL_SHARE;
@@ -448,7 +458,12 @@ pub fn remove_hot_pixels(raw: &LoadedRaw) -> Option<LoadedRaw> {
     }
     let started = Instant::now();
     let layout = MosaicLayout::of(raw);
-    let hot = find_hot_pixels(&layout, &raw.raw_pixels, raw.cfa_kind.period() as usize);
+    let hot = find_hot_pixels(
+        &layout,
+        &raw.raw_pixels,
+        raw.cfa_kind.period() as usize,
+        HOT_PIXEL_THRESHOLD,
+    );
     if hot.is_empty() {
         crate::diagnostics::record(format!(
             "Hot pixel removal found none in {:.3}s",
@@ -456,14 +471,20 @@ pub fn remove_hot_pixels(raw: &LoadedRaw) -> Option<LoadedRaw> {
         ));
         return None;
     }
+    Some(with_repaired(raw, &hot, started))
+}
+
+/// `raw` with the hot pixels `hot` of its mosaic repaired, a removal that began at
+/// `started`.
+fn with_repaired(raw: &LoadedRaw, hot: &SensorDefects, started: Instant) -> LoadedRaw {
     let mut samples = raw.raw_pixels.to_vec();
-    let repaired = repair(&layout, &mut samples, &hot);
+    let repaired = repair(&MosaicLayout::of(raw), &mut samples, hot);
     crate::diagnostics::record(format!(
         "Hot pixel removal repaired {repaired} of {} hot photosites in {:.3}s",
         hot.count(),
         started.elapsed().as_secs_f64()
     ));
-    Some(LoadedRaw {
+    LoadedRaw {
         lens_geometry: raw.lens_geometry.clone(),
         highlight_model_cache: Default::default(),
         highlight_source_identity: Default::default(),
@@ -475,5 +496,73 @@ pub fn remove_hot_pixels(raw: &LoadedRaw) -> Option<LoadedRaw> {
             raw.color_indices.clone(),
             raw.black_levels_per_pixel.clone(),
         )
-    })
+    }
+}
+
+/// Finds the hot pixels several frames of one sequence share. A star or a passing light can
+/// look hot in one frame but moves on; a hot pixel stays at its photosite.
+#[derive(Default)]
+pub struct HotPixelSurvey {
+    size: Option<(u32, u32)>,
+    frames: Vec<SensorDefects>,
+}
+
+impl HotPixelSurvey {
+    /// Looks through another frame. One without a mosaic has no photosites to look at.
+    pub fn add(&mut self, raw: &LoadedRaw) {
+        let size = (raw.width, raw.height);
+        if raw.pixel_layout() == PixelLayout::Mosaic && *self.size.get_or_insert(size) == size {
+            self.frames.push(find_hot_pixels(
+                &MosaicLayout::of(raw),
+                &raw.raw_pixels,
+                raw.cfa_kind.period() as usize,
+                RECURRING_THRESHOLD,
+            ));
+        }
+    }
+
+    /// The photosites that were hot in more than half of the frames.
+    pub fn finish(self) -> RecurringHotPixels {
+        let words = self.frames.first().map_or(0, |frame| frame.words.len());
+        let mut defects = SensorDefects {
+            words: vec![0; words],
+        };
+        for index in self
+            .frames
+            .iter()
+            .flat_map(SensorDefects::iter)
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            let hot = self.frames.iter().filter(|frame| frame.contains(index));
+            if hot.count() * 2 > self.frames.len() {
+                defects.insert(index);
+            }
+        }
+        crate::diagnostics::record(format!(
+            "Hot pixel survey found {} recurring hot photosites in {} frames",
+            defects.count(),
+            self.frames.len()
+        ));
+        RecurringHotPixels {
+            size: self.size,
+            defects,
+        }
+    }
+}
+
+/// The hot pixels of a sequence's sensor ([`HotPixelSurvey`]).
+pub struct RecurringHotPixels {
+    size: Option<(u32, u32)>,
+    defects: SensorDefects,
+}
+
+impl RecurringHotPixels {
+    /// `raw`, a frame of the sequence, with these photosites repaired as
+    /// [`remove_hot_pixels`] repairs its own; `None` when there is nothing to repair.
+    pub fn repair(&self, raw: &LoadedRaw) -> Option<LoadedRaw> {
+        if raw.pixel_layout() != PixelLayout::Mosaic || self.size != Some((raw.width, raw.height)) {
+            return None;
+        }
+        (!self.defects.is_empty()).then(|| with_repaired(raw, &self.defects, Instant::now()))
+    }
 }

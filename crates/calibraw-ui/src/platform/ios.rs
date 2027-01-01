@@ -1,6 +1,6 @@
 //! iOS startup, asynchronous document imports and sandbox-owned storage.
 
-use super::ios_library::{IosImportStaging, IosLibrary};
+use super::ios_library::{temporary_copy, IosImportStaging, IosLibrary};
 use super::{
     ExportPublishResult, ImportProgress, ImportedLibraryDocument, LibraryDocument, LibraryFolder,
     PickerResult, Platform, PlatformCaps, PublishedExport,
@@ -386,6 +386,7 @@ impl Platform for IosPlatform {
         self.state
             .library
             .materialize_library_document(uri, display_name)
+            .and_then(|photo| temporary_copy(&photo))
     }
 
     fn open_library_document(&self, uri: &str, display_name: &str) -> Result<(), String> {
@@ -495,7 +496,10 @@ impl Platform for IosPlatform {
     fn materialize_raw_sidecar(&self, photo: &LibraryPhoto) -> Result<Option<PathBuf>, String> {
         self.state
             .library
-            .materialize_raw_sidecar(&photo.raw_uri, &photo.display_name)
+            .materialize_raw_sidecar(&photo.raw_uri, &photo.display_name)?
+            .as_deref()
+            .map(temporary_copy)
+            .transpose()
     }
 
     fn ai_denoise_result_path(&self, photo: &LibraryPhoto) -> Result<PathBuf, String> {

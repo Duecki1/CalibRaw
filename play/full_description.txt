@@ -26,6 +26,8 @@ CREATIVE EFFECTS
 MERGE AND STACK
 • HDR merge: combine bracketed RAW exposures into one extended-range image
 • Focus stacking: combine frames focused at different distances into one image that is sharp throughout
+• Long exposure and star trails: merge a tripod sequence, smoothing what moves or keeping its light trails
+• Burst denoise: align a burst of RAW photos and average out its noise
 
 LIBRARY, PRESETS AND EXPORT
 • Fast browsing with cached thumbnails, ratings and pick/reject flags

@@ -480,14 +480,14 @@ impl PanoramaLayout {
 
     /// Renders the panorama top to bottom in strips as tall as the regions that fit
     /// `memory_bytes` of working memory, and hands each to `sink` as linear camera RGB
-    /// (reference exposure, row-major, `width` pixels per row). `progress` reports and
-    /// returns false to cancel.
+    /// (reference exposure, row-major, `width` pixels per row). `progress` gets the number
+    /// of the region it starts and of all regions, and returns false to cancel.
     pub fn composite(
         &self,
         store: &dyn FrameStore,
         memory_bytes: u64,
         mut sink: impl FnMut(&[f32]) -> Result<()>,
-        mut progress: impl FnMut(String) -> bool,
+        mut progress: impl FnMut(usize, usize) -> bool,
     ) -> Result<()> {
         let tile = self.tile_size(memory_bytes);
         let halo = self.halo();
@@ -502,11 +502,7 @@ impl PanoramaLayout {
             strip.resize(width * strip_height * 3, 0.0f32);
             for column in 0..columns {
                 ensure!(
-                    progress(format!(
-                        "Blending part {}/{}",
-                        row * columns + column + 1,
-                        rows * columns
-                    )),
+                    progress(row * columns + column + 1, rows * columns),
                     "Merge cancelled"
                 );
                 let origin = [

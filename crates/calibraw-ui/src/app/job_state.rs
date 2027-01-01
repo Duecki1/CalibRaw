@@ -191,8 +191,7 @@ pub(crate) enum AiConsentRequester {
     /// The editor's staged job, which starts when the dialog is accepted and
     /// is dropped when it is declined.
     Editor,
-    /// A Library HDR merge or focus stack, which runs AI denoise on its
-    /// sources itself.
+    /// A Library merge, which runs AI denoise on its sources itself.
     Merge,
 }
 

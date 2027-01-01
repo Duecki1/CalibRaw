@@ -265,6 +265,11 @@ enum Setup {
     /// The Batch edit dialog for the library's photos, with some changes
     /// chosen.
     LibraryBatchEdit,
+    /// The merges, opened for all photos with the selection bar's Merge, or on
+    /// a phone from its More.
+    LibraryMergeMenu,
+    /// The dialog that Long exposure opens from that menu.
+    LibraryMerge,
     /// An export started from the phone grid's selection: the progress dialog
     /// shows, then the selection ends and the bottom bar comes back under it.
     LibraryExporting,
@@ -427,7 +432,7 @@ const fn case(name: &'static str, tab: AppTab, sidebar: SidebarTab) -> Case {
 
 /// Cases run in this order for each theme and size, so the cases that
 /// populate the library come last and the earlier ones see an empty one.
-const CASES: [Case; 119] = [
+const CASES: [Case; 121] = [
     case("presets-populated", AppTab::Develop, SidebarTab::Presets),
     Case {
         setup: Setup::PresetsEmpty,
@@ -755,6 +760,18 @@ const CASES: [Case; 119] = [
         )
     },
     Case {
+        setup: Setup::LibraryMergeMenu,
+        ..case(
+            "library-merge-menu",
+            AppTab::Library,
+            SidebarTab::Adjustments,
+        )
+    },
+    Case {
+        setup: Setup::LibraryMerge,
+        ..case("library-merge", AppTab::Library, SidebarTab::Adjustments)
+    },
+    Case {
         setup: Setup::LibraryExporting,
         ..case(
             "library-exporting",
@@ -1057,6 +1074,11 @@ impl Case {
                 Setup::LibraryFilter => true,
                 Setup::LibraryPhotoMenu | Setup::LibrarySelectByList | Setup::LibraryBatchEdit => {
                     true
+                }
+                // The selection's bar does not fit beside Folders in the
+                // narrowest desktop window.
+                Setup::LibraryMergeMenu | Setup::LibraryMerge => {
+                    caps.is_mobile() || size[0] >= size[1]
                 }
                 Setup::LibrarySelecting | Setup::LibraryExporting => caps.has_media_library(),
                 Setup::LibraryFocusCrops | Setup::LibraryQuickPreview => true,
@@ -1816,6 +1838,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     | Setup::LibrarySelecting
                     | Setup::LibrarySelectByList
                     | Setup::LibraryBatchEdit
+                    | Setup::LibraryMergeMenu
+                    | Setup::LibraryMerge
                     | Setup::LibraryExporting
                     | Setup::LibraryFocusCrops
                     | Setup::LibraryQuickPreview => {
@@ -1823,6 +1847,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         app.develop.current_path = Some(open_photo.clone());
                         app.persistence.sidecar_target =
                             Some(SidecarTarget::Desktop(PhotoFile::original(open_photo)));
+                        // Nothing is due, so the case writes no file however
+                        // long it takes.
+                        app.persistence.sidecar_saved_revision = Some(app.edit_commit_revision());
                         app.develop_ui.filmstrip_open = case.tab == AppTab::Develop;
                         let mut run_frame = |app: &mut CalibRawApp| {
                             let mut output = context.run_ui(
@@ -1908,6 +1935,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 case.setup,
                                 Setup::LibrarySelecting
                                     | Setup::LibrarySelectByList
+                                    | Setup::LibraryMergeMenu
+                                    | Setup::LibraryMerge
                                     | Setup::LibraryExporting
                             )
                         {
@@ -2204,6 +2233,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     Setup::LibrarySelectByList => SETTLE_FRAMES + 6,
                     Setup::PanelMenu | Setup::MaskMenu | Setup::ExportProgress => SETTLE_FRAMES + 3,
                     Setup::LibraryPhotoMenu => SETTLE_FRAMES + 5,
+                    // On a phone the dialog opens in frame 13.
+                    Setup::LibraryMergeMenu | Setup::LibraryMerge => SETTLE_FRAMES + 12,
                     // The menu opens in frame 4 and Color label is tapped in
                     // frame 6.
                     Setup::LibraryFilter => SETTLE_FRAMES + 6,
@@ -2324,6 +2355,8 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         | Setup::MaskMenu
                         | Setup::LibraryFilter
                         | Setup::LibraryPhotoMenu
+                        | Setup::LibraryMergeMenu
+                        | Setup::LibraryMerge
                 );
                 // So do the export indicator, the Brand list and the tutorial
                 // and popup cases.
@@ -2644,6 +2677,24 @@ fn capture_review(root: &Path, output_dir: &Path) {
                                 secondary_click(photo)
                             }
                         }
+                        // Selects all photos and opens the merges, which a
+                        // phone's bar has in More, then Long exposure. A
+                        // control that is missing leaves the last one unshown.
+                        (Setup::LibraryMergeMenu | Setup::LibraryMerge, 3 | 6 | 9 | 12) => {
+                            let find = |label: &str| {
+                                labelled_widget(accessible.as_ref(), label, screen, false)
+                            };
+                            let long_exposure = find(tr("Long exposure"));
+                            let control = match settle_frame {
+                                3 => find(tr("Select all")),
+                                6 => find(tr("Merge"))
+                                    .or_else(|| find(tr("More")))
+                                    .or_else(|| find(tr("More selection actions"))),
+                                9 if long_exposure.is_none() => find(tr("Merge")),
+                                _ => long_exposure.filter(|_| case.setup == Setup::LibraryMerge),
+                            };
+                            control.map_or_else(Vec::new, tap)
+                        }
                         (Setup::LibraryFilter, 3 | 6) if settle_frame == 3 || tall => {
                             let control = tr(if settle_frame == 3 {
                                 "Sort & filter"
@@ -2684,6 +2735,7 @@ fn capture_review(root: &Path, output_dir: &Path) {
                             4,
                         )
                         | (Setup::LibraryPhotoMenu, 6)
+                        | (Setup::LibraryMergeMenu | Setup::LibraryMerge, 4 | 7 | 10 | 13)
                         | (Setup::LibraryFilter, 4 | 7) => {
                             vec![egui::Event::PointerGone]
                         }
@@ -2868,12 +2920,15 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         );
                     }
                     // The menu shows its export row, a photo's and the
-                    // filter their color labels, which can be chosen.
+                    // filter their color labels, and the merges their last
+                    // one, which can be chosen.
                     if menu_case && settle_frame == settle_frames - 1 {
                         let row = match case.setup {
                             Setup::LibraryFilter if !tall => tr("Rating"),
                             Setup::MaskMenu => tr("Export mask…"),
                             Setup::LibraryPhotoMenu | Setup::LibraryFilter => tr("Green"),
+                            Setup::LibraryMergeMenu => tr("Burst denoise"),
+                            Setup::LibraryMerge => tr("Light trails"),
                             _ => tr("Export masks…"),
                         };
                         assert!(
@@ -3025,6 +3080,9 @@ fn capture_review(root: &Path, output_dir: &Path) {
                     app.develop_ui.sidebar_open = open;
                 }
                 app.library.dismiss_selection_dialog();
+                if matches!(case.setup, Setup::LibraryMergeMenu | Setup::LibraryMerge) {
+                    app.library.clear_selection();
+                }
                 // Each call leaves one page of the sheet.
                 while moduwu_design::dismiss_menu_sheet(&context) {}
                 eframe::egui::Popup::close_all(&context);

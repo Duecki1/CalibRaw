@@ -8,11 +8,11 @@
 //! TIFF, so it never has to fit in memory whole.
 
 use super::export::{intermediate_allowance, write_master_tiff_header};
+use super::merge_progress::{MergeStep, PhotoWork};
 use super::raw_merge::{
-    ensure_distinct_sources, MergeCamera, MergeOptions, MergeSourceKind, RasterSources,
-    SourceDenoiser, SourceDeveloper,
+    ensure_distinct_sources, MergeCamera, MergeJob, MergeSourceKind, OpenPhotos, RasterSources,
+    SourceDeveloper,
 };
-use super::GpuProgramPrewarm;
 use anyhow::{ensure, Context, Result};
 use calibraw_core::pipeline::hdr::exposure_scale;
 use calibraw_core::pipeline::panorama::{
@@ -25,7 +25,6 @@ use std::fs::{self, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// What a panorama merge chooses beyond the develop options.
@@ -74,7 +73,7 @@ impl PanoramaMaster {
     pub fn write_tiff(
         &self,
         writer: impl Write,
-        progress: impl FnMut(String) -> bool,
+        mut progress: impl FnMut(MergeStep) -> bool,
     ) -> Result<()> {
         let mut writer = BufWriter::new(writer);
         let samples = self.camera.sources().master_samples();
@@ -91,63 +90,58 @@ impl PanoramaMaster {
                 writer.write_all(&samples.encode(&converted))?;
                 Ok(())
             },
-            progress,
+            |part, parts| progress(MergeStep::Blending { part, parts }),
         )?;
         writer.flush()?;
         Ok(())
     }
 }
 
-/// Develops, registers and lays out the frames at `paths`. Frames are taken in file name
-/// order; the middle one is the reference whose white balance and colour every frame
-/// shares. `staging_dir` takes the frames that do not fit in memory. `denoise`, when
-/// given, AI-denoises every frame. The callback reports progress and returns false to
-/// cancel between frames and tiles.
-#[allow(clippy::too_many_arguments)]
+/// Develops, registers and lays out the photos of `job`. Frames are taken in the order
+/// given; the middle one is the reference whose white balance and colour every frame
+/// shares. `staging_dir`, or the folder of the reference's file, takes the frames that do
+/// not fit in memory. The callback reports progress and returns false to cancel between
+/// frames and tiles.
 pub fn merge_panorama(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    paths: &[PathBuf],
-    options: MergeOptions,
+    job: MergeJob,
     panorama: PanoramaOptions,
-    denoise: Option<&mut SourceDenoiser>,
-    program_prewarm: Option<Arc<GpuProgramPrewarm>>,
-    staging_dir: &Path,
-    mut progress: impl FnMut(String) -> bool,
+    staging_dir: Option<&Path>,
+    mut progress: impl FnMut(MergeStep) -> bool,
 ) -> Result<PanoramaMaster> {
-    ensure_distinct_sources(paths, "frame")?;
-    let mut sorted: Vec<&PathBuf> = paths.iter().collect();
-    sorted.sort();
+    ensure_distinct_sources(job.photos)?;
+    let photos = OpenPhotos::open(job.photos, &mut progress)?;
+    let mut ordered: Vec<&Path> = photos.paths().collect();
     // The reference is developed first; the rest keep their order.
-    let reference = sorted.remove(sorted.len() / 2);
-    sorted.insert(0, reference);
+    let reference = ordered.remove(ordered.len() / 2);
+    ordered.insert(0, reference);
+    let staging_dir = match staging_dir {
+        Some(folder) => folder,
+        None => reference.parent().context("Photo has no folder")?,
+    };
     let allowance = intermediate_allowance();
     let mut frames = StagedFrames::new(staging_dir, allowance / 2);
     let mut builder = PanoramaBuilder::new();
-    let mut developer = SourceDeveloper::new(
-        device,
-        queue,
-        options,
-        denoise,
-        program_prewarm,
-        RasterSources::Accept,
-    );
-    let count = sorted.len();
+    let mut developer = SourceDeveloper::new(job, RasterSources::Accept);
+    let count = ordered.len();
     let mut exposures: Option<Vec<f32>> = None;
-    for (index, path) in sorted.iter().enumerate() {
-        let step = format!("frame {}/{count}", index + 1);
-        let developed = developer.develop(path, &step, &mut progress)?;
+    for (index, path) in ordered.iter().enumerate() {
+        let mut report = |work| {
+            progress(MergeStep::Photo {
+                number: index + 1,
+                count,
+                work,
+            })
+        };
+        ensure!(report(PhotoWork::Reading), "Merge cancelled");
+        let developed = developer.develop(path, &mut report)?;
         let camera = developer.camera().context("Nothing to merge")?;
         // A raster's brightness is what its camera or editor made of the exposure, so
         // only RAW frames are balanced by their metadata.
         let exposure = exposures.get_or_insert_with(|| match camera.sources() {
-            MergeSourceKind::Raw => relative_exposures(&sorted),
+            MergeSourceKind::Raw => relative_exposures(&ordered),
             MergeSourceKind::SceneRaster | MergeSourceKind::Rendered => vec![1.0; count],
         })[index];
-        ensure!(
-            progress(format!("Finding features in {step}")),
-            "Merge cancelled"
-        );
+        ensure!(report(PhotoWork::FindingFeatures), "Merge cancelled");
         let label = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -171,7 +165,7 @@ pub fn merge_panorama(
         })?;
         frames.push(developed.rgb, camera.width as usize)?;
     }
-    ensure!(progress("Aligning frames".to_owned()), "Merge cancelled");
+    ensure!(progress(MergeStep::AligningPhotos), "Merge cancelled");
     let layout = builder.solve(panorama.projection)?;
     let camera = developer.into_camera().context("Nothing to merge")?;
     Ok(PanoramaMaster {
@@ -184,7 +178,7 @@ pub fn merge_panorama(
 
 /// Each frame's exposure relative to the first, from its shutter speed, aperture and
 /// ISO; every frame counts as equally exposed when any of them lacks that metadata.
-fn relative_exposures(paths: &[&PathBuf]) -> Vec<f32> {
+fn relative_exposures(paths: &[&Path]) -> Vec<f32> {
     let scales: Option<Vec<f32>> = paths
         .iter()
         .map(|path| {

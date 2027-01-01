@@ -117,12 +117,13 @@ pub(super) struct MaterializedLibraryAsset {
     /// The file, with the version of its edits the asset shows.
     pub(super) photo: PhotoFile,
     pub(super) display_name: String,
-    cleanup: bool,
+    /// The file is a copy, deleted with its sidecar when this drops.
+    temporary: bool,
 }
 
-impl MaterializedLibraryAsset {
-    pub(super) fn cleanup(&self) {
-        if !self.cleanup {
+impl Drop for MaterializedLibraryAsset {
+    fn drop(&mut self) {
+        if !self.temporary {
             return;
         }
         let _ = fs::remove_file(self.photo.path());
@@ -140,16 +141,21 @@ pub(super) fn materialize_library_asset(
         SidecarTarget::Desktop(photo) => Ok(MaterializedLibraryAsset {
             photo: photo.clone(),
             display_name: asset.display_name.clone(),
-            cleanup: false,
+            temporary: false,
         }),
         SidecarTarget::Android(source) => {
             let raw_path =
                 platform.materialize_library_document(&source.raw_uri, &source.display_name)?;
-            // The copy on disk holds this version's edits as its own.
-            let photo = PhotoFile::original(raw_path);
+            // Deletes the copies also when staging the sidecar fails.
+            let materialized = MaterializedLibraryAsset {
+                // The copy on disk holds this version's edits as its own.
+                photo: PhotoFile::original(raw_path),
+                display_name: asset.display_name.clone(),
+                temporary: true,
+            };
             let sidecar = platform.materialize_raw_sidecar(source)?;
             if let Some(sidecar) = sidecar {
-                let destination = crate::sidecar::sidecar_path_for_raw(&photo);
+                let destination = crate::sidecar::sidecar_path_for_raw(&materialized.photo);
                 let copy_result = fs::copy(&sidecar, &destination)
                     .map(|_| ())
                     .map_err(|error| {
@@ -159,16 +165,9 @@ pub(super) fn materialize_library_asset(
                         )
                     });
                 let _ = fs::remove_file(sidecar);
-                if let Err(error) = copy_result {
-                    let _ = fs::remove_file(photo.path());
-                    return Err(error);
-                }
+                copy_result?;
             }
-            Ok(MaterializedLibraryAsset {
-                photo,
-                display_name: asset.display_name.clone(),
-                cleanup: true,
-            })
+            Ok(materialized)
         }
     }
 }

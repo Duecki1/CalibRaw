@@ -80,18 +80,16 @@ fn copy_asset_to_destination(
     platform: &dyn Platform,
 ) -> Result<ImportedLibraryAsset, String> {
     let materialized = materialize_library_asset(asset, platform)?;
-    let result =
-        import_materialized_library_asset(&materialized, destination, all_versions, platform)
-            .and_then(|imported| {
-                if let Err(error) = preserve_imported_thumbnail(asset, &imported, platform) {
-                    rollback_imported_library_asset(imported, platform);
-                    Err(error)
-                } else {
-                    Ok(imported)
-                }
-            });
-    materialized.cleanup();
-    result
+    import_materialized_library_asset(&materialized, destination, all_versions, platform).and_then(
+        |imported| {
+            if let Err(error) = preserve_imported_thumbnail(asset, &imported, platform) {
+                rollback_imported_library_asset(imported, platform);
+                Err(error)
+            } else {
+                Ok(imported)
+            }
+        },
+    )
 }
 
 /// Copied photos become new photos, each with the edits it was copied with.

@@ -1133,7 +1133,8 @@ Paths below refer to `crates/calibraw-core/src/pipeline/` unless stated.
 | `hdr.rs` | If every covered exposure-normalised value equals v, the primary sum is Wv and fallback mean v. The quotient (Wv+εv)/(W+ε) returns v even at W = 0 for positive ε and valid fallback. No moving-scene deghosting conclusion follows. |
 | `focus_stack.rs` | For identical aligned, fully covered inputs every choice of detail gives the same residual I − expand(reduce I). The common base plus residuals reconstructs the signal in pyramid coordinates before final range handling, up to rounding. Focus breathing and moving edges require separate inputs. |
 
-Two fresh cylindrical merges through `calibraw-panorama` verified all
+Two fresh cylindrical merges through `calibraw-panorama` (now
+`calibraw-merge --kind panorama`) verified all
 three pairs in each triplet. Both TIFFs had ICC profiles.
 
 | Input under `TestFiles/panorama/` | Correspondences | Median alignment residual | TIFF |

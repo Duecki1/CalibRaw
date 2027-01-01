@@ -101,7 +101,7 @@ pub(crate) const PROGRESS_TIPS: [ProgressTip; 23] = [
         "Turn on Carousel in Export to split a photo into 2 to 6 slides for a swipeable post, one file per slide.",
     )),
     did_you_know(TipText::Any(
-        "Select two or more photos in the Library to merge them into an HDR, a focus stack or a panorama.",
+        "Select two or more photos in the Library to merge them into an HDR, a panorama, star trails and more.",
     )),
     did_you_know(TipText::Any(
         "Glow in Effects makes highlights bloom, or gives bright edges the red halo of film with its Halation style.",

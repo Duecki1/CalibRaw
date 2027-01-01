@@ -777,7 +777,7 @@ pub(crate) trait Platform: Send + Sync {
     fn create_library_folder(&self, _parent_path: &str, _name: &str) -> Result<String, String> {
         Err(unavailable("the media library"))
     }
-    /// Copies a library photo to a readable local file.
+    /// Copies a library photo to a readable local file, which the caller deletes.
     fn materialize_library_document(
         &self,
         _raw_uri: &str,

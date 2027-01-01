@@ -10,6 +10,7 @@ Checked items are done. Order within a section is not a priority.
 - [X]  Auto level
 - [X]  HDR merge (clipping highlights, error correction, phone support)
 - [X]  Focus stacking
+- [X]  Long exposure, star trails and burst denoise merges
 - [X]  Clone and heal fixes
 - [X]  Light rays: no steps in sky when source is off-screen
 - [X]  Temp and tint slider fixes

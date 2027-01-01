@@ -1,5 +1,5 @@
-//! Work that runs while the app stays usable: exports, Edit Replays, HDR
-//! merges and focus stacks. Views follow them through the toolbar indicator
+//! Work that runs while the app stays usable: exports, Edit Replays and the
+//! Library's merges. Views follow them through the toolbar indicator
 //! or, where the platform runs long tasks in a service, through a blocking
 //! progress dialog; results arrive as a status notice or, for failures, the
 //! shared error dialog.
@@ -101,7 +101,7 @@ impl CalibRawApp {
                     ("kind", &kind.title() as &dyn std::fmt::Display),
                     ("name", &saved.name),
                 ];
-                let message = match (saved.lens_uncorrected, saved.reduced) {
+                let mut message = match (saved.lens_uncorrected, saved.reduced) {
                     (true, true) => tr_fmt(
                         "{kind} saved at reduced size and without lens correction, as no lens profile matches: {name}",
                         &arguments,
@@ -116,6 +116,13 @@ impl CalibRawApp {
                     ),
                     (false, false) => tr_fmt("{kind} saved: {name}", &arguments),
                 };
+                if saved.left_out > 0 {
+                    message.push_str(" · ");
+                    message.push_str(&tr_fmt(
+                        "Photos left out because they could not be aligned: {count}",
+                        &[("count", &saved.left_out)],
+                    ));
+                }
                 self.library.set_status(message.clone());
                 self.announce(message);
                 if saved.open {

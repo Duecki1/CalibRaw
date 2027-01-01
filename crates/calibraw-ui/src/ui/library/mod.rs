@@ -1153,7 +1153,8 @@ pub(crate) struct LibraryState {
     asset_transfer_receiver: Option<mpsc::Receiver<AssetTransferCompletion>>,
     merge: Option<merge::MergeTask>,
     merge_dialog: Option<merge::MergeDialog>,
-    merge_choices: merge::MergeChoices,
+    /// By merge, the choices last confirmed or left in its dialog.
+    merge_choices: HashMap<MergeKind, merge::MergeChoices>,
     raw_import_receiver: Option<mpsc::Receiver<RawImportResult>>,
     folder_operation_receiver: Option<mpsc::Receiver<LibraryFolderOperationCompletion>>,
     folder_clipboard: Option<LibraryFolderClipboard>,

@@ -262,7 +262,10 @@ fn show_update_checks(ui: &mut egui::Ui) {
 fn show_notifications(ui: &mut egui::Ui) {
     let tasks = [
         (bold::EXPORT, tr("Exports and Edit Replays")),
-        (bold::STACK, tr("HDR merges, panoramas and focus stacks")),
+        (
+            bold::STACK,
+            tr("Merges such as HDR, panoramas and star trails"),
+        ),
         (
             bold::SPARKLE,
             tr("AI masks, AI denoise, Remove and AI model downloads"),

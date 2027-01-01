@@ -135,6 +135,9 @@ Where more than one graphics API works, such as Direct3D 12 and Vulkan on Window
 - **Chromatic Aberration Removal:** Works with any lens, profiled or not. Measures how far red and blue sit from green across the frame and moves them back into place, then removes the purple, blue and green fringes that remain along high-contrast edges.
 - **HDR Merge:** Combine multiple bracketed RAW exposures into one extended-range image.
 - **Focus Stacking:** Combine RAW frames focused at different distances into one image that is sharp throughout.
+- **Long Exposure:** Merge a sequence shot from a tripod into one long exposure that smooths what moves or keeps the light trails.
+- **Star Trails:** Merge photos of the night sky into star trails, leaving out most of the noise and hot pixels such stacks collect.
+- **Burst Denoise:** Align a burst of equal RAW exposures and average out its noise. Where something moved, one photo is kept.
 
 ### Masking & AI
 - **Masks:** Brush, Linear Gradient, Radial Gradient, and Shape masks with independent curves and adjustments.

@@ -206,7 +206,7 @@ impl LibraryState {
             asset_transfer_receiver: None,
             merge: None,
             merge_dialog: None,
-            merge_choices: merge::MergeChoices::default(),
+            merge_choices: HashMap::new(),
             raw_import_receiver: None,
             folder_operation_receiver: None,
             folder_clipboard: None,
@@ -300,6 +300,10 @@ impl LibraryState {
             || self.adjustment_paste_dialog.take().is_some()
             || self.select_by_list.take().is_some()
             || self.batch_edit_dialog.take().is_some()
+            || self
+                .merge_dialog
+                .take_if(|dialog| !dialog.awaits_consent())
+                .is_some()
     }
 
     pub(crate) fn transient_dialog_open(&self) -> bool {
