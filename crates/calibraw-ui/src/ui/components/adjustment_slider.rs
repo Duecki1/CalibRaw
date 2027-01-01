@@ -37,7 +37,17 @@ pub(crate) enum SliderGradient {
 /// default), never to the value the widget was first shown with.
 #[must_use = "call `show` to render the slider"]
 pub(crate) struct AdjustmentSlider<'a, Num> {
-    slider: Slider<'a, Num>,
+    label: &'a str,
+    value: &'a mut Num,
+    range: RangeInclusive<Num>,
+    id_salt: Option<&'a str>,
+    decimals: usize,
+    step: f64,
+    reset_value: Option<Num>,
+    gradient: Option<SliderGradient>,
+    scale: Option<SliderScale>,
+    accent: Option<egui::Color32>,
+    suffix: Option<&'a str>,
 }
 
 impl<'a, Num> AdjustmentSlider<'a, Num>
@@ -46,79 +56,232 @@ where
 {
     pub(crate) fn new(label: &'a str, value: &'a mut Num, range: RangeInclusive<Num>) -> Self {
         Self {
-            slider: Slider::new(label, value, range),
+            label,
+            value,
+            range,
+            id_salt: None,
+            decimals: 0,
+            step: 1.0,
+            reset_value: None,
+            gradient: None,
+            scale: None,
+            accent: None,
+            suffix: None,
         }
     }
 
     /// Keeps a parameter's widget state when its displayed name changes.
-    pub(crate) fn id_salt(self, salt: &'a str) -> Self {
-        Self {
-            slider: self.slider.id_salt(salt),
-        }
+    pub(crate) fn id_salt(mut self, salt: &'a str) -> Self {
+        self.id_salt = Some(salt);
+        self
     }
 
     /// Decimal places shown and stored.
-    pub(crate) fn decimals(self, decimals: usize) -> Self {
-        Self {
-            slider: self.slider.decimals(decimals),
-        }
+    pub(crate) fn decimals(mut self, decimals: usize) -> Self {
+        self.decimals = decimals;
+        self
     }
 
     /// Value change per arrow-key press or dragged point in the value field.
-    pub(crate) fn step(self, step: f64) -> Self {
-        Self {
-            slider: self.slider.step(step),
-        }
+    pub(crate) fn step(mut self, step: f64) -> Self {
+        self.step = step;
+        self
     }
 
     /// The value a double-click restores. The slider limits it to its range,
     /// so a default outside it, such as one that stands for automatic, needs
     /// the value the slider shows for it instead.
-    pub(crate) fn reset_to(self, reset_value: Num) -> Self {
-        Self {
-            slider: self.slider.reset_to(reset_value),
-        }
+    pub(crate) fn reset_to(mut self, reset_value: Num) -> Self {
+        self.reset_value = Some(reset_value);
+        self
     }
 
-    pub(crate) fn gradient(self, gradient: SliderGradient) -> Self {
-        Self {
-            slider: self
-                .slider
-                .gradient(move |fraction| gradient_color_at(gradient, fraction)),
-        }
+    pub(crate) fn gradient(mut self, gradient: SliderGradient) -> Self {
+        self.gradient = Some(gradient);
+        self
     }
 
     /// Where values sit along the track; linear by default.
-    pub(crate) fn scale(self, scale: SliderScale) -> Self {
-        Self {
-            slider: self.slider.scale(scale),
-        }
+    pub(crate) fn scale(mut self, scale: SliderScale) -> Self {
+        self.scale = Some(scale);
+        self
     }
 
-    pub(crate) fn accent(self, accent: egui::Color32) -> Self {
-        Self {
-            slider: self.slider.accent(accent),
-        }
+    pub(crate) fn accent(mut self, accent: egui::Color32) -> Self {
+        self.accent = Some(accent);
+        self
     }
 
     /// A unit after the value where the number alone is unclear: "°", " %"
     /// or " K". The stored value does not change.
-    pub(crate) fn suffix(self, suffix: &'a str) -> Self {
-        Self {
-            slider: self.slider.suffix(suffix),
+    pub(crate) fn suffix(mut self, suffix: &'a str) -> Self {
+        self.suffix = Some(suffix);
+        self
+    }
+
+    fn slider<'b>(&'b mut self) -> Slider<'b, Num> {
+        let mut slider = Slider::new(self.label, &mut *self.value, self.range.clone());
+        if let Some(id_salt) = self.id_salt {
+            slider = slider.id_salt(id_salt);
+        }
+        slider = slider.decimals(self.decimals).step(self.step);
+        if let Some(reset_value) = self.reset_value {
+            slider = slider.reset_to(reset_value);
+        }
+        if let Some(gradient) = self.gradient {
+            slider = slider.gradient(move |fraction| gradient_color_at(gradient, fraction));
+        }
+        if let Some(scale) = self.scale {
+            slider = slider.scale(scale);
+        }
+        if let Some(accent) = self.accent {
+            slider = slider.accent(accent);
+        }
+        if let Some(suffix) = self.suffix {
+            slider = slider.suffix(suffix);
+        }
+        slider
+    }
+
+    /// Steps the focused track with ↑ and ↓ even when the keyboard focused
+    /// it. Moduwu only takes those keys after a pointer click or drag; a
+    /// focused CalibRaw adjustment slider takes every arrow and keeps the
+    /// focus, as the other keys of the slider do.
+    ///
+    /// `focused_was_shown` says the focused widget was already drawn earlier
+    /// this pass, so it cannot be this slider's track: another slider or an
+    /// overlay can overlap this row, and must keep its keys.
+    fn take_vertical_arrows(
+        &mut self,
+        ui: &Ui,
+        top_left: egui::Pos2,
+        width: f32,
+        full_row: bool,
+        focused_was_shown: bool,
+    ) -> bool {
+        if focused_was_shown || !ui.is_enabled() {
+            return false;
+        }
+        let Some(focused) = ui.ctx().memory(|memory| memory.focused()) else {
+            return false;
+        };
+        let Some(widget) = ui
+            .ctx()
+            .viewport(|viewport| viewport.this_pass.widgets.get(focused).copied())
+        else {
+            return false;
+        };
+        if widget.layer_id != ui.layer_id()
+            || !self.contains_track(ui, top_left, width, full_row, widget.rect)
+        {
+            return false;
+        }
+        let steps = ui.input_mut(|input| {
+            let up = input.count_and_consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) as i64;
+            let down =
+                input.count_and_consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) as i64;
+            up - down
+        });
+        if steps == 0 {
+            return false;
+        }
+        ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+        let start = self.range.start().to_f64();
+        let end = self.range.end().to_f64();
+        let (min, max) = (start.min(end), start.max(end));
+        let raw = (self.value.to_f64() + steps as f64 * self.step).clamp(min, max);
+        let scale = 10_f64.powi(self.decimals.min(12) as i32);
+        let next = Num::from_f64((raw * scale).round() / scale);
+        if next == *self.value {
+            false
+        } else {
+            *self.value = next;
+            true
+        }
+    }
+
+    /// Whether the focused widget was already drawn this pass, before this
+    /// slider renders. The focus is then some other control, even if its last
+    /// rect lies inside this slider's row.
+    fn focused_was_shown(ui: &Ui) -> bool {
+        ui.ctx()
+            .memory(|memory| memory.focused())
+            .is_some_and(|id| {
+                ui.ctx()
+                    .viewport(|viewport| viewport.this_pass.widgets.contains(id))
+            })
+    }
+
+    /// Whether `rect` is the track of this slider, at `top_left` with
+    /// `width`, in the full row or only a track. The value field shares a
+    /// full row but is not the track.
+    fn contains_track(
+        &self,
+        ui: &Ui,
+        top_left: egui::Pos2,
+        width: f32,
+        full_row: bool,
+        rect: egui::Rect,
+    ) -> bool {
+        let metrics = moduwu_design::Metrics::of(ui.ctx());
+        let compact = metrics.phone_layout || metrics.density.is_compact();
+        let sizes = moduwu_design::SliderMetrics::of(ui.ctx());
+        let right = top_left.x + width;
+        if !full_row {
+            let height = if compact {
+                sizes.one_line_height
+            } else {
+                sizes.track_row_height
+            };
+            return rect.center().y >= top_left.y - 0.5
+                && rect.center().y <= top_left.y + height + 0.5
+                && rect.left() >= top_left.x - 0.5
+                && rect.right() <= right + 0.5;
+        }
+        if compact {
+            let row_bottom = top_left.y + sizes.one_line_height;
+            rect.center().y >= top_left.y - 0.5
+                && rect.center().y <= row_bottom + 0.5
+                && rect.center().x >= top_left.x - 0.5
+                && rect.right() <= right - sizes.value_field_width + 0.5
+        } else {
+            let track_top = top_left.y + sizes.header_height + sizes.control_gap;
+            let track_bottom = track_top + sizes.track_row_height;
+            rect.center().y >= track_top - 0.5
+                && rect.center().y <= track_bottom + 0.5
+                && rect.left() >= top_left.x - 0.5
+                && rect.right() <= right + 0.5
         }
     }
 
     /// Renders the full labelled row and returns whether the value changed.
-    pub(crate) fn show(self, ui: &mut Ui) -> bool {
-        let changed = self.slider.show(ui);
+    pub(crate) fn show(mut self, ui: &mut Ui) -> bool {
+        let top_left = ui.next_widget_position();
+        let width = ui.available_width().max(1.0);
+        let focused_was_shown = Self::focused_was_shown(ui);
+        let changed = self.slider().show(ui);
+        let arrow_changed = self.take_vertical_arrows(ui, top_left, width, true, focused_was_shown);
+        if arrow_changed {
+            // The track has already painted this pass's value; show the new
+            // one next pass.
+            ui.ctx().request_repaint();
+        }
         crate::ui::sheet_reveal::slider_shown(ui, ui.min_rect().bottom());
-        changed
+        arrow_changed || changed
     }
 
     /// Renders only the track at `width`.
-    pub(crate) fn show_inline(self, ui: &mut Ui, width: f32) -> moduwu_design::SliderResponse {
-        self.slider.show_track(ui, width)
+    pub(crate) fn show_inline(mut self, ui: &mut Ui, width: f32) -> moduwu_design::SliderResponse {
+        let top_left = ui.next_widget_position();
+        let focused_was_shown = Self::focused_was_shown(ui);
+        let mut response = self.slider().show_track(ui, width);
+        let arrow_changed =
+            self.take_vertical_arrows(ui, top_left, width, false, focused_was_shown);
+        if arrow_changed {
+            ui.ctx().request_repaint();
+        }
+        response.changed |= arrow_changed;
+        response
     }
 }
 
@@ -353,4 +516,116 @@ fn rgb_to_hsv(color: egui::Color32) -> (f32, f32, f32) {
         delta / max
     };
     (hue, saturation, max)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::keyboard_focus::{self, FocusRegion};
+    use eframe::egui::{pos2, vec2, Event, Key, Modifiers, RawInput, Rect};
+
+    fn key(key: Key, pressed: bool) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn focused_adjustment_slider_steps_with_all_arrows_and_keeps_focus() {
+        let ctx = egui::Context::default();
+        let mut value = 0.0_f32;
+        let mut time = 0.0;
+        let mut frame = |events: Vec<Event>| {
+            time += 0.05;
+            ctx.run_ui(
+                RawInput {
+                    time: Some(time),
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(320.0, 400.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    keyboard_focus::begin_frame(ui.ctx());
+                    let above = ui.interact(
+                        Rect::from_min_size(pos2(0.0, 0.0), vec2(320.0, 30.0)),
+                        egui::Id::new("above-slider-test"),
+                        egui::Sense::click(),
+                    );
+                    above.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Above")
+                    });
+                    keyboard_focus::region(
+                        ui.ctx(),
+                        FocusRegion::Panel,
+                        Rect::from_min_size(pos2(0.0, 0.0), vec2(320.0, 400.0)),
+                    );
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(Rect::from_min_size(pos2(0.0, 80.0), vec2(300.0, 160.0))),
+                        |ui| {
+                            AdjustmentSlider::new("Exposure", &mut value, -5.0..=5.0)
+                                .step(0.05)
+                                .decimals(2)
+                                .show(ui);
+                        },
+                    );
+                    let below = ui.interact(
+                        Rect::from_min_size(pos2(0.0, 280.0), vec2(320.0, 30.0)),
+                        egui::Id::new("below-slider-test"),
+                        egui::Sense::click(),
+                    );
+                    below.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Below")
+                    });
+                    keyboard_focus::end_frame(ui.ctx());
+                },
+            )
+            .drop_without_applying_deltas();
+            (ctx.memory(|memory| memory.focused()), value)
+        };
+
+        frame(vec![]);
+        // Keyboard navigation: the first ↓ focuses the button above the
+        // slider, and the second moves the focus down onto the slider track.
+        for _ in 0..2 {
+            frame(vec![key(Key::ArrowDown, true)]);
+            frame(vec![key(Key::ArrowDown, false)]);
+        }
+        let (focus, current) = frame(vec![]);
+        let track = focus.expect("the slider track has the focus");
+        assert!((current - 0.0).abs() < 0.001);
+
+        let cases = [
+            (Key::ArrowUp, 0.05_f32, 3),
+            (Key::ArrowDown, -0.05, 2),
+            (Key::ArrowRight, 0.05, 3),
+            (Key::ArrowLeft, -0.05, 2),
+        ];
+        let mut expected = 0.0_f32;
+        for (arrow, delta, repeat) in cases {
+            for _ in 0..repeat {
+                expected = ((expected + delta) * 100.0).round() / 100.0;
+                let (focus, current) = frame(vec![key(arrow, true)]);
+                assert_eq!(focus, Some(track), "{arrow:?} press keeps the slider focus");
+                assert!(
+                    (current - expected).abs() < 0.001,
+                    "{arrow:?} press changed value to {current}, expected {expected}"
+                );
+                let (focus, current) = frame(vec![key(arrow, false)]);
+                assert_eq!(
+                    focus,
+                    Some(track),
+                    "{arrow:?} release keeps the slider focus"
+                );
+                assert!(
+                    (current - expected).abs() < 0.001,
+                    "{arrow:?} release changed value to {current}, expected {expected}"
+                );
+            }
+        }
+    }
 }
