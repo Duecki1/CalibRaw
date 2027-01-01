@@ -5,18 +5,27 @@
 //!
 //! Runs on CPU (`~52 ms` warm, `~216 ms` cold session load at `256 × 256`) on
 //! an as-shot linear sRGB grid sampled directly from the loaded RAW, then
-//! applies a scale-free SNR gate and James-Stein empirical Bayes shrinkage to
-//! choose between:
+//! chooses between:
 //! - `AlreadyBalanced` / `Uncertain`: leave the photo untouched;
 //! - `Global`: set Temperature and Tint;
 //! - `Mixed`: set Temperature and Tint plus a smooth `32 × 32` local colour
 //!   residual map.
+//!
+//! The network estimates the light that makes grey exactly grey. Removing all
+//! of it overshoots what looks right: open shade turns olive. Temperature,
+//! Tint towards green and every place of the local map therefore move only part
+//! of the way, and corrections fade in with the cast's size relative to the
+//! model's uncertainty instead of switching on at a threshold. Only the guards
+//! for dark, uniform and coloured-light frames are all or nothing.
 //!
 //! Primary references:
 //! - Finlayson & Zakizadeh (2014), "Reproduction angular error: An improved
 //!   performance metric for illuminant estimation", BMVC 2014.
 //! - James & Stein (1961), "Estimation with quadratic loss", Proc. Fourth
 //!   Berkeley Symp. (empirical Bayes shrinkage `s² / (s² + c·σ²)`).
+//! - Baranchik (1964), "Multiple regression and estimation of the mean of a
+//!   multivariate normal distribution", Stanford Univ. (positive-part shrinkage
+//!   `max(0, 1 − c·σ²/s²)`).
 //! - ITU-R BT.709 / IEC 61966-2-1 linear sRGB luminance `(0.2126, 0.7152, 0.0722)`.
 
 use crate::jobs::{spawn_job, AiDownloads, AiJobEvent, JobKind};
@@ -40,29 +49,46 @@ pub const MODEL_LICENSE: &str = "GPL-3.0-or-later";
 const INPUT_EDGE: u32 = AiModel::AutoWhiteBalance.spec().input.edge();
 const MAP_GRID_EDGE: u32 = LOCAL_WHITE_BALANCE_MAX_EDGE;
 
-/// Empirical calibration factor on the model's raw predicted `sigma`.
-/// Kept at `1.9` for v5: Stage-2 `head_sigma` was calibrated against this
-/// factor on held-out Open Images V7 + Cube++ + MIT Multi-Illumination
-/// validation (raw sigma matches actual angular error: 1.53° vs 1.52° on
-/// strict neutral, 2.04° vs 2.10° on Cube++ neutral, 3.72° vs 3.86° on bad
-/// WB; with `1.9`, policy achieves 0.32° / 93.5% no-op on strict neutral,
-/// 88.3% mixed recall on MIT real 3D mixed, and 87.7% global recall on bad
-/// WB).
+/// Safety factor on the model's raw predicted `sigma`, which Stage-2 training
+/// calibrated to the actual angular error on held-out Open Images V7 and Cube++
+/// scenes (1.53° vs 1.52° on strict neutral, 2.04° vs 2.10° on Cube++ neutral,
+/// 3.72° vs 3.86° on bad WB).
 const SIGMA_SCALE: f32 = 1.9;
 
-/// Minimum global illuminant shift (linear sRGB degrees) worth applying.
-const NOOP_ANGLE_DEG: f32 = 2.6;
-/// Scale-free SNR threshold for global white balance (`shift / mean_sigma`).
-const MIN_GLOBAL_SNR: f32 = 0.95;
+/// Cast (linear sRGB degrees) up to which a certain model leaves the photo
+/// alone.
+const MIN_CAST_DEG: f32 = 2.0;
+/// Corrections weaker than this (linear sRGB degrees) are not applied: nobody
+/// would see them.
+const MIN_APPLIED_DEG: f32 = 0.5;
+/// Largest calibrated sigma (linear sRGB degrees) at which an unchanged photo
+/// counts as balanced instead of undecided, and a cast above any whose
+/// correction stays under `MIN_APPLIED_DEG` at that sigma.
+const BALANCED_MAX_SIGMA_DEG: f32 = 6.0;
+const BALANCED_MAX_CAST_DEG: f32 = 5.0;
+
+/// Share of a trusted cast that is removed, and how much of it (linear sRGB
+/// degrees) may stay before larger casts raise the share: half of a 26° camera
+/// error would leave 13°. Four manual edits by one photographer (casts of
+/// 9-14°) went 38-76 % of the way to the model's neutral temperature.
+const CAST_SHARE: f32 = 0.5;
+const CAST_MAX_LEFT_DEG: f32 = 6.0;
+/// The same for Tint towards green. Tint towards magenta, which removes a green
+/// cast, is only shrunk by uncertainty.
+const GREEN_TINT_SHARE: f32 = 0.25;
+const GREEN_TINT_MAX_LEFT_DEG: f32 = 3.0;
+
 /// Hard uncertainty ceiling (calibrated degrees): when mean predicted sigma
 /// exceeds this (e.g. colored stage/neon LEDs or unrecoverable scenes), always
 /// abstain regardless of predicted shift magnitude.
 const MAX_SIGMA_CEILING_DEG: f32 = 13.5;
-/// Spatial spread threshold (90th percentile residual, linear sRGB degrees)
-/// required to activate a local mixed-light map.
+/// Spatial spread (90th percentile residual) at which a local mixed-light map
+/// is half applied: the larger of this many linear sRGB degrees and
+/// `MIXED_SNR * mean_sigma`.
 const MIXED_P90_DEG: f32 = 4.5;
-/// Scale-free SNR threshold for mixed lighting (`mixed_p90 / mean_sigma`).
 const MIXED_SNR: f32 = 0.70;
+/// The map fades in over this range of spread relative to that threshold.
+const MIXED_FADE: [f32; 2] = [0.8, 1.2];
 /// James-Stein shrinkage constants `c` in `s^2 / (s^2 + c * sigma^2)`.
 const GLOBAL_JS_C: f32 = 0.25;
 const LOCAL_JS_C: f32 = 0.35;
@@ -95,11 +121,12 @@ pub enum AutoWbProgress {
 /// Decision reached by Auto white balance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AutoWbMode {
-    /// As-shot white balance is already well balanced.
+    /// The model is fairly certain that the as-shot white balance is right.
     AlreadyBalanced,
-    /// Model uncertainty or low chromatic cues prevented a confident estimate.
+    /// Model uncertainty or low chromatic cues prevented a confident estimate,
+    /// or only a correction too weak to see was left.
     Uncertain,
-    /// Single dominant illuminant: set Temperature and Tint.
+    /// Single dominant illuminant: move Temperature and Tint towards it.
     Global,
     /// Multiple illuminants: set Temperature, Tint and a local colour map.
     Mixed,
@@ -457,35 +484,42 @@ fn decide_and_build(
         };
     }
 
-    let is_mixed = mixed_p90 >= MIXED_P90_DEG && mixed_p90 >= MIXED_SNR * mean_sigma;
+    let confidence = cast_confidence(global_shift_deg, mean_sigma);
+    let white_balance =
+        partial_global_white_balance(raw, [global_u, global_v], confidence, mean_sigma);
 
-    if is_mixed {
-        let g_shrink = js_shrink(global_shift_deg, mean_sigma, GLOBAL_JS_C);
-        let g_applied = [global_u * g_shrink, global_v * g_shrink];
-        let white_balance = if uv_to_repro_deg(g_applied[0], g_applied[1]) >= 0.5 {
-            shrunk_global_white_balance(raw, [global_u, global_v], g_shrink, mean_sigma)
-                .unwrap_or(WhiteBalance::AsShot)
-        } else {
-            WhiteBalance::AsShot
-        };
-
+    let mixed_share = mixed_light_share(mixed_p90, mean_sigma);
+    if mixed_share > 0.0 {
+        // Each place goes part of the way to its own light. A full-strength map
+        // on top of a partial global correction would push places whose light
+        // differs from the average past neutral.
+        let trusted_global = [global_u * confidence, global_v * confidence];
+        let partial_global = partial_cast(trusted_global);
         let mut shrunk_resid = Vec::with_capacity(n);
         for i in 0..n {
             let sig = (pred_sigma[i] * SIGMA_SCALE).max(0.25);
-            let shrink = js_shrink(resid_deg[i], sig, LOCAL_JS_C);
+            let shrink = mixed_share * js_shrink(resid_deg[i], sig, LOCAL_JS_C);
+            let partial = partial_cast([
+                trusted_global[0] + (u_plane[i] - global_u) * shrink,
+                trusted_global[1] + (v_plane[i] - global_v) * shrink,
+            ]);
             shrunk_resid.push([
-                (u_plane[i] - global_u) * shrink,
-                (v_plane[i] - global_v) * shrink,
+                partial[0] - partial_global[0],
+                partial[1] - partial_global[1],
             ]);
         }
         let local_map = downsample_residual_grid(&shrunk_resid, width, height, MAP_GRID_EDGE)
-            .filter(|map| !map.is_neutral())
+            .filter(|map| {
+                map.uv()
+                    .iter()
+                    .any(|&[u, v]| uv_to_repro_deg(u, v) >= MIN_APPLIED_DEG)
+            })
             .map(Arc::new);
 
         if local_map.is_some() {
             return AutoWbResult {
                 mode: AutoWbMode::Mixed,
-                white_balance: Some(white_balance),
+                white_balance: Some(white_balance.unwrap_or(WhiteBalance::AsShot)),
                 local_map,
                 global_shift_deg,
                 mean_sigma_deg: mean_sigma,
@@ -494,33 +528,10 @@ fn decide_and_build(
         }
     }
 
-    let global_snr = global_shift_deg / mean_sigma.max(0.25);
-    if global_shift_deg < NOOP_ANGLE_DEG {
-        return AutoWbResult {
-            mode: AutoWbMode::AlreadyBalanced,
-            white_balance: None,
-            local_map: None,
-            global_shift_deg,
-            mean_sigma_deg: mean_sigma,
-            mixed_p90_deg: mixed_p90,
-        };
-    }
-    if global_snr < MIN_GLOBAL_SNR {
-        return AutoWbResult {
-            mode: AutoWbMode::Uncertain,
-            white_balance: None,
-            local_map: None,
-            global_shift_deg,
-            mean_sigma_deg: mean_sigma,
-            mixed_p90_deg: mixed_p90,
-        };
-    }
-
-    let g_shrink = js_shrink(global_shift_deg, mean_sigma, GLOBAL_JS_C);
-    let white_balance =
-        shrunk_global_white_balance(raw, [global_u, global_v], g_shrink, mean_sigma);
     let mode = if white_balance.is_some() {
         AutoWbMode::Global
+    } else if global_shift_deg < BALANCED_MAX_CAST_DEG && mean_sigma <= BALANCED_MAX_SIGMA_DEG {
+        AutoWbMode::AlreadyBalanced
     } else {
         AutoWbMode::Uncertain
     };
@@ -540,59 +551,86 @@ fn js_shrink(signal_deg: f32, sigma_deg: f32, c: f32) -> f32 {
     s2 / (s2 + c * sigma_deg * sigma_deg + 1e-6)
 }
 
-/// Converts the raw global illuminant prediction `raw_uv` to a camera
-/// [`WhiteBalance`], applying James-Stein shrinkage both radially (`g_shrink`)
-/// and conservatively along the perpendicular tint axis.
-///
-/// A large temperature shift (e.g. 10° in blue shade) produces a high radial
-/// shrinkage factor, which would otherwise drag along a small sub-sigma tint
-/// component (`1–2° < sigma`) at near-full strength and introduce a spurious
-/// green cast. Measuring the exact reproduction angle of the unshrunk tint
-/// shift at `target_k` and damping it against the full 2D `mean_sigma`
-/// (`GLOBAL_JS_C * mean_sigma^2`, ~2x more conservative than isotropic 1D
-/// variance) suppresses noisy tint drifts and avoids chord-curvature tint bias
-/// on large warm/cool shifts, while preserving strong fluorescent green or
-/// magenta casts.
-fn shrunk_global_white_balance(
-    raw: &LoadedRaw,
-    raw_uv: [f32; 2],
-    g_shrink: f32,
-    mean_sigma: f32,
-) -> Option<WhiteBalance> {
-    let g_applied = [raw_uv[0] * g_shrink, raw_uv[1] * g_shrink];
-    let wb = raw.white_balance_from_as_shot_srgb_illuminant(g_applied)?;
-    let WhiteBalance::Custom {
-        kelvin: target_k,
-        tint: shrunk_t,
-        ..
-    } = wb
-    else {
-        return Some(wb);
-    };
-    let Some((_, base_t)) = raw.as_shot_white_balance() else {
-        return Some(wb);
-    };
-    let raw_t = match raw.white_balance_from_as_shot_srgb_illuminant(raw_uv) {
-        Some(WhiteBalance::Custom { tint, .. }) => tint,
-        _ => base_t + (shrunk_t - base_t) / g_shrink.max(1e-3),
-    };
-    let Some(tint_deg) = tint_shift_repro_deg(raw, target_k, base_t, raw_t) else {
-        return Some(wb);
-    };
-    let t_shrink = js_shrink(tint_deg, mean_sigma, GLOBAL_JS_C);
-    let final_t = base_t + (raw_t - base_t) * t_shrink.min(g_shrink);
-    raw.custom_white_balance(target_k, final_t).or(Some(wb))
+/// How much of a cast of `cast_deg` to trust, from 0 to 1: the positive part
+/// of James-Stein shrinkage, which reaches zero continuously at the cast that
+/// `MIN_CAST_DEG` and the model's own error explain.
+fn cast_confidence(cast_deg: f32, sigma_deg: f32) -> f32 {
+    let explained = MIN_CAST_DEG * MIN_CAST_DEG + GLOBAL_JS_C * sigma_deg * sigma_deg;
+    (1.0 - explained / (cast_deg * cast_deg).max(1e-6)).max(0.0)
 }
 
-/// Exact reproduction angular difference (in degrees, linear sRGB) between
-/// `(kelvin, base_t)` and `(kelvin, target_t)` under `raw`'s camera model.
-fn tint_shift_repro_deg(raw: &LoadedRaw, kelvin: f32, base_t: f32, target_t: f32) -> Option<f32> {
-    let base_offsets = raw.white_balance_offsets_from_temperature_tint(kelvin, base_t)?;
-    let target_offsets = raw.white_balance_offsets_from_temperature_tint(kelvin, target_t)?;
-    let (wb_base, cam_to_working, _) =
-        raw.adjusted_white_balance_and_camera_transform(base_offsets.0, base_offsets.1);
-    let (wb_target, _, _) =
-        raw.adjusted_white_balance_and_camera_transform(target_offsets.0, target_offsets.1);
+/// Share of a cast of `cast_deg` to remove: `share`, or more where that would
+/// leave over `max_left_deg`.
+fn removed_share(cast_deg: f32, share: f32, max_left_deg: f32) -> f32 {
+    share.max(1.0 - max_left_deg / cast_deg.max(1e-3))
+}
+
+/// The part of the cast `uv` to remove.
+fn partial_cast(uv: [f32; 2]) -> [f32; 2] {
+    let share = removed_share(uv_to_repro_deg(uv[0], uv[1]), CAST_SHARE, CAST_MAX_LEFT_DEG);
+    [uv[0] * share, uv[1] * share]
+}
+
+/// Strength of the local mixed-light map, from 0 to 1.
+fn mixed_light_share(mixed_p90_deg: f32, sigma_deg: f32) -> f32 {
+    let [start, end] = MIXED_FADE;
+    let spread = mixed_p90_deg / MIXED_P90_DEG.max(MIXED_SNR * sigma_deg);
+    ((spread - start) / (end - start)).clamp(0.0, 1.0)
+}
+
+/// The [`WhiteBalance`] that removes the part of the predicted light `uv` worth
+/// removing, or `None` where that would not be visible.
+///
+/// Temperature and Tint move separately, as the offsets the sliders store
+/// (mired, and tint with positive greener), each by its own size. A large
+/// temperature shift makes the whole estimate trustworthy, but not the small
+/// tint shift beside it, so Tint is also shrunk by its own size against
+/// `mean_sigma`.
+fn partial_global_white_balance(
+    raw: &LoadedRaw,
+    uv: [f32; 2],
+    confidence: f32,
+    mean_sigma: f32,
+) -> Option<WhiteBalance> {
+    if confidence <= 0.0 {
+        return None;
+    }
+    let neutral = raw.white_balance_from_as_shot_srgb_illuminant(uv)?;
+    let (neutral_temperature, neutral_tint) = raw.white_balance_offsets(neutral);
+
+    // An angle that cannot be measured counts as small: the least correction.
+    let temperature_deg =
+        offsets_shift_deg(raw, (0.0, 0.0), (neutral_temperature, 0.0)).unwrap_or(0.0);
+    let temperature = neutral_temperature
+        * confidence
+        * removed_share(temperature_deg, CAST_SHARE, CAST_MAX_LEFT_DEG);
+
+    let tint_deg = offsets_shift_deg(
+        raw,
+        (neutral_temperature, 0.0),
+        (neutral_temperature, neutral_tint),
+    )
+    .unwrap_or(0.0);
+    let mut tint = neutral_tint * js_shrink(tint_deg, mean_sigma, GLOBAL_JS_C).min(confidence);
+    if tint > 0.0 {
+        tint *= removed_share(tint_deg, GREEN_TINT_SHARE, GREEN_TINT_MAX_LEFT_DEG);
+    }
+
+    if offsets_shift_deg(raw, (0.0, 0.0), (temperature, tint))
+        .is_some_and(|applied_deg| applied_deg < MIN_APPLIED_DEG)
+    {
+        return None;
+    }
+    raw.white_balance_from_offsets((temperature, tint))
+}
+
+/// Reproduction angular difference (degrees, linear sRGB) between the white
+/// balances of two pairs of temperature and tint offsets under `raw`'s camera
+/// model.
+fn offsets_shift_deg(raw: &LoadedRaw, from: (f32, f32), to: (f32, f32)) -> Option<f32> {
+    let (wb_from, cam_to_working, _) =
+        raw.adjusted_white_balance_and_camera_transform(from.0, from.1);
+    let (wb_to, _, _) = raw.adjusted_white_balance_and_camera_transform(to.0, to.1);
     let green = |wb: [f32; 4]| {
         if raw.noise_profile.green2_present {
             0.5 * (wb[1] + wb[3])
@@ -600,16 +638,16 @@ fn tint_shift_repro_deg(raw: &LoadedRaw, kelvin: f32, base_t: f32, target_t: f32
             wb[1]
         }
     };
-    let [rb, gb, bb] = [wb_base[0], green(wb_base), wb_base[2]];
-    let [rt, gt, bt] = [wb_target[0], green(wb_target), wb_target[2]];
-    if [rb, gb, bb, rt, gt, bt]
+    let [rf, gf, bf] = [wb_from[0], green(wb_from), wb_from[2]];
+    let [rt, gt, bt] = [wb_to[0], green(wb_to), wb_to[2]];
+    if [rf, gf, bf, rt, gt, bt]
         .iter()
         .any(|&v| !v.is_finite() || v <= 1e-6)
     {
         return None;
     }
     let m: [[f32; 3]; 3] = cam_to_working.map(|row| [row[0], row[1], row[2]]);
-    let rec2020 = calibraw_core::matrix::transform(m, [rb / rt, gb / gt, bb / bt]);
+    let rec2020 = calibraw_core::matrix::transform(m, [rf / rt, gf / gt, bf / bt]);
     let srgb = calibraw_core::color_math::rec2020_to_linear_srgb(rec2020);
     if srgb.iter().any(|&v| !v.is_finite() || v <= 1e-6) {
         return None;
