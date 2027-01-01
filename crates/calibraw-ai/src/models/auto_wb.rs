@@ -40,10 +40,14 @@ pub const MODEL_LICENSE: &str = "GPL-3.0-or-later";
 const INPUT_EDGE: u32 = AiModel::AutoWhiteBalance.spec().input.edge();
 const MAP_GRID_EDGE: u32 = LOCAL_WHITE_BALANCE_MAX_EDGE;
 
-/// Empirical calibration factor on the model's raw predicted `sigma`
-/// (measured on the v4 held-out RAW + Open Images V7 validation benchmarks:
-/// Spearman r = 0.639, raw sigma averages 2.49° against 3.63° actual error;
-/// 1.9 preserves neutral safety while retaining mixed and global recall).
+/// Empirical calibration factor on the model's raw predicted `sigma`.
+/// Kept at `1.9` for v5: Stage-2 `head_sigma` was calibrated against this
+/// factor on held-out Open Images V7 + Cube++ + MIT Multi-Illumination
+/// validation (raw sigma matches actual angular error: 1.53° vs 1.52° on
+/// strict neutral, 2.04° vs 2.10° on Cube++ neutral, 3.72° vs 3.86° on bad
+/// WB; with `1.9`, policy achieves 0.32° / 93.5% no-op on strict neutral,
+/// 88.3% mixed recall on MIT real 3D mixed, and 87.7% global recall on bad
+/// WB).
 const SIGMA_SCALE: f32 = 1.9;
 
 /// Minimum global illuminant shift (linear sRGB degrees) worth applying.

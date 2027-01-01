@@ -281,7 +281,7 @@ from CalibRaw's GPL license; users must comply with the model terms for their us
 | RAW denoise | [Greycard Fast and Best, Bayer and X-Trans](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/d602d7c85d44ec9ac598c9c689b3300fa84243b9/models/greycard) | GPL-3.0-or-later |
 | People selection: finding people | [RF-DETR-Seg Medium ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/rfdetr) | Apache-2.0 |
 | People selection: body parts | [Sapiens2 0.4B body-part segmentation ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/main/models/sapiens2) | [Sapiens2 License](https://github.com/facebookresearch/sapiens2/blob/main/LICENSE.md) |
-| Auto white balance (Neutralize) | [CalibRaw Auto White Balance ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/9b949809c28dc36572e4c63108bcfe3136415d12/models/autowb) | GPL-3.0-or-later |
+| Auto white balance (Neutralize) | [CalibRaw Auto White Balance ONNX](https://huggingface.co/Duecki/CalibRaw-Artifacts/tree/c75e540f84631d9030257f935ad993c45e5d3c9e/models/autowb) | GPL-3.0-or-later |
 
 The CalibRaw Auto White Balance ONNX model is published under GPL-3.0-or-later.
 It adapts Ross Wightman's `timm`
