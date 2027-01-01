@@ -854,6 +854,9 @@ canvases, mask cards, and colour controls in their existing components.
   notify, and Android's permission prompt follows it as setup closes. Someone
   who finished setup before sees it once by itself. Update its list when
   another kind of long task gets a progress dialog.
+  On both pages the accepting button takes Next's place in the footer,
+  rightmost in a centred dialog and right above Back on a bottom sheet, so that
+  tapping on through setup never declines; "Not now" sits beside or above it.
 - Reserve the accent for selection, the primary action and slider fill. Each
   screen has at most one primary button. Use flat sections in panels and
   reserve cards for selectable items and dialogs.

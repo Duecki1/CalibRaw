@@ -332,7 +332,9 @@ fn show_update_check_answers(
 }
 
 /// A footer that answers the page's question in place of Next: `accept`,
-/// "Not now" for `decline`, and Back where there is a page to go back to.
+/// "Not now" for `decline`, and Back where setup has other pages. `accept`
+/// takes Next's place in the footer, so tapping on through setup never
+/// declines.
 fn show_answers(
     ui: &mut egui::Ui,
     position: PagePosition,
@@ -340,10 +342,17 @@ fn show_answers(
     accept: OnboardingAction,
     decline: OnboardingAction,
 ) -> Option<OnboardingAction> {
-    // Footer actions are added primary first.
+    let not_now = |ui: &mut egui::Ui| moduwu_design::secondary_button(ui, tr("Not now")).clicked();
+    // A bottom sheet stacks its actions up from the screen's edge, where Next
+    // sits right above Back: "Not now" goes on top to leave that place to
+    // `accept`. A centred dialog has both rightmost, added first.
+    let stacked = ui.layout().is_vertical();
+    let declined_above = stacked && not_now(ui);
     let accepted = moduwu_design::primary_action_button(ui, accept_label).clicked();
-    let declined = moduwu_design::secondary_button(ui, tr("Not now")).clicked();
-    let back = position.has_previous && moduwu_design::secondary_button(ui, tr("Back")).clicked();
+    let declined = declined_above || (!stacked && not_now(ui));
+    // Disabled on the first page, as in `show_navigation`, to hold its place.
+    let back = position.count > 1
+        && moduwu_design::secondary_button_enabled(ui, position.has_previous, tr("Back")).clicked();
     if accepted {
         Some(accept)
     } else if declined {
