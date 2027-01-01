@@ -29,7 +29,8 @@ const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_FRAME_INTERVAL: Duration = Duration::from_millis(500);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    // A panic during a frame ends the process (`AbortOnPanic`, android_main).
+    // Nothing sees what a panic left behind: one while the app is locked ends
+    // the process before the lock is released (`Session::with_state`).
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -131,10 +132,20 @@ impl Session {
         WindowApp { session }
     }
 
+    /// Locks the state for `work`. If `work` panics, the process ends before
+    /// the other thread can lock it: the app may have stopped halfway through a
+    /// change, which another frame could save.
+    fn with_state<T>(&self, work: impl FnOnce(&mut State) -> T) -> T {
+        let mut state = lock(&self.state);
+        // Declared after `state`, so it drops first, with the lock still held.
+        let _abort_on_panic = AbortOnPanic;
+        work(&mut state)
+    }
+
     /// Stops the background thread and runs `CalibRawApp::on_exit`.
     fn exit(&self) {
         calibraw_ffi::set_in_front_listener(None);
-        let app = lock(&self.state).app.take();
+        let app = self.with_state(|state| state.app.take());
         self.wake.notify();
         if let Some(handle) = lock(&self.thread).take() {
             let _ = handle.join();
@@ -147,7 +158,6 @@ impl Session {
 
     /// The `calibraw-background` thread, which ends with the activity.
     fn run(&self) {
-        let _abort_on_panic = AbortOnPanic;
         loop {
             let seen = self.wake.count();
             match self.advance() {
@@ -159,18 +169,19 @@ impl Session {
     }
 
     fn advance(&self) -> Next {
-        let mut state = lock(&self.state);
-        if state.app.is_none() {
-            return Next::End;
-        }
-        // Read under the lock; see the module's documentation.
-        if calibraw_ffi::in_front() {
-            return Next::Idle;
-        }
-        if self.task_running.load(Ordering::Acquire) {
-            return Next::Frame(self.run_frame(&mut state));
-        }
-        Next::Idle
+        self.with_state(|state| {
+            if state.app.is_none() {
+                return Next::End;
+            }
+            // Read under the lock; see the module's documentation.
+            if calibraw_ffi::in_front() {
+                return Next::Idle;
+            }
+            if self.task_running.load(Ordering::Acquire) {
+                return Next::Frame(self.run_frame(state));
+            }
+            Next::Idle
+        })
     }
 
     /// Runs one frame of the app and draws nothing. Returns when the next is
@@ -202,9 +213,11 @@ impl Session {
             .run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame));
         apply_textures(&mut output.textures_delta, render_state);
         // Drawing a frame would do both: hand over the texture uploads, and
-        // run the callbacks of finished GPU work.
+        // run the callbacks of finished GPU work. If the device was lost, the
+        // next frame recovers (`CalibRawApp::handle_gpu_device_loss`): one
+        // here while the task runs, otherwise the window's first.
         render_state.queue.submit(std::iter::empty());
-        if let Err(error) = render_state.device.poll(wgpu::PollType::Poll) {
+        if let Err(error) = calibraw_gpu::poll_device(&render_state.device, wgpu::PollType::Poll) {
             log::warn!("could not poll the GPU without a window: {error}");
         }
         output
@@ -233,9 +246,12 @@ fn apply_textures(delta: &mut egui::TexturesDelta, render_state: &RenderState) {
     }
 }
 
-/// Ends the process when the thread panics, as android-activity does for the
-/// thread that draws (`abort_on_panic`): the app would neither work nor close.
-struct AbortOnPanic;
+/// Ends the process if it is dropped by a panic, on either thread that runs the
+/// app. android-activity 0.6.1 does not: `rust_glue_entry` in its
+/// `native_activity/glue.rs` catches a panic of `android_main` and finishes the
+/// activity, but the process lives on, where the `calibraw-background` thread
+/// would go on with the app.
+pub(super) struct AbortOnPanic;
 
 impl Drop for AbortOnPanic {
     fn drop(&mut self) {
@@ -257,30 +273,35 @@ impl eframe::App for WindowApp {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        if let Some(app) = lock(&self.session.state).app.as_mut() {
-            app.save(storage);
-        }
+        self.session.with_state(|state| {
+            if let Some(app) = state.app.as_mut() {
+                app.save(storage);
+            }
+        });
     }
 
     // Runs before every frame; waits for any background frame that is still
     // finishing.
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
-        let mut state = lock(&self.session.state);
-        if let Some(time) = input
-            .time
-            .and_then(|time| Duration::try_from_secs_f64(time).ok())
-        {
-            state.time_zero = Instant::now().checked_sub(time).unwrap_or(state.time_zero);
-        }
-        if let Some(app) = state.app.as_mut() {
-            app.raw_input_hook(ctx, input);
-        }
+        self.session.with_state(|state| {
+            if let Some(time) = input
+                .time
+                .and_then(|time| Duration::try_from_secs_f64(time).ok())
+            {
+                state.time_zero = Instant::now().checked_sub(time).unwrap_or(state.time_zero);
+            }
+            if let Some(app) = state.app.as_mut() {
+                app.raw_input_hook(ctx, input);
+            }
+        });
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        if let Some(app) = lock(&self.session.state).app.as_mut() {
-            app.ui(ui, frame);
-        }
+        self.session.with_state(|state| {
+            if let Some(app) = state.app.as_mut() {
+                app.ui(ui, frame);
+            }
+        });
     }
 
     fn on_exit(&mut self) {

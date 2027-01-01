@@ -173,9 +173,10 @@ impl OwnGraphCapture {
             RemoveSceneContext::full_frame(&self.remove, full_raw, &self.exposure),
         );
         // Drop the temporary capture graph and drain device work before
-        // returning so its GPU memory is freed before an AI model loads.
+        // returning so its GPU memory is freed before an AI model loads. The
+        // UI's next frame handles a device lost here.
         drop(gpu);
-        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let _ = calibraw_gpu::poll_device(&self.device, wgpu::PollType::wait_indefinitely());
         captured
     }
 }

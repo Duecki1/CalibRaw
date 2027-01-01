@@ -242,9 +242,8 @@ thread_local! {
 /// Also installs a panic hook that writes the panic to the file and flushes it
 /// before the previous hook runs. A thread that ends after its panic without
 /// ending the app adds a line saying so. Call this on the UI thread, whose
-/// panic always counts as the end of the app: android-activity 0.6.1 catches
-/// it, closes the activity and lets the thread return (`rust_glue_entry` in
-/// its `native_activity/glue.rs`), and the process can live on without a window.
+/// panic always counts as the end of the app: Android's entry point aborts the
+/// process, and elsewhere the program ends with its main thread.
 pub fn persist_to(directory: &Path, previous_exit: Option<ProcessExit>) {
     // Before the return below: on Android a second activity of the process has
     // a UI thread of its own.

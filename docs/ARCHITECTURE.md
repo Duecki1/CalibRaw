@@ -634,11 +634,22 @@ The pinned `vendor/winit` patch exits on Destroy and releases the loop-creation
 guard before `android_main` returns, so NativeActivity's synchronous destruction
 handshake finishes and a replacement Activity can create its own loop.
 
+A panic on the thread that draws or on `calibraw-background` flushes the
+diagnostics and aborts the process (`AbortOnPanic`); android-activity alone would
+close the activity and leave the process running. A panic in a frame of the app
+aborts before the session state is unlocked, so the other thread never goes on
+with an app that stopped halfway. The next start reports the panic.
+
 A lost render device ends the old process after the application runs its exit
 persistence work and flushes diagnostics, without painting or tearing down the
 lost swapchain. On Android the independent `GpuLossRestartActivity` owns the
 notice and its optional restart; the native event thread never waits for a
-dialog, because Java lifecycle callbacks wait for that thread to poll.
+dialog, because Java lifecycle callbacks wait for that thread to poll. While the
+activity is paused and a task runs, the next frame of `calibraw-background` runs
+this recovery; without a task, the first frame after the activity resumes does.
+wgpu's `Device::poll` panics on a lost device, which would abort the process
+before that frame, so the app polls through `calibraw_gpu::poll_device`, which
+returns the loss as an error.
 
 `eframe::App::on_exit` empties the warm AI feature set (models unload once
 their job releases them), stops Discord presence, persists performance settings

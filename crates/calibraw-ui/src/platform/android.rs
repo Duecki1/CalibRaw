@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 mod background;
 mod lut_folder;
-use background::Session;
+use background::{AbortOnPanic, Session};
 use lut_folder::AndroidLutFolder;
 
 /// The Android activity's entry point, called by `android-activity`.
@@ -37,6 +37,9 @@ use lut_folder::AndroidLutFolder;
     reason = "found by its symbol name, which `no_mangle` exports"
 )]
 pub fn android_main(android_app: AndroidApp) {
+    // For a panic outside the app's own frames, such as in eframe or `on_exit`.
+    // First, so that it drops last.
+    let _abort_on_panic = AbortOnPanic;
     let _ = calibraw_core::diagnostics::install_logger(
         android_logger::AndroidLogger::new(
             android_logger::Config::default()
