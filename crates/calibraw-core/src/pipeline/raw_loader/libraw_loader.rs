@@ -22,6 +22,7 @@ use crate::pipeline::color_profile::{DcpMatrixSet, DcpProfile};
 use crate::pipeline::sensor_defects::MosaicLayout;
 use crate::pipeline::FramePlacement;
 use anyhow::{anyhow, Context, Result};
+use rawler::lens::LensDescription;
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::ffi::CStr;
@@ -394,13 +395,28 @@ fn display_metadata_from_context(ctx: &LibRawContext) -> Result<super::RawDispla
         lens_make: c_array_to_string(&lens.LensMake),
         lens_model: c_array_to_string(&lens.Lens),
     };
-    let makernote_lens = super::makernote_lens::from_libraw_id(
-        &metadata.camera_make,
-        lens.makernotes.LensID,
-        metadata.focal_length,
-    );
+    let makernote_lens = makernote_lens(&metadata.camera_make, lens, metadata.focal_length);
     super::makernote_lens::record_display(&mut metadata, makernote_lens);
     Ok(metadata)
+}
+
+/// The lens the maker note identifies, which [`super::makernote_lens`] looks up.
+fn makernote_lens(
+    camera_make: &str,
+    lens: &ffi::libraw_lensinfo_t,
+    focal_length: f32,
+) -> Option<&'static LensDescription> {
+    let notes = &lens.makernotes;
+    super::makernote_lens::from_libraw(
+        camera_make,
+        &c_array_to_string(&lens.Lens),
+        &super::makernote_lens::LibRawLens {
+            id: notes.LensID,
+            focal_range: [notes.MinFocal, notes.MaxFocal],
+            max_aperture: notes.MaxAp,
+        },
+        focal_length,
+    )
 }
 
 fn open_libraw(path: &Path) -> Result<LibRawContext> {
@@ -1057,11 +1073,7 @@ fn loaded_raw_from_context(
         highlight_source_identity: Default::default(),
         highlight_reference_source: true,
     };
-    let makernote_lens = super::makernote_lens::from_libraw_id(
-        &loaded.camera_make,
-        lens.makernotes.LensID,
-        loaded.focal_length,
-    );
+    let makernote_lens = makernote_lens(&loaded.camera_make, lens, loaded.focal_length);
     super::makernote_lens::record(&mut loaded, makernote_lens);
     loaded.lateral_chromatic_aberration = LateralChromaticAberration::estimate(&loaded);
     loaded.capture_radius = super::super::measure_capture_radius(&loaded);
