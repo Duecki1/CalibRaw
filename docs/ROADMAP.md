@@ -109,7 +109,7 @@ Checked items are done. Order within a section is not a priority.
 - [X]  Grey theme
 - [X]  Issue and PR templates
 - [X]  Simpler right-click menu and detail card
-- [ ]  New app icon
+- [X]  New app icon
 - [X]  Tutorial pop-ups with images/GIFs, smaller GIFs
 - [ ]  Keyboard shortcuts changeable
 - [ ]  Preset repository

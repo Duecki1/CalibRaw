@@ -1011,6 +1011,22 @@ The workspace crates are application-internal and explicitly set
 assets and build-time native contracts rather than pretending to be isolated
 crates.
 
+### App icon
+
+`packaging/icons/render_icon.py` draws the icon in Blender, in a light and a dark version, and its
+header says how to run it and what it writes. Then `cargo xtask icons` makes the Windows and Linux
+icons and the store icon, which iOS uses too, from the rendered tiles.
+
+- macOS 26 and later choose the light, dark or tinted version by the system's icon style; the tinted
+  one uses the dark artwork, whose ring is light. Older macOS shows the light version.
+- Everything else uses the dark version. Do not make Android's icon follow the system theme with
+  `-night` resources: the launcher caches the icon, and on a Pixel 7 Pro with Android 17 it kept the
+  version that matched the theme when the app was installed or updated.
+- Icons up to 32 px come from `CalibRawIconSmall.png`, which has heavier strokes.
+- Drawn by hand, so update them when the mark changes: `packaging/icons/calibraw.svg` (Flatpak),
+  `drawable/ic_launcher_monochrome.xml` (Android themed icons) and `drawable/ic_notification.xml`.
+  The last has no ring, as in one colour ring and sword look like a "task done" tick.
+
 ## RAW open and export performance
 
 Use release builds for timings. The headless exporter now accepts `RUST_LOG`,
