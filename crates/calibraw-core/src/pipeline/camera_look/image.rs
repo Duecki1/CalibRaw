@@ -362,7 +362,13 @@ fn alignment_cost(
     (total > 0 && count as f32 >= MIN_OVERLAP * total as f32).then(|| sum / count as f32)
 }
 
-fn rank_correlation(render: &Plane<f32>, preview: &Plane<f32>, alignment: &FitAlignment) -> f32 {
+/// Pearson correlation of two images' luminance ranks where they overlap at
+/// `alignment`.
+pub(super) fn rank_correlation(
+    render: &Plane<f32>,
+    preview: &Plane<f32>,
+    alignment: &FitAlignment,
+) -> f32 {
     let mut pairs = Vec::new();
     for y in 0..render.height {
         for x in 0..render.width {

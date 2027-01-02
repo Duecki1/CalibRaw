@@ -249,10 +249,19 @@ change that establishes a boundary, not in advance.
   again, also in a batch export or on another device, does not need the file.
   The fit compares the as-shot fit with a fit using bounded red
   and blue gains relative to green. Both use the same held-out pixels.
+  Before either, it finds how much the camera brightened the corners of its
+  JPEG to undo the lens's vignetting, by how well the order of brightnesses
+  agrees (`search_corners`). No map from colour to colour can follow that, and
+  a matrix fitted without it breaks skin into red and orange patches. Where
+  the order agrees only a little better, the photo is fitted with and without,
+  and the corners are kept only for a clearly better look.
   Colours count by their area in the photo. A look that moves any hue
-  clearly away from the preview is refused even when the average improves,
+  clearly away from the preview (`colour_groups.rs`), or raises the contrast
+  within one clearly above both the preview's and the canonical render's
+  (`colour_contrast.rs`), is refused even when the average improves,
   and the photo is fitted again with common colours counting less, then with
-  the tone curve alone (`FitApproach`, `colour_groups.rs`). The matrix is
+  the tone curve alone (`FitApproach`). A photo for which every attempt is
+  refused keeps its natural colour without a look. The matrix is
   held to keep greys neutral (`NEUTRAL_SHARE`), and maps them exactly to
   greys in a photo that holds too few to show what it does to them, such as
   one lit by coloured LEDs (`Neutrals`). A clipped channel of the preview
@@ -264,9 +273,16 @@ change that establishes a boundary, not in advance.
   fitted to an effectively greyscale preview (a camera's B/W creative
   style), which leaves the photo in its natural colour without a look;
   monochrome sensors keep the exposure and curve fit. `ResolvedLook` carries
-  the gains and scene exposure offset at the chosen amount. The gains scale
-  the camera-to-working matrix columns and the offset adds to the profile's
-  default exposure. The curve, matrix and optional residual grid render
+  the gains, the scene exposure offset and the corner exposure at the chosen
+  amount (`SceneOffsets`). The gains scale the camera-to-working matrix
+  columns, and both exposures add to the profile's default exposure, the
+  corners' by the squared distance from the photo's centre
+  (`scene_source.wgsl`). A lens profile that corrects the vignetting
+  (`LensVignetting::Profile`) owns the corners: renders leave the look's corner
+  exposure out, and a fit accounts for the corners without storing them, so a
+  photo matched with a profile keeps its dark corners when the profile is
+  turned off, until it is matched again. Manual stops add to the look's. The
+  curve, matrix and optional residual grid render
   through the look-LUT stage as a 33³ table, composed on the CPU with the
   edit's LUT when present (`CameraLook::resolved`). The look and a chosen
   image belong to the photo. Presets and pastes never carry them. A reset

@@ -23,7 +23,7 @@ pub use library::{
 };
 
 use crate::fnv;
-use crate::pipeline::camera_look::CameraLook;
+use crate::pipeline::camera_look::{CameraLook, SceneOffsets};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 use std::str::FromStr;
@@ -116,12 +116,10 @@ pub struct ResolvedLook {
     pub lut: Arc<CubeLut>,
     /// 0–1, as [`LookLut::amount`].
     pub amount: f32,
-    /// Scene exposure in EV added to the camera profile's default exposure:
-    /// a camera look's offset at its amount
-    /// ([`CameraLook::applied_exposure_ev`]), 0 for a creative LUT alone.
-    pub exposure_ev: f32,
-    /// Camera-space white-balance correction at the applied camera-match amount.
-    pub balance: crate::pipeline::camera_look::CameraBalance,
+    /// The scene corrections applied before tone analysis: a camera look's at
+    /// its amount ([`CameraLook::applied_scene`]), none for a creative LUT
+    /// alone.
+    pub scene: SceneOffsets,
 }
 
 /// Equal looks apply the same loaded table alike. Another load of the same file
@@ -131,23 +129,17 @@ impl PartialEq for ResolvedLook {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.lut, &other.lut)
             && self.amount == other.amount
-            && self.scene() == other.scene()
+            && self.scene == other.scene
     }
 }
 
 impl ResolvedLook {
-    /// The scene corrections applied before tone analysis.
-    pub(crate) fn scene(&self) -> (f32, crate::pipeline::camera_look::CameraBalance) {
-        (self.exposure_ev, self.balance)
-    }
-
     /// An edit's own LUT at `amount`.
     pub fn creative(lut: Arc<CubeLut>, amount: f32) -> Self {
         Self {
             lut,
             amount,
-            exposure_ev: 0.0,
-            balance: crate::pipeline::camera_look::CameraBalance::NEUTRAL,
+            scene: SceneOffsets::NONE,
         }
     }
 

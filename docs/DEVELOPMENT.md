@@ -986,22 +986,26 @@ then run `target/debug/calibraw-wb-diagnostics RAW [--dcp PROFILE]
 `calibraw-camera-match` fits the Camera match look of every RAW in the given
 folders against its embedded preview, as the editor does, and prints the
 held-out CIEDE2000 (mean and 90th percentile) after each model stage, the
-alignment, fitted red and blue gains in EV, the largest CIELAB chroma the
+alignment, the exposure the look gives the photo and its `corners` in EV,
+fitted red and blue gains in EV, the largest CIELAB chroma the
 accepted look gives a grey (`greys`), folded cells of the baked tables and the
 guard's verdict. The errors judge only the colours a photo holds, so `greys`
 is what shows a look that tints neutrals the photo lacks. The `selected`
 column scores the accepted look or the canonical render on rejection. `fit by`
 names the approach that led to the verdict: `area` first, then `colour` and
-`curve` when the guard refused a look for spoiling a group of colours. `worst
+`curve` when the guard refused a look for spoiling a group of colours.
+`contrast` is the group whose colour contrast the look raises most, as a
+multiple of the larger of the preview's and the canonical render's. `worst
 colour` is the group served worst, with its share of the compared pixels and
 the rise of its hue error in degrees and of its mean CIEDE2000 over the
 canonical render. With
-`RUST_LOG=calibraw_core=debug` every refused approach is logged. `--dump DIRECTORY` writes the camera
+`RUST_LOG=calibraw_core=debug` every refused approach and every corner exposure
+tried is logged. `--dump DIRECTORY` writes the camera
 preview, the canonical render and that selected render. It neither reads
 nor writes sidecars. Run it in release with
 `cargo run --release -p calibraw-cli --bin calibraw-camera-match -- FOLDER`.
-The guard's thresholds in `pipeline/camera_look/fit.rs` and
-`colour_groups.rs` were set from its numbers; measure again before changing them.
+The guard's thresholds in `pipeline/camera_look/fit.rs`, `colour_groups.rs`
+and `colour_contrast.rs` were set from its numbers; measure again before changing them.
 
 `calibraw-merge` runs the Library's merges without the app and prints their
 progress, time and diagnostics: `cargo run --release -p calibraw-cli --bin

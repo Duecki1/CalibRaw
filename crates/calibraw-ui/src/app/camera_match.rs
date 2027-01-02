@@ -151,11 +151,9 @@ pub(in crate::app) fn fit_on_pipeline(
 ) -> Result<CameraLookFit, CameraLookFitError> {
     let reference = exposure.source_reference();
     let masks = MaskStack::default();
-    fit_camera_look(preview, |exposure_ev, balance| {
+    fit_camera_look(preview, raw.lens_vignetting(), |scene| {
         anyhow::ensure!(!cancelled(), "Camera match cancelled");
-        let params = GpuParams::new(&reference, &masks, raw)
-            .with_profile_exposure_offset(exposure_ev)
-            .with_camera_balance(balance);
+        let params = GpuParams::new(&reference, &masks, raw).with_scene_offsets(scene);
         pipeline.recompute(queue, device, &params);
         let rgba = pipeline.read_output_region_blocking(
             device,
@@ -176,10 +174,12 @@ pub(in crate::app) fn fit_on_pipeline(
 /// The verdict and held-out CIEDE2000 of a fit, for diagnostics.
 fn fit_summary(fit: &CameraLookFit) -> String {
     let mean = |stage| fit.score(stage).map_or(f32::NAN, |score| score.mean);
-    let [red, blue] = fit.full_look.balance().red_blue_ev();
+    let scene = fit.full_look.scene();
+    let [red, blue] = scene.balance.red_blue_ev();
     format!(
         "{:?} by {}, held-out CIEDE2000 {:.2} canonical, {:.2} curve and matrix, {:.2} with residual, \
-         {:.2}/{:.2} selected mean/p90, exposure {:+.2} EV, R/B {red:+.3}/{blue:+.3} EV",
+         {:.2}/{:.2} selected mean/p90, exposure {:+.2} EV, corners {:+.2} EV, \
+         R/B {red:+.3}/{blue:+.3} EV, colour contrast {:.2}",
         fit.verdict,
         fit.approach.label(),
         mean(FitStage::Canonical),
@@ -187,7 +187,10 @@ fn fit_summary(fit: &CameraLookFit) -> String {
         mean(FitStage::BakedResidual),
         fit.selected.mean,
         fit.selected.p90,
-        fit.full_look.exposure_ev(),
+        scene.exposure_ev,
+        scene.corner_ev,
+        fit.worst_contrast
+            .map_or(f32::NAN, |contrast| contrast.ratio()),
     )
 }
 

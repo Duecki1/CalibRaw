@@ -21,6 +21,17 @@
 //! in Miller and Halpern, "Regression with censored data", Biometrika 69,
 //! 1982, section 2.6), solved by repeated least squares ([`completed_targets`]).
 //!
+//! Many cameras brighten the corners of their JPEG to undo the lens's
+//! vignetting, which the RAW keeps. No map from colour to colour can follow
+//! that: a skin tone at the centre and a shirt at the edge need different
+//! corrections, and a fit that is not told bends the matrix until it separates
+//! them by what little their colours differ. The corner exposure is therefore
+//! found first ([`search_corners`]) and every later stage is fitted on top of
+//! it. One that agrees only a little better is kept only if the finished look
+//! is clearly better with it. The look renders it, unless a lens profile
+//! already corrects the vignetting; then it only accounts for what the
+//! profile's correction and the camera's differ by.
+//!
 //! The stages are fitted in order: the exposure offset matching the median
 //! luminance (each candidate is rendered again), the tone curve and matrix
 //! alternately, then the residual grid on what they leave. The guard keeps
@@ -34,7 +45,8 @@
 //! colours that fill the frame decide: a blue curtain can cost the red that
 //! skin needs while the average error still falls. The guard therefore also
 //! refuses a look that moves any group of colours clearly further from the
-//! preview ([`super::colour_groups`]). Only then the fit is tried again in
+//! preview ([`super::colour_groups`]) or exaggerates the fine differences
+//! within it ([`super::colour_contrast`]). Only then the fit is tried again in
 //! other ways ([`FitApproach`]), so a photo whose first fit keeps its colours
 //! is not affected.
 //!
@@ -53,22 +65,26 @@
 //! still fitted.
 
 use super::bake::BakeCheck;
+use super::colour_contrast::{ColourContrast, ContrastReference};
 use super::colour_groups::{has_neutrals, worst_colour_group, ColourGroupChange, ComparedColour};
 use super::delta_e::{ciede2000, linear_srgb_to_lab};
 use super::image::{
-    align, blur, decode_linear, resample_area, sample_bilinear, trim_preview_borders, RgbPlane,
+    align, blur, decode_linear, luminance_ranks, rank_correlation, resample_area, sample_bilinear,
+    trim_preview_borders, RgbPlane,
 };
 use super::solve::{median, SymmetricMatrix};
 use super::{
-    trilinear_corners, CameraBalance, CameraLook, LookCurve, ResidualGrid, LOOK_CURVE_KNOTS,
-    MAX_LOOK_EXPOSURE_EV, RESIDUAL_GRID_POINTS, RESIDUAL_GRID_SIZE,
+    trilinear_corners, CameraBalance, CameraLook, LookCurve, ResidualGrid, SceneOffsets,
+    LOOK_CURVE_KNOTS, MAX_CORNER_EV, MAX_LOOK_EXPOSURE_EV, RESIDUAL_GRID_POINTS,
+    RESIDUAL_GRID_SIZE,
 };
 use crate::color_math::{srgb_decode_signed, srgb_encode, srgb_encode_signed};
 use crate::luts::CubeLut;
 use crate::matrix::{self, Matrix3, IDENTITY3};
-use crate::pipeline::RawThumbnail;
+use crate::pipeline::{LensVignetting, RawThumbnail};
 use std::collections::HashMap;
 use std::fmt;
+use std::rc::Rc;
 
 pub use super::image::FitAlignment;
 
@@ -103,6 +119,15 @@ const ROBUST_SCALE: f32 = 5.0;
 const EXPOSURE_TOLERANCE: f32 = 0.03;
 /// Renders the exposure search may make after the canonical one.
 const EXPOSURE_RENDERS: usize = 3;
+/// Corner exposures the search renders lie this far apart, in EV, before the
+/// last one refines them.
+const CORNER_STEP: f32 = 0.5;
+/// A corner exposure that removes at least this share of the brightness
+/// disagreement is taken as the camera's; a smaller one must also earn its
+/// place in the finished look. Of 13 Demo and TestFiles photos with one
+/// (2027-01), 8 lie at 0.60 to 0.95 and 5 at 0.18 to 0.33, and two of those 5
+/// fit no better with it.
+const CLEAR_CORNER_SHARE: f32 = 0.5;
 /// Rounds of the curve and matrix alternation.
 const CURVE_MATRIX_ROUNDS: usize = 4;
 /// Rounds of the residual grid fit.
@@ -209,7 +234,8 @@ impl std::error::Error for CameraLookFitError {}
 pub enum FitStage {
     /// The canonical render without a look.
     Canonical,
-    /// With the exposure offset and any camera-space correction.
+    /// With the exposure offset, the corner exposure and any camera-space
+    /// correction.
     Exposure,
     /// With the exposure offset and the tone curve.
     Curve,
@@ -294,7 +320,10 @@ pub struct CameraLookFit {
     /// curve and matrix on rejection. `None` when no group is large enough
     /// to judge, and for a greyscale render.
     pub worst_colour: Option<ColourGroupChange>,
-    /// The guard rejected the fit only because of `worst_colour`.
+    /// The same for the group of colours whose contrast the look raises most.
+    pub worst_contrast: Option<ColourContrast>,
+    /// The guard rejected the fit only because of `worst_colour` or
+    /// `worst_contrast`.
     spoils_colour: bool,
     pub alignment: FitAlignment,
     /// Every stage's held-out score, also of stages the guard rejected.
@@ -320,19 +349,26 @@ impl CameraLookFit {
 }
 
 /// Fits the camera's look from its embedded `preview`. For each trial
-/// `render` applies a scene exposure offset in EV and relative camera gains
-/// to the canonical edit, exactly as for a saved look. It returns an
-/// sRGB-encoded RGBA8 image of the whole photo, oriented as the preview,
-/// at about the preview's size.
+/// `render` applies scene offsets to the canonical edit, exactly as for a
+/// saved look. It returns an sRGB-encoded RGBA8 image of the whole photo,
+/// oriented as the preview, at about the preview's size.
+///
+/// `vignetting` is what the edit's lens correction did to the photo
+/// (`LoadedRaw::lens_vignetting`), which the render contains. The camera may
+/// have corrected more or less than that, and the fit accounts for the
+/// difference. The look adds what manual stops lack, but leaves the corners to
+/// a lens profile, and never darkens them; the scores then exclude the
+/// difference that remains.
 pub fn fit_camera_look(
     preview: &RawThumbnail,
-    mut render: impl FnMut(f32, CameraBalance) -> anyhow::Result<RawThumbnail>,
+    vignetting: LensVignetting,
+    mut render: impl FnMut(SceneOffsets) -> anyhow::Result<RawThumbnail>,
 ) -> Result<CameraLookFit, CameraLookFitError> {
     let edge = preview.width.max(preview.height);
     if edge < MIN_PREVIEW_EDGE {
         return Err(CameraLookFitError::PreviewTooSmall { edge });
     }
-    let canonical = render(0.0, CameraBalance::NEUTRAL).map_err(CameraLookFitError::Render)?;
+    let canonical = render(SceneOffsets::NONE).map_err(CameraLookFitError::Render)?;
     // A B/W preview of a colour photo (see the module doc). A photo whose
     // chroma cannot be told goes on to the fit, which rejects it if needed.
     if image_chroma(preview) == Some(Chroma::Grey)
@@ -347,21 +383,82 @@ pub fn fit_camera_look(
     let frame = WorkingFrame::new(&canonical, preview);
     let canonical_plane = frame.render_plane(&canonical);
     let preview_plane = frame.preview_plane(preview);
-    let alignment = align(&canonical_plane, &preview_plane)
-        .ok_or(CameraLookFitError::Alignment { correlation: None })?;
+    let mut render_plane = |scene| {
+        render(scene)
+            .map(|image| frame.render_plane(&image))
+            .map_err(CameraLookFitError::Render)
+    };
+    let align_preview = |render: &RgbPlane| {
+        align(render, &preview_plane).ok_or(CameraLookFitError::Alignment { correlation: None })
+    };
+    let alignment = align_preview(&canonical_plane)?;
+    let corners = search_corners(
+        &canonical_plane,
+        &preview_plane,
+        &alignment,
+        vignetting != LensVignetting::Uncorrected,
+        &mut render_plane,
+    )?;
+    let mut fit = |corner_ev, plane, alignment| {
+        let planes = [&canonical_plane, plane, &preview_plane];
+        fit_at_corners(corner_ev, planes, alignment, vignetting, &mut render_plane)
+    };
+    let Some(corners) = corners else {
+        return fit(0.0, &canonical_plane, alignment);
+    };
+    // Dark corners pull the alignment too.
+    let brightened = align_preview(&corners.plane)
+        .and_then(|alignment| fit(corners.ev, &corners.plane, alignment));
+    if corners.share >= CLEAR_CORNER_SHARE {
+        return brightened;
+    }
+    let unchanged = fit(0.0, &canonical_plane, alignment)?;
+    Ok(match brightened {
+        Ok(brightened) if clearly_improves(&unchanged, &brightened) => brightened,
+        _ => unchanged,
+    })
+}
+
+/// Fits the look with the corners at `corner_ev`. The planes are the canonical
+/// render, the same with these corners, and the preview, which `alignment`
+/// lays over the second.
+fn fit_at_corners(
+    corner_ev: f32,
+    [canonical_plane, corner_plane, preview_plane]: [&RgbPlane; 3],
+    alignment: FitAlignment,
+    vignetting: LensVignetting,
+    render_plane: &mut impl FnMut(SceneOffsets) -> Result<RgbPlane, CameraLookFitError>,
+) -> Result<CameraLookFit, CameraLookFitError> {
     if alignment.correlation < MIN_ALIGNMENT_CORRELATION {
         return Err(CameraLookFitError::Alignment {
             correlation: Some(alignment.correlation),
         });
     }
-    let aligned = AlignedPreview::new(&canonical_plane, &preview_plane, &alignment);
+    let aligned = AlignedPreview::new(corner_plane, preview_plane, &alignment);
 
-    let (exposure_ev, best) = search_exposure(&frame, &aligned, &canonical_plane, &mut |ev| {
-        render(ev, CameraBalance::NEUTRAL)
+    let (exposure_ev, best) = search_exposure(&aligned, corner_plane, &mut |exposure_ev| {
+        render_plane(SceneOffsets {
+            exposure_ev,
+            corner_ev,
+            ..SceneOffsets::NONE
+        })
     })?;
-    let exposed_plane = best.as_ref().unwrap_or(&canonical_plane);
+    let exposed_plane = best.as_ref().unwrap_or(corner_plane);
 
-    let samples = aligned.samples(&canonical_plane, exposed_plane);
+    // What the photo looks like without the look: with its own corners, unless
+    // the look leaves them as they are.
+    let leaves_corners = vignetting == LensVignetting::Profile || corner_ev < 0.0;
+    let (look_corner_ev, unmatched_plane) = if leaves_corners {
+        (0.0, corner_plane)
+    } else {
+        (corner_ev, canonical_plane)
+    };
+    let scene = SceneOffsets {
+        exposure_ev,
+        corner_ev: look_corner_ev,
+        ..SceneOffsets::NONE
+    };
+    let samples = aligned.samples(unmatched_plane, exposed_plane);
     if samples.training.len() < MIN_TRAINING_SAMPLES {
         return Err(CameraLookFitError::TooFewSamples {
             samples: samples.training.len(),
@@ -369,12 +466,14 @@ pub fn fit_camera_look(
     }
 
     if samples.is_achromatic() {
-        return fit_model(FitApproach::ByArea, exposure_ev, alignment, &samples);
+        return fit_model(FitApproach::ByArea, scene, alignment, &samples);
     }
     let mut probe = |balance| {
-        render(exposure_ev, balance)
-            .map(|image| frame.render_plane(&image))
-            .map_err(CameraLookFitError::Render)
+        render_plane(SceneOffsets {
+            exposure_ev,
+            corner_ev,
+            balance,
+        })
     };
     let balanced = match estimate_balance(&samples.training, &mut probe)? {
         Some(balance) => Some((balance, samples.with_render(&probe(balance)?))),
@@ -382,24 +481,17 @@ pub fn fit_camera_look(
     };
 
     let [first, others @ ..] = FitApproach::ALL;
-    let fit = |approach| {
-        fit_approach(
-            approach,
-            exposure_ev,
-            alignment,
-            &samples,
-            balanced.as_ref(),
-        )
-    };
+    let fit = |approach| fit_approach(approach, scene, alignment, &samples, balanced.as_ref());
     let mut result = fit(first)?;
     if !result.spoils_colour {
         return Ok(result);
     }
     for approach in others {
         log::debug!(
-            "camera match by {} refused: {:?}",
+            "camera match by {} refused: {:?}, {:?}",
             result.approach.label(),
-            result.worst_colour
+            result.worst_colour,
+            result.worst_contrast
         );
         // One that cannot be solved leaves the photo as rejected as it was.
         if let Ok(next) = fit(approach) {
@@ -416,31 +508,36 @@ pub fn fit_camera_look(
 /// correction `balanced` holds.
 fn fit_approach(
     approach: FitApproach,
-    exposure_ev: f32,
+    scene: SceneOffsets,
     alignment: FitAlignment,
     samples: &SampleSet,
     balanced: Option<&(CameraBalance, SampleSet)>,
 ) -> Result<CameraLookFit, CameraLookFitError> {
-    let mut baseline = fit_model(approach, exposure_ev, alignment, samples)?;
+    let mut baseline = fit_model(approach, scene, alignment, samples)?;
     let Some((balance, balanced)) = balanced else {
         return Ok(baseline);
     };
-    let Ok(mut candidate) = fit_model(approach, exposure_ev, alignment, balanced) else {
+    let scene = SceneOffsets {
+        balance: *balance,
+        ..scene
+    };
+    let Ok(candidate) = fit_model(approach, scene, alignment, balanced) else {
         return Ok(baseline);
     };
-    // Keep the original white balance for near-ties. Require a clear
-    // reduction in at least one error measure and no loss in the other.
-    let mean_gain = baseline.selected.mean - candidate.selected.mean;
-    let p90_gain = baseline.selected.p90 - candidate.selected.p90;
-    if mean_gain <= 0.0 || p90_gain < 0.0 || (mean_gain < 0.05 && p90_gain < 0.10) {
+    if !clearly_improves(&baseline, &candidate) {
         baseline.spoils_colour |= baseline.look.is_none() && candidate.spoils_colour;
         return Ok(baseline);
     }
-    candidate.full_look.balance = *balance;
-    if let Some(look) = &mut candidate.look {
-        look.balance = *balance;
-    }
     Ok(candidate)
+}
+
+/// Whether `candidate`, which corrects more than `baseline`, earns it: it must
+/// clearly reduce at least one error measure of the selected look and raise
+/// neither, so near-ties keep the simpler look.
+fn clearly_improves(baseline: &CameraLookFit, candidate: &CameraLookFit) -> bool {
+    let mean_gain = baseline.selected.mean - candidate.selected.mean;
+    let p90_gain = baseline.selected.p90 - candidate.selected.p90;
+    mean_gain > 0.0 && p90_gain >= 0.0 && (mean_gain >= 0.05 || p90_gain >= 0.10)
 }
 
 /// How the matrix is held to keep greys neutral.
@@ -498,11 +595,13 @@ fn estimate_balance(
 /// The same model and acceptance tests apply to either white balance.
 fn fit_model(
     approach: FitApproach,
-    exposure_ev: f32,
+    scene: SceneOffsets,
     alignment: FitAlignment,
     samples: &SampleSet,
 ) -> Result<CameraLookFit, CameraLookFitError> {
-    let SampleSet { training, held_out } = samples;
+    let SampleSet {
+        training, held_out, ..
+    } = samples;
     let neutrals = samples.neutrals();
     // A grey render (a monochrome sensor's) shows only the neutral axis: the
     // matrix and the residual grid would be fitted to colours the photo never
@@ -515,22 +614,22 @@ fn fit_model(
         FitApproach::ByArea | FitApproach::CurveOnly => vec![1.0; training.len()],
     };
     let mut weights = shares.clone();
-    let identity = CameraLook::new(exposure_ev, LookCurve::identity(), IDENTITY3, None);
+    let identity = CameraLook::new(scene, LookCurve::identity(), IDENTITY3, None);
     let mut targets = completed_targets(training, &identity);
     let mut curve_only = None;
     let mut curve_matrix = identity.clone();
     for round in 0..CURVE_MATRIX_ROUNDS {
         let curve = fit_curve(training, &targets, &weights, &curve_matrix.matrix)?;
         if round == 0 {
-            curve_only = Some(CameraLook::new(exposure_ev, curve.clone(), IDENTITY3, None));
+            curve_only = Some(CameraLook::new(scene, curve.clone(), IDENTITY3, None));
         }
-        let with_curve = CameraLook::new(exposure_ev, curve, curve_matrix.matrix, None);
+        let with_curve = CameraLook::new(scene, curve, curve_matrix.matrix, None);
         let matrix = if curve_alone {
             IDENTITY3
         } else {
             fit_matrix(training, &targets, &weights, &with_curve.curve, neutrals)?
         };
-        curve_matrix = CameraLook::new(exposure_ev, with_curve.curve, matrix, None);
+        curve_matrix = CameraLook::new(scene, with_curve.curve, matrix, None);
         weights = robust_weights(training, &shares, |sample| {
             curve_matrix.map_display(sample.render)
         });
@@ -542,7 +641,7 @@ fn fit_model(
     for _ in 0..if curve_alone { 0 } else { RESIDUAL_ROUNDS } {
         let grid = fit_residual(training, &targets, &weights, &curve_matrix)?;
         full = CameraLook::new(
-            exposure_ev,
+            scene,
             curve_matrix.curve.clone(),
             curve_matrix.matrix,
             Some(grid),
@@ -605,8 +704,17 @@ fn fit_model(
     };
     let curve_matrix_colour = worst_colour(&curve_matrix_lut);
     let full_colour = worst_colour(&full_lut);
-    let keeps_colours =
-        |colour: Option<ColourGroupChange>| colour.is_none_or(|colour| colour.is_acceptable());
+    let worst_contrast = |lut: &CubeLut| {
+        (!achromatic)
+            .then(|| samples.worst_contrast(|render| lut.sample_tetrahedral(render)))
+            .flatten()
+    };
+    let curve_matrix_contrast = worst_contrast(&curve_matrix_lut);
+    let full_contrast = worst_contrast(&full_lut);
+    let keeps_colours = |colour: Option<ColourGroupChange>, contrast: Option<ColourContrast>| {
+        colour.is_none_or(|colour| colour.is_acceptable())
+            && contrast.is_none_or(|contrast| contrast.is_acceptable())
+    };
 
     let curve_matrix_fits = improves(baked_curve_matrix) && !curve_matrix_bake.has_folds();
     let residual_gain = baked_curve_matrix.mean - baked_full.mean;
@@ -615,9 +723,9 @@ fn fit_model(
         && residual_gain >= MIN_RESIDUAL_GAIN_SHARE * baked_curve_matrix.mean
         && baked_full.p90 <= baked_curve_matrix.p90 + MAX_RESIDUAL_P90_RISE
         && !full_bake.has_folds();
-    let (verdict, look) = if full_fits && keeps_colours(full_colour) {
+    let (verdict, look) = if full_fits && keeps_colours(full_colour, full_contrast) {
         (FitVerdict::Full, Some(full.clone()))
-    } else if curve_matrix_fits && keeps_colours(curve_matrix_colour) {
+    } else if curve_matrix_fits && keeps_colours(curve_matrix_colour, curve_matrix_contrast) {
         (FitVerdict::CurveAndMatrix, Some(curve_matrix))
     } else {
         (FitVerdict::Rejected, None)
@@ -627,16 +735,20 @@ fn fit_model(
         FitVerdict::CurveAndMatrix => baked_curve_matrix,
         FitVerdict::Rejected => canonical,
     };
+    let (worst_colour, worst_contrast) = match verdict {
+        FitVerdict::Full => (full_colour, full_contrast),
+        FitVerdict::CurveAndMatrix | FitVerdict::Rejected => {
+            (curve_matrix_colour, curve_matrix_contrast)
+        }
+    };
     Ok(CameraLookFit {
         selected,
         spoils_colour: look.is_none() && (full_fits || curve_matrix_fits),
         look,
         verdict,
         approach,
-        worst_colour: match verdict {
-            FitVerdict::Full => full_colour,
-            FitVerdict::CurveAndMatrix | FitVerdict::Rejected => curve_matrix_colour,
-        },
+        worst_colour,
+        worst_contrast,
         alignment,
         scores,
         training_samples: training.len(),
@@ -782,6 +894,19 @@ impl Sample {
     }
 }
 
+/// A linear sRGB plane sRGB-encoded.
+fn encoded(plane: &RgbPlane) -> RgbPlane {
+    RgbPlane {
+        width: plane.width,
+        height: plane.height,
+        pixels: plane
+            .pixels
+            .iter()
+            .map(|rgb| rgb.map(srgb_encode))
+            .collect(),
+    }
+}
+
 /// Whether an sRGB-encoded colour is clipped in every channel, so that it
 /// tells nothing about the light.
 fn is_blown(rgb: [f32; 3]) -> bool {
@@ -813,6 +938,9 @@ fn completed_targets(samples: &[Sample], look: &CameraLook) -> Vec<[f32; 3]> {
 struct SampleSet {
     training: Vec<Sample>,
     held_out: Vec<Sample>,
+    /// The whole render the samples' `render` comes from, sRGB-encoded.
+    render: RgbPlane,
+    contrast: Rc<ContrastReference>,
 }
 
 impl SampleSet {
@@ -856,6 +984,8 @@ impl SampleSet {
         Self {
             training: rendered(&self.training),
             held_out: rendered(&self.held_out),
+            render: encoded(render),
+            contrast: Rc::clone(&self.contrast),
         }
     }
 
@@ -877,6 +1007,14 @@ impl SampleSet {
                     looked: lab(map(sample)),
                 }),
         )
+    }
+
+    /// The group of colours whose contrast `map`, from the render's
+    /// sRGB-encoded colour, raises most.
+    fn worst_contrast(&self, map: impl Fn([f32; 3]) -> [f32; 3]) -> Option<ColourContrast> {
+        let size = (self.render.width, self.render.height);
+        self.contrast
+            .worst(size, self.render.pixels.iter().copied().map(map))
     }
 }
 
@@ -985,8 +1123,93 @@ impl AlignedPreview {
                 training.push(sample);
             }
         }
-        SampleSet { training, held_out }
+        let unclipped = |rgb: [f32; 3]| encode(rgb).iter().all(|&value| value < CLIP_HIGH);
+        let contrast = ContrastReference::new(&self.pixels, canonical, |index| {
+            [canonical, exposed]
+                .iter()
+                .all(|plane| unclipped(plane.pixels[index]))
+                && self.pixels[index].is_some_and(unclipped)
+        });
+        SampleSet {
+            training,
+            held_out,
+            render: encoded(exposed),
+            contrast: Rc::new(contrast),
+        }
     }
+}
+
+/// The corner exposure [`search_corners`] found.
+struct Corners {
+    ev: f32,
+    /// The canonical render with it.
+    plane: RgbPlane,
+    /// How much of the disagreement between the brightness of the render and
+    /// the preview, one minus the correlation, it removes.
+    share: f32,
+}
+
+/// The corner exposure at which the render's brightness agrees best with the
+/// preview's; `None` when that is nearest to none.
+///
+/// The agreement is the correlation of the luminance ranks the images are
+/// aligned by, so neither the exposure nor the tone curve, which are not known
+/// yet, affects it. It rises up to the camera's corner exposure and falls
+/// beyond, so the search walks from zero in steps of [`CORNER_STEP`] until it
+/// falls and places the maximum on the parabola through the last three
+/// renders. With `may_darken` it also walks below zero, for an edit whose lens
+/// correction may have brightened the corners more than the camera did.
+fn search_corners(
+    canonical: &RgbPlane,
+    preview: &RgbPlane,
+    alignment: &FitAlignment,
+    may_darken: bool,
+    render: &mut impl FnMut(SceneOffsets) -> Result<RgbPlane, CameraLookFitError>,
+) -> Result<Option<Corners>, CameraLookFitError> {
+    let preview_ranks = luminance_ranks(preview);
+    let agreement =
+        |plane: &RgbPlane| rank_correlation(&luminance_ranks(plane), &preview_ranks, alignment);
+    let without = agreement(canonical);
+    let mut trial = |ev| {
+        let plane = render(SceneOffsets {
+            corner_ev: ev,
+            ..SceneOffsets::NONE
+        })?;
+        let correlation = agreement(&plane);
+        Ok((ev, correlation, plane))
+    };
+    let directions: &[f32] = if may_darken { &[1.0, -1.0] } else { &[1.0] };
+    for direction in directions {
+        let step = direction * CORNER_STEP;
+        let mut before = without;
+        let mut best = trial(step)?;
+        if best.1 <= without {
+            continue;
+        }
+        while (best.0 + step).abs() <= MAX_CORNER_EV {
+            let next = trial(best.0 + step)?;
+            if next.1 > best.1 {
+                before = best.1;
+                best = next;
+                continue;
+            }
+            // Positive, as the best lies above the one before it.
+            let curvature = 2.0 * best.1 - before - next.1;
+            let peak = best.0 + 0.5 * step * (next.1 - before) / curvature;
+            if peak != best.0 {
+                let refined = trial(peak)?;
+                if refined.1 > best.1 {
+                    best = refined;
+                }
+            }
+            break;
+        }
+        let (ev, correlation, plane) = best;
+        let share = (correlation - without) / (1.0 - without);
+        log::debug!("camera match corners at {ev:+.2} EV, {share:.2} of the disagreement");
+        return Ok(Some(Corners { ev, plane, share }));
+    }
+    Ok(None)
 }
 
 /// The exposure offset in EV at which the render's median luminance over
@@ -997,10 +1220,9 @@ impl AlignedPreview {
 /// Powell, "Least absolute deviations estimation for the censored regression
 /// model", J. Econometrics 25, 1984).
 fn search_exposure(
-    frame: &WorkingFrame,
     aligned: &AlignedPreview,
     canonical: &RgbPlane,
-    render: &mut impl FnMut(f32) -> anyhow::Result<RawThumbnail>,
+    render: &mut impl FnMut(f32) -> Result<RgbPlane, CameraLookFitError>,
 ) -> Result<(f32, Option<RgbPlane>), CameraLookFitError> {
     let luminance = |rgb: [f32; 3]| 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
     // The pixels compared stay those not blown in the canonical render.
@@ -1041,7 +1263,7 @@ fn search_exposure(
     // per EV; the secant steps refine that first guess.
     let mut current_ev = (previous.1 / 1.3).clamp(-MAX_LOOK_EXPOSURE_EV, MAX_LOOK_EXPOSURE_EV);
     for _ in 0..EXPOSURE_RENDERS {
-        let plane = frame.render_plane(&render(current_ev).map_err(CameraLookFitError::Render)?);
+        let plane = render(current_ev)?;
         let current = (current_ev, difference(&plane));
         if current.1.abs() < best.1.abs() {
             best = current;

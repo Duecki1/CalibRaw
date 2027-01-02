@@ -136,8 +136,10 @@ pub(super) fn correct_mosaic(
     };
     if let Some(vignetting) = vignetting {
         let vignette_started = std::time::Instant::now();
-        corrected.lens_shading =
-            Some(build_lens_shading_map(raw, vignetting)?.after(raw.lens_shading.as_ref()));
+        corrected.lens_shading = Some(
+            build_lens_shading_map(raw, vignetting)?
+                .after(raw.lens_shading.as_ref(), LensVignetting::Profile),
+        );
         crate::diagnostics::record(format!(
             "Lensfun vignette gain map prepared in {:.3}s",
             vignette_started.elapsed().as_secs_f64()
@@ -193,8 +195,10 @@ fn correct_raster(
     let mut corrected = raw.clone();
     corrected.scene_linear_raster = Some(Arc::from(output));
     if let Some(vignetting) = as_map {
-        corrected.lens_shading =
-            Some(build_lens_shading_map(raw, vignetting)?.after(raw.lens_shading.as_ref()));
+        corrected.lens_shading = Some(
+            build_lens_shading_map(raw, vignetting)?
+                .after(raw.lens_shading.as_ref(), LensVignetting::Profile),
+        );
     }
     corrected.lens_geometry = lens_geometry;
     corrected.ai_denoised = Arc::new(std::sync::RwLock::new(None));

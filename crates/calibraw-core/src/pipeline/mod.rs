@@ -86,7 +86,7 @@ pub use lens_correction::{
     apply_lens_correction, EmbeddedLensWarp, FramePlacement, LensCorrection, ManualLensCorrection,
     ManualLensModel, WarpPlane,
 };
-pub use lens_shading::LensShadingMap;
+pub use lens_shading::{LensShadingMap, LensVignetting};
 pub use lensfun::{
     apply_lensfun_correction, lensfun_catalog, LensfunCatalog, LensfunCorrections, LensfunLens,
 };

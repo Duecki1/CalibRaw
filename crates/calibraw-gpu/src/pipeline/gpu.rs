@@ -127,7 +127,7 @@ pub use remove_scene::*;
 use stage_params::*;
 use treatment::{treated_adjustments, treated_exposure};
 
-const GPU_PARAMS_ABI_VERSION: u32 = 17;
+const GPU_PARAMS_ABI_VERSION: u32 = 18;
 const MASK_EFFECT_ID_SHIFT: u32 = 16;
 /// The flag bits of an effect slot's `metadata[3]` that hold its light bake
 /// channel plus one (`assign_scene_bake_lights`).

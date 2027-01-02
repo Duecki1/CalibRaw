@@ -167,7 +167,8 @@ pub(super) fn pack_camera_params(
         view_transform_mode: ViewTransformMode::select(raw, &color.camera_profile, exposure)
             .shader_value(),
         scene_rendering: scene_rendering_value(exposure.scene_rendering),
-        padding_1: 0,
+        // Set by the edit's camera look.
+        corner_exposure_ev: 0.0,
         highlight_options: [
             highlight_method,
             highlight_cells[0] as f32,

@@ -8,11 +8,13 @@ use super::styled_glow::{
     styled_glow_splits_spread, styled_glow_streaks_of, StyledGlowStreaks,
 };
 use super::*;
+use crate::pipeline::camera_look::{CameraBalance, SceneOffsets};
 use crate::pipeline::effect_lanes::{
     glow, light_rays, light_shafts, neon, options, pixelate, relight, styled_glow, surface,
 };
 use crate::pipeline::{
-    CaptureDeconvolution, EffectOption, EffectPass, Lane, SceneNeeds, SceneRendering, ToneGuide,
+    CaptureDeconvolution, EffectOption, EffectPass, Lane, LensVignetting, SceneNeeds,
+    SceneRendering, ToneGuide,
 };
 
 #[repr(C)]
@@ -31,8 +33,9 @@ pub(super) struct CameraUniforms {
     pub(super) view_transform_mode: u32,
     /// [`scene_rendering_value`].
     pub(super) scene_rendering: u32,
-    /// Pads the scalars to the 16-byte alignment of `highlight_options`.
-    pub(super) padding_1: u32,
+    /// [`SceneOffsets::corner_ev`] of the edit's camera look
+    /// (`corner_share_at` in scene_source.wgsl).
+    pub(super) corner_exposure_ev: f32,
     /// [`HighlightReconstructionMethod::shader_value`], then the cells across and down the
     /// highlight model the pipeline uploaded (0 without one), then 1 when the source is a
     /// binned view with clipped photosites, whose clipping texture the pipeline uploaded.
@@ -597,6 +600,8 @@ pub struct GpuParams {
     /// The frame Glow shapes' rotations are turned into
     /// (`with_vignette_geometry`); the identity until it is called.
     glow_shape_frame: GlowShapeFrame,
+    /// [`LoadedRaw::lens_vignetting`] of the photo rendered.
+    lens_vignetting: LensVignetting,
 }
 
 /// How the output's geometry turns, and whether it mirrors, the source frame
@@ -966,6 +971,7 @@ impl GpuParams {
             look_lut: None,
             profile_color: Arc::clone(profile_color),
             local_white_balance: None,
+            lens_vignetting: raw.lens_vignetting(),
         }
     }
 
@@ -979,25 +985,32 @@ impl GpuParams {
         self
     }
 
-    /// Adds `ev` to the camera profile's default exposure, the scene
-    /// exposure a camera look offsets (`scene_source.wgsl`). An offset of 0
-    /// leaves the parameters unchanged.
-    pub fn with_profile_exposure_offset(mut self, ev: f32) -> Self {
-        if ev != 0.0 && ev.is_finite() {
+    /// Applies a camera look's scene offsets where the camera profile's
+    /// default exposure applies (`scene_source.wgsl`): the exposure adds to
+    /// it, the corner exposure is taken as it is, whatever the edit's lens
+    /// correction does, and the balance scales the camera's red and blue. [`SceneOffsets::NONE`] leaves the parameters
+    /// unchanged.
+    pub fn with_scene_offsets(mut self, offsets: SceneOffsets) -> Self {
+        let SceneOffsets {
+            exposure_ev,
+            corner_ev,
+            balance,
+        } = offsets;
+        if exposure_ev != 0.0 && exposure_ev.is_finite() {
             let default_ev = f32::from_bits(self.camera.profile_flags[2]);
-            self.camera.profile_flags[2] = (default_ev + ev).to_bits();
+            self.camera.profile_flags[2] = (default_ev + exposure_ev).to_bits();
         }
-        self
+        if corner_ev.is_finite() {
+            self.camera.corner_exposure_ev = corner_ev;
+        }
+        self.with_camera_balance(balance)
     }
 
     /// Apply relative gains to demosaiced linear camera RGB, just before
     /// conversion to working RGB. The same columns also carry the user's
     /// sensor gains on LinearRaw rasters. Sensor clipping and noise statistics
     /// continue to use their original white balance.
-    pub fn with_camera_balance(
-        mut self,
-        balance: crate::pipeline::camera_look::CameraBalance,
-    ) -> Self {
+    fn with_camera_balance(mut self, balance: CameraBalance) -> Self {
         if !balance.is_neutral() {
             let [red, blue] = balance.red_blue_ev().map(f32::exp2);
             for row in [
@@ -1013,15 +1026,18 @@ impl GpuParams {
     }
 
     /// Applies `look`'s LUT at its amount after tone mapping (look_lut.wgsl)
-    /// and its scene exposure offset, a camera look's, where the profile's
-    /// default exposure applies ([`Self::with_profile_exposure_offset`]).
+    /// and its scene offsets, a camera look's ([`Self::with_scene_offsets`]).
+    /// A lens profile that corrects the photo's vignetting replaces the look's
+    /// corner exposure, so the corners are not brightened twice.
     /// `None`, or an amount of 0 without an offset, leaves the image as
     /// without a LUT.
     pub fn with_look_lut(mut self, look: Option<&ResolvedLook>) -> Self {
         if let Some(look) = look {
-            self = self
-                .with_profile_exposure_offset(look.exposure_ev)
-                .with_camera_balance(look.balance);
+            let mut offsets = look.scene;
+            if self.lens_vignetting == LensVignetting::Profile {
+                offsets.corner_ev = 0.0;
+            }
+            self = self.with_scene_offsets(offsets);
         }
         let look = look.filter(|look| look.amount > 0.0);
         self.look_lut = look.map(|look| Arc::clone(&look.lut));

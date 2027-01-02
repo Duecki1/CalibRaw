@@ -276,7 +276,7 @@ fn shared_uniform_and_mask_structs_match_rust_layouts() {
                 frequency_chroma,
                 view_transform_mode,
                 scene_rendering,
-                padding_1,
+                corner_exposure_ev,
                 highlight_options,
                 noise_shot,
                 noise_read,

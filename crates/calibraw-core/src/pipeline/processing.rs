@@ -91,8 +91,8 @@ pub fn reads_full_image_maps(exposure: &ExposureParams, masks: &MaskStack) -> bo
 }
 
 /// The first stage a look changed from `before` to `after` reaches: tone
-/// analysis measures the scene with a camera look's exposure and balance, and
-/// the table is applied to the output. `None` when both render alike.
+/// analysis measures the scene with a camera look's offsets, and the table is
+/// applied to the output. `None` when both render alike.
 pub fn affected_look_stage(
     before: Option<&ResolvedLook>,
     after: Option<&ResolvedLook>,
@@ -100,7 +100,7 @@ pub fn affected_look_stage(
     if before == after {
         return None;
     }
-    let scene = |look: Option<&ResolvedLook>| look.map(ResolvedLook::scene).unwrap_or_default();
+    let scene = |look: Option<&ResolvedLook>| look.map(|look| look.scene).unwrap_or_default();
     Some(if scene(before) == scene(after) {
         ProcessingStage::Output
     } else {

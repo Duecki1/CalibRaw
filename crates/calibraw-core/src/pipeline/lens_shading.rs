@@ -20,6 +20,19 @@ use std::sync::Arc;
 pub struct LensShadingMap {
     /// Row-major from the top-left node.
     gains: Arc<[[f32; 4]]>,
+    vignetting: LensVignetting,
+}
+
+/// What the edit's lens correction did to a photo's vignetting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LensVignetting {
+    /// Nothing: the photo has at most the shading it was decoded with.
+    #[default]
+    Uncorrected,
+    /// The user's own stops, which add to what a camera look gives the corners.
+    Manual,
+    /// A lens profile corrects all of it, in place of a camera look.
+    Profile,
 }
 
 impl LensShadingMap {
@@ -40,14 +53,18 @@ impl LensShadingMap {
             .iter()
             .flatten()
             .all(|value| value.is_finite() && *value >= 0.0)
-            .then_some(Self { gains })
+            .then_some(Self {
+                gains,
+                vignetting: LensVignetting::Uncorrected,
+            })
     }
 
-    /// This correction applied after `earlier`, the shading the photo already
-    /// carries (a DNG's own GainMap): their gains multiply node by node.
-    pub fn after(self, earlier: Option<&Self>) -> Self {
+    /// This lens correction, made as `vignetting` says, applied after
+    /// `earlier`, the shading the photo already carries (a DNG's own GainMap):
+    /// their gains multiply node by node.
+    pub fn after(self, earlier: Option<&Self>, vignetting: LensVignetting) -> Self {
         let Some(earlier) = earlier else {
-            return self;
+            return Self { vignetting, ..self };
         };
         let gains = self
             .gains
@@ -57,7 +74,12 @@ impl LensShadingMap {
                 std::array::from_fn(|channel| later[channel] * earlier[channel])
             })
             .collect();
-        Self { gains }
+        Self { gains, vignetting }
+    }
+
+    /// The lens correction that is part of the gains.
+    pub fn vignetting(&self) -> LensVignetting {
+        self.vignetting
     }
 
     /// The node gains, row-major from the top-left node.

@@ -1,0 +1,53 @@
+{
+  "$base": "at-start",
+  "edit_fingerprint": "a69bc25c730bb091",
+  "editing_time_ms": "$delete",
+  "edits": {
+    "camera_look": {
+      "amount": 0.5,
+      "balance": [-0.2737507,0.26128492],
+      "corner_ev": 1.1875,
+      "curve": [0.0050178207,0.056638174,0.11180013,0.17552902,0.2553161,0.33621016,0.40777373,0.47336277,0.5379191,0.6035929,0.6673983,0.7233281,0.77495915,0.82966554,0.8850486,0.940458,0.99588794],
+      "exposure_ev": 0.39099497,
+      "matrix": [[1.3242872,-0.43865496,0.0929377],[-0.032693222,1.0058919,-0.0041383575],[-0.0025303185,0.038388867,0.87828755]]
+    },
+    "exposure": {
+      "blacks_response": "rgb",
+      "contrast": 0.0,
+      "exposure": 0.0,
+      "highlights": 0.0,
+      "hsl_saturation": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+      "profile_tone_curve": "applied",
+      "shadows": 0.0,
+      "sharpen_amount": 30.0,
+      "sharpen_method": "deconvolution",
+      "sharpen_radius": 0.0,
+      "tone_curve": {
+        "len": 2,
+        "points": [[0.0,0.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0],[1.0,1.0]]
+      },
+      "tone_curve_response": "rgb",
+      "vibrance": 0.0,
+      "white_balance": "as_shot"
+    },
+    "geometry": {
+      "aspect_stretch": "$delete",
+      "crop": [0.0,0.0,1.0,1.0],
+      "perspective": "$delete",
+      "rotation_degrees": 0.0,
+      "vertical_transform": 0.0
+    },
+    "masks": {
+      "global_effects": "$delete",
+      "masks": [],
+      "selected_component": null,
+      "selected_mask": null
+    }
+  },
+  "review": {
+    "flag": "unflagged",
+    "rating": 0
+  },
+  "schema_version": 22,
+  "start_fingerprint": "cbf29ce484222325"
+}

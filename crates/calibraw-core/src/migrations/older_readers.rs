@@ -77,8 +77,12 @@
 //!   one are written with schema 20.
 //! - Readers before schema 21 would drop a spatial mixed-light white-balance
 //!   map (`local_white_balance`). Edits with one are written with schema 21.
+//! - Readers before schema 22 would drop the exposure a Camera match look gives
+//!   the corners (`SceneOffsets::corner_ev`). Edits with one are written with
+//!   schema 22.
 
 use super::effect_sliders::GlobalSliders;
+use crate::pipeline::camera_look::CameraLook;
 use crate::pipeline::graphics::BlendMode;
 use crate::pipeline::{
     CropAspectRatio, ExposureParams, GlowStyle, MaskEffect, MaskRgbImage, MixerHueResponse,
@@ -136,9 +140,12 @@ pub(crate) const V19_SCHEMA_VERSION: u32 = 19;
 /// Last schema without a spatial mixed-light white-balance map, and the oldest
 /// with the Surface effect.
 pub(crate) const V20_SCHEMA_VERSION: u32 = 20;
-/// The newest schema an edit needs: the first with a spatial mixed-light
-/// white-balance map (`local_white_balance`).
-const V21_SCHEMA_VERSION: u32 = 21;
+/// Last schema whose Camera match looks leave the corners as they are, and the
+/// oldest with a spatial mixed-light white-balance map (`local_white_balance`).
+pub(crate) const V21_SCHEMA_VERSION: u32 = 21;
+/// The newest schema an edit needs: the first with Camera match looks that
+/// brighten the corners.
+const V22_SCHEMA_VERSION: u32 = 22;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
 /// Effects-card sliders at rest.
@@ -213,8 +220,9 @@ pub(crate) fn serialize_color_range<S: Serializer>(
 /// need schema 14, scene depth from the current model schema 15, Depth Range
 /// masks that select by distance schema 16, an image Camera match is fitted to
 /// schema 18, the parametric curve, Text's width, Image's crop and their blend
-/// modes schema 19, the Surface effect schema 20 and a spatial mixed-light
-/// white-balance map schema 21.
+/// modes schema 19, the Surface effect schema 20, a spatial mixed-light
+/// white-balance map schema 21 and a Camera match look that brightens the
+/// corners schema 22.
 pub(crate) fn schema_version(edits: &EditState) -> u32 {
     let masks = &edits.masks;
     let uses_effect = |effects: &[MaskEffect]| {
@@ -244,6 +252,10 @@ pub(crate) fn schema_version(edits: &EditState) -> u32 {
         blocks.any(|block| block.width != 0.0 || block.blend != BlendMode::Normal)
             || items.any(|item| item.crop.is_some() || item.blend != BlendMode::Normal)
     });
+    let look_scene = edits.camera_match.look().map(CameraLook::scene);
+    if look_scene.is_some_and(|scene| scene.corner_ev != 0.0) {
+        return V22_SCHEMA_VERSION;
+    }
     if edits.local_white_balance.is_some() {
         return V21_SCHEMA_VERSION;
     }
@@ -275,11 +287,7 @@ pub(crate) fn schema_version(edits: &EditState) -> u32 {
     {
         return V14_SCHEMA_VERSION;
     }
-    if edits
-        .camera_match
-        .look()
-        .is_some_and(|look| !look.balance().is_neutral())
-    {
+    if look_scene.is_some_and(|scene| !scene.balance.is_neutral()) {
         return V13_SCHEMA_VERSION;
     }
     if super::highlights_reach::uses_versioned_control(edits) {

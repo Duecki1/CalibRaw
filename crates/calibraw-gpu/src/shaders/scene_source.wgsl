@@ -111,14 +111,27 @@ fn working_from_camera_at(camera_rgb: vec3<f32>, pos: vec2<i32>) -> vec3<f32> {
     return working;
 }
 
+// The squared distance of tile-local pixel `pos` from the centre of the whole
+// photo, 0 there and 1 at the corners: the falloff of a manual lens
+// correction's vignetting (Rust `ManualLensModel::vignetting_stops`). Positions
+// outside the photo, such as tile halos, take the value at its edge.
+fn corner_share_at(pos: vec2<i32>) -> f32 {
+    let extent = max(vec2<f32>(Common::full_image_max()), vec2<f32>(1.0));
+    let global = clamp(vec2<f32>(pos + Common::tile_origin()), vec2<f32>(0.0), extent);
+    let offset = 2.0 * global - extent;
+    return dot(offset, offset) / dot(extent, extent);
+}
+
 // Camera RGB `camera_rgb` at tile-local pixel `pos` after camera
-// characterization at the profile's exposure, before the edit's own exposure.
+// characterization at the profile's exposure and a camera look's corner
+// exposure, before the edit's own exposure.
 fn profiled_from_camera_at(camera_rgb: vec3<f32>, pos: vec2<i32>) -> vec3<f32> {
     let characterized = Profile::apply_camera_characterization(
         working_from_camera_at(camera_rgb, pos),
     );
     let profile_exposure_ev = bitcast<f32>(Common::camera_uniforms.profile_flags.z);
-    return characterized * exp2(profile_exposure_ev);
+    let corner_ev = Common::camera_uniforms.corner_exposure_ev * corner_share_at(pos);
+    return characterized * exp2(profile_exposure_ev + corner_ev);
 }
 
 // The profiled scene at a tile-local pixel (`profiled_from_camera_at`). The

@@ -12,7 +12,7 @@ use super::chromatic_aberration::LateralChromaticAberration;
 use super::color_profile::CameraProfile;
 use super::exif_metadata::{ExifSummary, PreservedExifField};
 use super::geometry::LensGeometryMap;
-use super::lens_shading::LensShadingMap;
+use super::lens_shading::{LensShadingMap, LensVignetting};
 use super::noise::NoiseProfile;
 use super::source_format::RenderedImageFormat;
 use super::white_balance_presets::WhiteBalancePreset;
@@ -703,6 +703,14 @@ impl LoadedRaw {
             highlight_source_identity: Default::default(),
             highlight_reference_source: true,
         })
+    }
+
+    /// What the edit's lens correction did to the photo's vignetting.
+    pub fn lens_vignetting(&self) -> LensVignetting {
+        self.lens_shading
+            .as_ref()
+            .map(LensShadingMap::vignetting)
+            .unwrap_or_default()
     }
 
     pub fn pixel_layout(&self) -> PixelLayout {

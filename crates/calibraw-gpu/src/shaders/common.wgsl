@@ -144,7 +144,9 @@ struct CameraUniforms {
     view_transform_mode: u32,
     // SCENE_RENDERING_HUE_PRESERVING, else the current rendering.
     scene_rendering: u32,
-    padding_1_field: u32,
+    // Exposure in EV a camera look gives the photo's corners over its centre
+    // (corner_share_at in scene_source.wgsl).
+    corner_exposure_ev: f32,
     highlight_options: vec4<f32>,
     noise_shot: vec4<f32>,
     noise_read: vec4<f32>,
