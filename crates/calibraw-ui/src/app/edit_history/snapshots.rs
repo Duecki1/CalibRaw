@@ -355,7 +355,7 @@ impl SnapshotState {
 }
 
 impl LensEditState {
-    fn from_saved(lens: SidecarLensEditState) -> Self {
+    pub(super) fn from_saved(lens: SidecarLensEditState) -> Self {
         Self {
             enabled: lens.enabled,
             corrections: lens.corrections(),
@@ -365,7 +365,7 @@ impl LensEditState {
         }
     }
 
-    fn to_saved(&self) -> SidecarLensEditState {
+    pub(super) fn to_saved(&self) -> SidecarLensEditState {
         SidecarLensEditState {
             enabled: self.enabled,
             maker: self.selected_maker.clone(),
@@ -395,6 +395,7 @@ impl EditSnapshot {
             lens: LensEditState::from_saved(edits.lens),
             look_lut: edits.look_lut,
             camera_match: edits.camera_match,
+            local_white_balance: edits.local_white_balance,
             remove: edits.remove,
         }
     }
@@ -409,8 +410,10 @@ impl EditSnapshot {
             exposure: self.exposure,
             geometry: self.geometry,
             camera_profile,
+            camera_profile_unchecked: false,
             look_lut: self.look_lut.clone(),
             camera_match: self.camera_match.clone(),
+            local_white_balance: self.local_white_balance.clone(),
             // Already in masks. The encoder fills the wire field on the
             // worker, so capturing a stack does not duplicate brush strokes.
             subject_refinement: None,

@@ -196,6 +196,7 @@ impl CalibRawApp {
         state.write(&self.egui_ctx);
         self.develop.target_exposure = exposure;
         self.develop.target_look = self.preview_look();
+        self.develop.target_local_white_balance = self.preview_local_white_balance();
         self.preview.original_rendered_state = None;
         self.masks.dirty_layers.fill(true);
         self.masks.detail_dirty_layers.fill(true);

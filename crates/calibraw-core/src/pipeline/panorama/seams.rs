@@ -29,6 +29,7 @@
 use super::maxflow::Graph;
 use super::overview::Overview;
 use super::projection::Grid;
+use anyhow::{ensure, Result};
 use rayon::prelude::*;
 
 /// A grid pixel no frame covers.
@@ -89,14 +90,16 @@ struct Encoded {
 
 /// Finds the seams between `overviews` (on `grid`) after multiplying frame `k` by
 /// `gains[k]`, for a blend whose coarsest band spans `blend_width` output pixels at
-/// `output_scale` pixels per plane unit.
+/// `output_scale` pixels per plane unit. `proceed` is asked before each pair of frames,
+/// whose seam can take seconds, and returns false to cancel.
 pub(super) fn find(
     grid: Grid,
     overviews: &[Overview],
     gains: &[f64],
     blend_width: f64,
     output_scale: f64,
-) -> Seams {
+    proceed: &mut dyn FnMut() -> bool,
+) -> Result<Seams> {
     let (w, h) = (grid.width, grid.height);
     let mut labels: Vec<u16> = (0..w * h)
         .into_par_iter()
@@ -124,6 +127,7 @@ pub(super) fn find(
         .max(1.0) as usize;
     for first in 0..overviews.len() {
         for second in first + 1..overviews.len() {
+            ensure!(proceed(), "Merge cancelled");
             cut_pair(
                 &mut labels,
                 w,
@@ -134,7 +138,7 @@ pub(super) fn find(
             );
         }
     }
-    Seams { grid, labels }
+    Ok(Seams { grid, labels })
 }
 
 fn encode(overview: &Overview, gain: f32) -> Encoded {

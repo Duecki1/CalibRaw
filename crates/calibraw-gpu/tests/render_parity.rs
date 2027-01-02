@@ -11,6 +11,9 @@
 //! mask export writes them: `<name>-mask-<NN>.png` beside it is mask `NN`'s
 //! golden, 16-bit greyscale coverage, compared as the colour goldens are.
 //!
+//! A `merge-<merge>` case develops the master that one of the library's merges makes of a
+//! photo sequence in `data/formats/merge/` ([`merged_input`]).
+//!
 //! Cases render on the machine's GPU, or wgpu's software adapter without one
 //! (Mesa's lavapipe in CI). GPUs round differently, so a render matches when
 //! the mean colour of every [`BLOCK_EDGE`]-pixel square stays within
@@ -29,15 +32,19 @@
 
 use calibraw_core::luts::ResolvedLook;
 use calibraw_core::sidecar::{self, EditState};
+use calibraw_gpu::pipeline::stack::StackBlend;
 use calibraw_gpu::pipeline::{
-    build_proxy, export_mask_pngs, spawn_tiled_export, CameraColorModel, CameraProfileChoice,
+    build_proxy, denoise_burst, export_mask_pngs, merge_hdr_bracket, merge_panorama,
+    spawn_tiled_export, stack_exposures, stack_focus, CameraColorModel, CameraProfileChoice,
     CameraProfileMode, CameraWhiteBalanceModel, CfaKind, CompactPixelMap, ExportBitDepth,
     ExportEvent, ExportFiles, ExportFormat, ExportMetadata, ExportSettings, ExportTarget,
-    GpuProgramPrewarm, LinearSampleFormat, LoadedRaw, LocalAdjustments, MaskPngJob,
-    OutputColorSpace, ProfileColor, ProxySpec, RasterClipping, SourceCorrections, TileSpec,
-    TiledExportJob, ToneCurve,
+    GpuProgramPrewarm, LinearSampleFormat, LoadedRaw, LocalAdjustments, MaskPngJob, MergeJob,
+    MergeOptions, OutputColorSpace, PanoramaOptions, ProfileColor, ProxySpec, RasterClipping,
+    SourceCorrections, TileSpec, TiledExportJob, ToneCurve,
 };
-use calibraw_gpu::{request_headless_device, wgpu, HeadlessAdapter, HeadlessDeviceRequest};
+use calibraw_gpu::{
+    request_headless_device, wgpu, HeadlessAdapter, HeadlessDevice, HeadlessDeviceRequest,
+};
 use image::{ImageBuffer, Rgb, RgbImage};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -78,7 +85,10 @@ fn rendered_cases_match_their_goldens() {
         if let Some(found) = cached_inputs.get(name) {
             return found.clone();
         }
-        let built = input(name);
+        let built = match name.strip_prefix("merge-") {
+            Some(merge) => merged_input(merge, &gpu, &program_prewarm, &output),
+            None => input(name),
+        };
         cached_inputs.insert(name.to_owned(), built.clone());
         built
     };
@@ -349,6 +359,83 @@ fn image_fixture(name: &str) -> Option<PathBuf> {
     )
 }
 
+/// The master of `merge`, written to `output` and opened as the editor opens it. Its
+/// sequence of synthetic photos lies in `data/formats/merge/`:
+/// - `night`: a tripod's view of moving stars and a passing light over a ground that is lit
+///   in the second photo, with two hot photosites and half the exposure in the fourth;
+/// - `burst`: handheld and noisy, with a ball that moves and the lens covered in the last;
+/// - `bracket`: exposures two stops apart of a dark room with a bright window;
+/// - `focus`: focused on the left, the middle and the right;
+/// - `panorama`: views turned by 22 degrees, the last half a stop darker.
+fn merged_input(
+    merge: &str,
+    gpu: &HeadlessDevice,
+    program_prewarm: &Arc<GpuProgramPrewarm>,
+    output: &Path,
+) -> Input {
+    let sequence = match merge {
+        "hdr" => "bracket",
+        "burst-denoise" => "burst",
+        "long-exposure" | "light-trails" | "star-trails" => "night",
+        "focus-stack" => "focus",
+        "panorama" => "panorama",
+        _ => panic!("unknown merge {merge:?}"),
+    };
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../data/formats/merge")
+        .join(sequence);
+    let mut photos: Vec<PathBuf> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    photos.sort();
+    // As the library's dialog opens for each.
+    let options = MergeOptions {
+        align: sequence != "night",
+        remove_hot_pixels: merge == "star-trails",
+        ..MergeOptions::default()
+    };
+    let job = MergeJob {
+        device: &gpu.device,
+        queue: &gpu.queue,
+        photos: &photos,
+        options,
+        denoise: None,
+        program_prewarm: Some(Arc::clone(program_prewarm)),
+    };
+    let path = output.join(format!("merge-{merge}.tif"));
+    let mut file = fs::File::create(&path).unwrap();
+    let progress = |_| true;
+    let merged = match merge {
+        "hdr" => merge_hdr_bracket(job, progress),
+        "burst-denoise" => denoise_burst(job, progress),
+        "long-exposure" => stack_exposures(job, StackBlend::Average, progress),
+        "focus-stack" => stack_focus(job, progress),
+        "panorama" => {
+            merge_panorama(job, PanoramaOptions::default(), Some(output), progress)
+                .and_then(|master| master.write_tiff(&mut file, progress))
+                .unwrap_or_else(|error| panic!("{merge}: {error:#}"));
+            return file_input(&path);
+        }
+        _ => stack_exposures(job, StackBlend::Brightest, progress),
+    };
+    merged
+        .and_then(|master| master.write_tiff(&mut file))
+        .unwrap_or_else(|error| panic!("{merge}: {error:#}"));
+    file_input(&path)
+}
+
+/// A photo file, decoded as the editor decodes it, including its colour metadata and DNG
+/// sensor corrections.
+fn file_input(path: &Path) -> Input {
+    Input {
+        raw: calibraw_core::pipeline::load_raw_file(path)
+            .unwrap_or_else(|error| panic!("{}: {error:#}", path.display())),
+        binned: false,
+        color_space: OutputColorSpace::Srgb,
+    }
+}
+
 /// The synthetic photo a case develops:
 /// - `png-<stem>`, `jpg-<stem>`, `tif-<stem>` and `dng-<stem>`: the corresponding image in
 ///   `data/formats/image`;
@@ -392,15 +479,8 @@ fn input(name: &str) -> Input {
             ..input(sensor)
         };
     }
-    // File-backed cases exercise the same decode as the editor, including
-    // colour metadata and DNG sensor corrections.
     if let Some(path) = image_fixture(name) {
-        return Input {
-            raw: calibraw_core::pipeline::load_raw_file(&path)
-                .unwrap_or_else(|error| panic!("{}: {error:#}", path.display())),
-            binned: false,
-            color_space: OutputColorSpace::Srgb,
-        };
+        return file_input(&path);
     }
     if let Some(sensor) = name.strip_suffix("-hot") {
         let mut raw = input(sensor).raw;
@@ -638,6 +718,7 @@ fn render(
             masks: Arc::unwrap_or_clone(edits.masks),
             remove: Arc::unwrap_or_clone(edits.remove),
             look,
+            local_white_balance: edits.local_white_balance,
             files: ExportFiles::Single(ExportTarget::File(path.to_path_buf())),
             tile_spec,
             settings: ExportSettings {

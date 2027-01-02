@@ -3,7 +3,10 @@ use crate::i18n::tr_fmt;
 use crate::platform::Platform;
 use calibraw_ai::{AiJobEvent, ModelDownloadProgress};
 use eframe::egui;
-use std::sync::mpsc;
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    mpsc, Arc,
+};
 
 pub(crate) fn spawn_ui_worker<T, F>(context: &egui::Context, work: F) -> mpsc::Receiver<T>
 where
@@ -18,6 +21,62 @@ where
         context.request_repaint();
     });
     receiver
+}
+
+/// Work that goes step by step, such as photo by photo: how far it is and
+/// whether it shall stop, shared by its worker and the view that shows it.
+#[derive(Clone, Debug)]
+pub(crate) struct JobSteps(Arc<JobStepsState>);
+
+#[derive(Debug)]
+struct JobStepsState {
+    total: usize,
+    done: AtomicUsize,
+    cancelled: AtomicBool,
+}
+
+impl JobSteps {
+    pub(crate) fn new(total: usize) -> Self {
+        Self(Arc::new(JobStepsState {
+            total,
+            done: AtomicUsize::new(0),
+            cancelled: AtomicBool::new(false),
+        }))
+    }
+
+    /// Has the work stop before its next step, or within the running one
+    /// where that asks [`Self::cancelled`] itself.
+    pub(crate) fn cancel(&self) {
+        self.0.cancelled.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn cancelled(&self) -> bool {
+        self.0.cancelled.load(Ordering::Acquire)
+    }
+
+    /// `items`, one a step, until the work is cancelled.
+    pub(crate) fn each<'a, T: 'a>(
+        &'a self,
+        items: impl IntoIterator<Item = T, IntoIter: 'a>,
+    ) -> impl Iterator<Item = T> + 'a {
+        let mut items = items.into_iter();
+        let mut running = false;
+        std::iter::from_fn(move || {
+            if std::mem::replace(&mut running, true) {
+                self.0.done.fetch_add(1, Ordering::AcqRel);
+            }
+            if self.cancelled() {
+                return None;
+            }
+            items.next()
+        })
+    }
+
+    /// The steps done, of how many.
+    pub(crate) fn done(&self) -> (usize, usize) {
+        let total = self.0.total;
+        (self.0.done.load(Ordering::Acquire).min(total), total)
+    }
 }
 
 /// A preview tool's device resources. First use may spend seconds inside

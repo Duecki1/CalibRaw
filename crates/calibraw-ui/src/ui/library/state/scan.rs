@@ -95,6 +95,10 @@ impl LibraryState {
                     {
                         log::warn!("could not start the library folder scanner: {error}");
                     }
+                    let _ = event_sender.send(ScanEvent::HardDrive {
+                        generation,
+                        hard_drive: crate::platform::is_on_hard_drive(&folder),
+                    });
                     let scan = match scan_folder(&folder, include_subfolders, || {
                         cancellation.load(Ordering::Acquire) != generation
                     }) {
@@ -329,36 +333,26 @@ impl LibraryState {
     }
 
     pub(crate) fn poll_dropped_raw_import(&mut self, context: &egui::Context) {
-        let imported = self
-            .raw_import_receiver
-            .as_ref()
-            .map(mpsc::Receiver::try_recv);
-        match imported {
+        match FileAction::take_finished(&mut self.raw_import) {
             Some(Ok(result)) => {
-                self.raw_import_receiver = None;
                 if !result.imported.is_empty() || !result.imported_folders.is_empty() {
                     self.refresh(context);
                 }
                 self.report(raw_import_status(&result));
             }
-            Some(Err(mpsc::TryRecvError::Disconnected)) => {
-                self.raw_import_receiver = None;
+            Some(Err(mpsc::RecvError)) => {
                 self.report(tr("The dropped RAW import stopped unexpectedly."));
             }
-            Some(Err(mpsc::TryRecvError::Empty)) | None => {}
+            None => {}
         }
     }
 
     pub(crate) fn poll(&mut self, context: &egui::Context) {
         self.poll_folder_tree_walk(context);
         self.poll_developed_renders(context);
-        let pasted = self
-            .asset_transfer_receiver
-            .as_ref()
-            .map(mpsc::Receiver::try_recv);
-        match pasted {
+        self.poll_focus(context);
+        match FileAction::take_finished(&mut self.asset_transfer) {
             Some(Ok(completion)) => {
-                self.asset_transfer_receiver = None;
                 if completion.clear_clipboard {
                     self.image_clipboard = None;
                 } else if let Some(remaining) = completion.remaining_clipboard {
@@ -368,24 +362,21 @@ impl LibraryState {
                 self.report(completion.result.unwrap_or_else(|error| error));
                 self.refresh(context);
             }
-            Some(Err(mpsc::TryRecvError::Disconnected)) => {
-                self.asset_transfer_receiver = None;
+            Some(Err(mpsc::RecvError)) => {
                 self.report(tr("The Library asset transfer stopped unexpectedly."));
             }
-            Some(Err(mpsc::TryRecvError::Empty)) | None => {}
+            None => {}
         }
 
         // Folder imports and operations; never started for a media library.
         {
             self.poll_dropped_raw_import(context);
 
-            let folder_completed = self
-                .folder_operation_receiver
-                .as_ref()
-                .map(mpsc::Receiver::try_recv);
-            match folder_completed {
+            match FileAction::take_finished(&mut self.folder_operation) {
                 Some(Ok(completion)) => {
-                    self.folder_operation_receiver = None;
+                    if let Ok(result) = &completion.result {
+                        self.pinned.follow(&completion.root, result);
+                    }
                     if self.root_folder.as_ref() != Some(&completion.root) {
                         self.report(match completion.result {
                             Ok(_) => tr_fmt(
@@ -404,11 +395,10 @@ impl LibraryState {
                         }
                     }
                 }
-                Some(Err(mpsc::TryRecvError::Disconnected)) => {
-                    self.folder_operation_receiver = None;
+                Some(Err(mpsc::RecvError)) => {
                     self.report(tr("The folder operation stopped unexpectedly."));
                 }
-                Some(Err(mpsc::TryRecvError::Empty)) | None => {}
+                None => {}
             }
         }
 
@@ -432,6 +422,12 @@ impl LibraryState {
             };
 
             match event {
+                ScanEvent::HardDrive {
+                    generation,
+                    hard_drive,
+                } if generation == self.generation.load(Ordering::Acquire) => {
+                    self.set_on_hard_drive(hard_drive);
+                }
                 ScanEvent::FolderTree { generation, tree }
                     if generation == self.generation.load(Ordering::Acquire) =>
                 {
@@ -474,6 +470,7 @@ impl LibraryState {
                                     entry.thumbnail_error = None;
                                     entry.thumbnail_queued = false;
                                     entry.last_used = 0;
+                                    entry.focus.forget_failure();
                                     return entry;
                                 }
                             }
@@ -484,6 +481,7 @@ impl LibraryState {
                     self.forget_missing_selection();
                     self.scanning = false;
                     self.catalog_ready = true;
+                    self.focus.photos_changed();
                     self.thumbnail_progress
                         .begin(generation, self.entries.len());
                     self.status = catalog_status(warning_count, truncated);
@@ -508,6 +506,8 @@ impl LibraryState {
                     match result {
                         Ok(loaded) => {
                             if let Some(metadata) = loaded.display_metadata {
+                                // Which holds the date bursts are found by.
+                                self.focus.photos_changed();
                                 date_sort_changed |= apply_display_metadata(
                                     &mut self.entries[index].asset,
                                     &metadata,

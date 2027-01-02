@@ -4,7 +4,7 @@
 
 use super::display_raster::{
     coding_of, encoded_rgb_to_scene_linear_rec2020, ensure_finite, oriented_dimensions,
-    scene_linear_thumbnail, EncodedColorSpace, Primaries, Transfer,
+    rgb8_convert_to_srgb, scene_linear_thumbnail, EncodedColorSpace, Primaries, Transfer,
 };
 use super::exif_metadata::{exif_names_adobe_rgb, ExifSummary};
 use super::output_color::OutputColorSpace;
@@ -17,7 +17,7 @@ use crate::matrix::transform;
 use crate::thumbnail_cache::thumbnail_dimensions;
 use anyhow::{anyhow, Context, Result};
 use image::metadata::Orientation;
-use image::{DynamicImage, ImageDecoder, ImageFormat};
+use image::{DynamicImage, ImageDecoder, ImageFormat, RgbImage};
 use rayon::iter::{IndexedParallelIterator, ParallelIterator};
 use rayon::slice::ParallelSliceMut;
 use std::fs::File;
@@ -60,6 +60,17 @@ pub(super) fn load_rendered_thumbnail(
     Ok(scene_linear_thumbnail(width, height, &rgb, true))
 }
 
+/// The photo's own pixels, upright, as 8-bit sRGB.
+pub(super) fn load_rendered_picture(path: &Path, format: RenderedImageFormat) -> Result<RgbImage> {
+    let DecodedImage { pixels, color } = decode(path, format)?;
+    let mut image = pixels.into_rgb8();
+    if let Err(error) = rgb8_convert_to_srgb(&mut image, color.encoded()) {
+        warn_unsupported_icc(path, error);
+        rgb8_convert_to_srgb(&mut image, color.coded())?;
+    }
+    Ok(image)
+}
+
 pub(super) fn load_rendered_display_metadata(
     path: &Path,
     format: RenderedImageFormat,
@@ -90,6 +101,19 @@ impl SourceColor {
         primaries: Primaries::Srgb,
         transfer: Transfer::Srgb,
     };
+
+    fn coded(&self) -> EncodedColorSpace<'_> {
+        EncodedColorSpace::Coded {
+            primaries: self.primaries,
+            transfer: self.transfer,
+        }
+    }
+
+    fn encoded(&self) -> EncodedColorSpace<'_> {
+        self.icc
+            .as_deref()
+            .map_or(self.coded(), EncodedColorSpace::Icc)
+    }
 }
 
 impl DecodedImage {
@@ -140,18 +164,9 @@ impl DecodedImage {
 
     fn into_scene_linear_rec2020(self, path: &Path) -> Result<Vec<f32>> {
         let mut rgb = self.pixels.into_rgb32f().into_raw();
-        let coded = EncodedColorSpace::Coded {
-            primaries: self.color.primaries,
-            transfer: self.color.transfer,
-        };
-        let space = self
-            .color
-            .icc
-            .as_deref()
-            .map_or(coded, EncodedColorSpace::Icc);
-        if let Err(error) = encoded_rgb_to_scene_linear_rec2020(&mut rgb, space) {
+        if let Err(error) = encoded_rgb_to_scene_linear_rec2020(&mut rgb, self.color.encoded()) {
             warn_unsupported_icc(path, error);
-            encoded_rgb_to_scene_linear_rec2020(&mut rgb, coded)?;
+            encoded_rgb_to_scene_linear_rec2020(&mut rgb, self.color.coded())?;
         }
         ensure_finite(&rgb)?;
         Ok(rgb)

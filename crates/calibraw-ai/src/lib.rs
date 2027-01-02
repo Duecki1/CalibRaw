@@ -3,6 +3,7 @@ pub mod pipeline {
 }
 
 mod config;
+mod job_stop;
 mod jobs;
 pub mod models;
 mod placement;

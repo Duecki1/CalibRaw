@@ -10,7 +10,7 @@ when updating the listing:
 - `title.txt`: app name, at most 50 characters.
 - `short_description.txt`: summary, at most 80 characters.
 - `full_description.txt`: full description, at most 4,000 characters; simple HTML is supported.
-- `images/icon.png`: existing CalibRaw icon from `packaging/icons/calibraw-1024.png`.
+- `images/icon.png`: the square app icon, written by `cargo xtask icons`.
 - `images/featureGraphic.jpg`: landscape composite of the three Android screenshots.
 - `images/phoneScreenshots/`: Android screenshots in filename order: library, editing, and subject masking. Use PNG or JPEG images; desktop screenshots do not belong in this Android listing.
 - `changelogs/default.txt`: current release notes, at most 500 characters. Update this for each release. F-Droid uses it as a fallback when there is no changelog named for the current Android version code.

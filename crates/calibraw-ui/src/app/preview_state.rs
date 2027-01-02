@@ -313,6 +313,13 @@ impl PreviewUvRect {
         min: [0.0, 0.0],
         max: [1.0, 1.0],
     };
+
+    /// Whether this part of the image includes all of `other`.
+    pub(crate) fn covers(self, other: Self) -> bool {
+        (0..2).all(|axis| {
+            self.min[axis] <= other.min[axis] + 1e-6 && self.max[axis] >= other.max[axis] - 1e-6
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -460,6 +467,7 @@ pub(crate) struct LoadedPreview {
     /// The edit's LUT, and its table when the LUT library holds it.
     pub(super) look_lut: Option<crate::luts::LookLut>,
     pub(super) look_lut_table: Option<Arc<crate::luts::CubeLut>>,
+    pub(super) local_white_balance: Option<Arc<crate::pipeline::LocalWhiteBalanceMap>>,
     /// The Camera match the photo opened with: its saved one, or one fitted
     /// as it opened (`camera_match.rs`).
     pub(super) camera_match: crate::pipeline::camera_look::CameraMatch,
@@ -625,6 +633,7 @@ impl DetailRebuild {
 
 pub(crate) struct PreviewState {
     pub(crate) clipping: preview_clipping::ClippingState,
+    pub(crate) focus_overlay: focus_overlay::FocusOverlayState,
     pub(crate) histogram: preview_histogram::HistogramState,
     pub(crate) gpu_pipeline: Option<FittedPipeline>,
     pub(crate) program_template: Option<RawGpuProgramTemplate>,
@@ -696,6 +705,8 @@ pub(crate) struct PreviewState {
     /// The original Compare's Split view and Side by side paint beside the
     /// edit.
     pub(crate) compare_original: OriginalPictures,
+    /// Fades the preview between the edit and the original.
+    pub(crate) original_fade: OriginalFade,
     pub(crate) pending_stage: Option<ProcessingStage>,
     /// A sharp preview (fitted or zoomed crop) was rendered in the Draft tier
     /// while a control was dragged; its output stage is rendered again in

@@ -209,12 +209,18 @@ impl PanoramaBuilder {
         Ok(())
     }
 
-    /// Registers the frames and lays out the panorama in `projection`.
-    pub fn solve(self, projection: ProjectionChoice) -> Result<PanoramaLayout> {
+    /// Registers the frames and lays out the panorama in `projection`. `proceed` is asked
+    /// between the steps and returns false to cancel.
+    pub fn solve(
+        self,
+        projection: ProjectionChoice,
+        mut proceed: impl FnMut() -> bool,
+    ) -> Result<PanoramaLayout> {
         let Self { frames, features } = self;
         ensure!(frames.len() >= 2, "Select at least two RAW frames");
         let labels: Vec<String> = frames.iter().map(|f| f.label.clone()).collect();
         let putative = matching::match_frames(&features);
+        ensure!(proceed(), "Merge cancelled");
         let (pinholes, lens, pairs) = verify_pairs(&frames, &features, &putative);
         crate::diagnostics::record(format!(
             "Panorama: {} of {} frame pairs verified",
@@ -269,7 +275,8 @@ impl PanoramaBuilder {
             &gains,
             (1u64 << levels) as f64,
             output.scale,
-        );
+            &mut proceed,
+        )?;
         Ok(PanoramaLayout {
             frames: frames
                 .into_iter()
@@ -480,14 +487,14 @@ impl PanoramaLayout {
 
     /// Renders the panorama top to bottom in strips as tall as the regions that fit
     /// `memory_bytes` of working memory, and hands each to `sink` as linear camera RGB
-    /// (reference exposure, row-major, `width` pixels per row). `progress` reports and
-    /// returns false to cancel.
+    /// (reference exposure, row-major, `width` pixels per row). `progress` gets the number
+    /// of the region it starts and of all regions, and returns false to cancel.
     pub fn composite(
         &self,
         store: &dyn FrameStore,
         memory_bytes: u64,
         mut sink: impl FnMut(&[f32]) -> Result<()>,
-        mut progress: impl FnMut(String) -> bool,
+        mut progress: impl FnMut(usize, usize) -> bool,
     ) -> Result<()> {
         let tile = self.tile_size(memory_bytes);
         let halo = self.halo();
@@ -502,11 +509,7 @@ impl PanoramaLayout {
             strip.resize(width * strip_height * 3, 0.0f32);
             for column in 0..columns {
                 ensure!(
-                    progress(format!(
-                        "Blending part {}/{}",
-                        row * columns + column + 1,
-                        rows * columns
-                    )),
+                    progress(row * columns + column + 1, rows * columns),
                     "Merge cancelled"
                 );
                 let origin = [

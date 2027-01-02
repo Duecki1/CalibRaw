@@ -2,6 +2,7 @@ use super::*;
 use crate::pipeline::{BinnedClipping, LensShadingMap, PixelLayout, TONE_GUIDE_CELL_SIZE};
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 use wgpu::util::DeviceExt;
 
@@ -13,6 +14,13 @@ pub(super) const IMAGE_LIGHT_BANDS: u32 = 16;
 /// Bytes of one grid cell: an RGBA f32 sum per band.
 pub(super) const IMAGE_LIGHT_CELL_BYTES: u64 = IMAGE_LIGHT_BANDS as u64 * 16;
 pub(super) const IMAGE_LIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+/// Broad light (tone_analysis.wgsl): grid cells along the full image's longer
+/// edge, and the brightnesses each is split into. The texture and the cell
+/// buffer are sized for a square grid.
+pub(super) const BROAD_LIGHT_GRID_LONG: u32 = 32;
+pub(super) const BROAD_LIGHT_BINS: u32 = 56;
+pub(super) const BROAD_LIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// Contours (tone_analysis.wgsl, `ContourCell` in common.wgsl): grid cells
 /// along the full image's longer edge and the bins each cell counts. The cell
@@ -61,6 +69,12 @@ pub(super) const HAZE_MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb
 /// Bytes of an image-light grid of `edge` × `edge` cells.
 pub(super) const fn image_light_cells_bytes(edge: u32) -> u64 {
     edge as u64 * edge as u64 * IMAGE_LIGHT_CELL_BYTES
+}
+
+/// Bytes of a broad light grid of `edge` × `edge` cells with `bins` brightnesses:
+/// a sum and a count for each.
+pub(super) const fn broad_light_cells_bytes(edge: u32, bins: u32) -> u64 {
+    edge as u64 * edge as u64 * bins as u64 * 8
 }
 
 /// Bytes of a contour grid of `edge` × `edge` cells.
@@ -562,6 +576,27 @@ pub(super) fn build_gpu_resource_plan(input: GpuResourcePlanInput) -> Result<Gpu
             1,
             1,
             IMAGE_LIGHT_FORMAT,
+        )?,
+    );
+    push_entry(
+        &mut entries,
+        "broad light grid buffer",
+        GpuResourceResidency::OnDemand,
+        aligned_buffer_bytes(broad_light_cells_bytes(
+            BROAD_LIGHT_GRID_LONG,
+            BROAD_LIGHT_BINS,
+        ))?,
+    );
+    push_entry(
+        &mut entries,
+        "broad light texture",
+        GpuResourceResidency::OnDemand,
+        texture_allocation_bytes(
+            BROAD_LIGHT_GRID_LONG,
+            BROAD_LIGHT_GRID_LONG,
+            BROAD_LIGHT_BINS,
+            1,
+            BROAD_LIGHT_FORMAT,
         )?,
     );
     push_entry(
@@ -1455,14 +1490,17 @@ pub(super) fn compile_compute_pipeline(
     ));
     calibraw_core::diagnostics::flush();
     let started = Instant::now();
-    let pipeline = device.create_compute_pipeline(&descriptor);
+    // Unwind safety: a panic goes on below, once it is recorded as a return.
+    let pipeline = catch_unwind(AssertUnwindSafe(|| {
+        device.create_compute_pipeline(&descriptor)
+    }));
     // Returning does not establish successful validation: the caller's error
     // scope owns that result. A native crash has no matching return record.
     calibraw_core::diagnostics::record(format!(
         "GPU program compilation returned #{id} in {:.3}s",
         started.elapsed().as_secs_f64()
     ));
-    pipeline
+    pipeline.unwrap_or_else(|panic| resume_unwind(panic))
 }
 
 /// Copies the whole of `source` into `destination`, a texture of the same
@@ -1561,6 +1599,23 @@ pub(super) fn storage_texture_entry(
             access,
             format,
             view_dimension: wgpu::TextureViewDimension::D2,
+        },
+        count: None,
+    }
+}
+
+/// A 3D texture that a shader only writes.
+pub(super) fn storage_texture_3d_entry(
+    binding: u32,
+    format: wgpu::TextureFormat,
+) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::StorageTexture {
+            access: wgpu::StorageTextureAccess::WriteOnly,
+            format,
+            view_dimension: wgpu::TextureViewDimension::D3,
         },
         count: None,
     }
@@ -1742,13 +1797,13 @@ pub(super) fn texture_entry(
     }
 }
 
-/// An unfiltered 3D float texture, read with `textureLoad`.
-pub(super) fn texture_3d_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+/// A 3D float texture; one that is not `filterable` is read with `textureLoad`.
+pub(super) fn texture_3d_entry(binding: u32, filterable: bool) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::COMPUTE,
         ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            sample_type: wgpu::TextureSampleType::Float { filterable },
             view_dimension: wgpu::TextureViewDimension::D3,
             multisampled: false,
         },

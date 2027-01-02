@@ -107,8 +107,10 @@ Where more than one graphics API works, such as Direct3D 12 and Vulkan on Window
 - **Android App:** An ARM64 NDK build with 16 KB memory page support, touch layouts, and MediaStore exporting.
 - **Non-Destructive Edits:** All sliders, curves, and masks are saved to lightweight `.calibraw` JSON sidecar files. Importing a photo brings its sidecar and XMP file along; on Android, select them together with the photo.
 - **Virtual Copies:** Give a photo several independent edits without copying its file; each copy has its own sidecar, rating, flag and color label.
+- **Focus Check:** Show every photo in the library at 100% where the camera focused, or go through them in Quick preview, which shows their metadata, marks the focus point and outlines what is sharp. The sharpest frame of a burst is marked, and possibly soft photos can be filtered. The focus point is read from the files of Canon, Nikon Z, Sony, Fujifilm, Panasonic, Leica and Olympus/OM System cameras and from the standard EXIF field; without one, the middle of the photo is shown.
 - **Presets:** Save any combination of adjustment groups, masks and profile choices as a named preset, apply it in Develop or to a whole Library selection, and share it as a `.calibraw-preset` file. Imported `.xmp` presets stay as their source, so unsupported settings are kept for later versions; their tone curves, Point Color, lens corrections and Subject, Background, Sky, gradient and luminance-range masks are translated on load.
 - **LUTs:** Import `.cube` 3D LUTs, or link a folder of them and use its files where they are, and apply one per photo with an Amount slider. Batch exports can apply a preset and a LUT to every photo without changing their edits.
+- **Batch Edit:** Turn AI Denoise and lens correction on for a whole Library selection, each photo with its own lens, or change exposure, tone, color and orientation starting from each photo's own settings.
 - **Tiled Export & CLI:** Exports large RAW files in tiles to avoid GPU memory limits, plus a command-line tool for batch rendering.
 - **JPEG XL Export:** Exports lossless `.jxl` images at 8-bit or 16-bit precision, including EXIF metadata when enabled.
 - **Edit Replay:** Export a short 30 FPS MP4 that replays the current edit by category.
@@ -133,6 +135,9 @@ Where more than one graphics API works, such as Direct3D 12 and Vulkan on Window
 - **Chromatic Aberration Removal:** Works with any lens, profiled or not. Measures how far red and blue sit from green across the frame and moves them back into place, then removes the purple, blue and green fringes that remain along high-contrast edges.
 - **HDR Merge:** Combine multiple bracketed RAW exposures into one extended-range image.
 - **Focus Stacking:** Combine RAW frames focused at different distances into one image that is sharp throughout.
+- **Long Exposure:** Merge a sequence shot from a tripod into one long exposure that smooths what moves or keeps the light trails.
+- **Star Trails:** Merge photos of the night sky into star trails, leaving out most of the noise and hot pixels such stacks collect.
+- **Burst Denoise:** Align a burst of equal RAW exposures and average out its noise. Where something moved, one photo is kept.
 
 ### Masking & AI
 - **Masks:** Brush, Linear Gradient, Radial Gradient, and Shape masks with independent curves and adjustments.
@@ -154,6 +159,7 @@ Apply effects to the whole photo or stack them on a local mask. The Effects card
 - **Grain:** Add photographic texture with adjustable size, roughness, color, and seed. Use a local mask for selective grain or Fullscreen for a film finish.
 - **Halation:** Add warm halos around bright highlights, with radius, highlight threshold, and warmth controls. The halo appears only inside the mask, including light from nearby highlights outside it.
 - **Vignette:** Darken edges with negative amounts or brighten them with positive amounts. Adjust the falloff, shape, center, and highlight protection. Its center follows the cropped, rotated frame; the other position pads use the full image.
+- **Surface:** Change how a material looks through the contrast of the photo's own detail, on any colour of surface. Shine takes highlights from matte to wet and glossy, Glow flattens or lifts the soft, broad sheen, Pores & Lines smooths or roughens pores and wrinkles, and Blotches cleans or weathers the surface. Mask skin, leather, paint or stone to change only that.
 - **Pixelate:** Turn selected areas into a mosaic with adjustable block size.
 - **Color Fringe:** Split edges into red, green and blue fringes, outward from the image center as a lens does (Lens) or along one direction (Shift). Prism spreads the three copies into a rainbow.
 

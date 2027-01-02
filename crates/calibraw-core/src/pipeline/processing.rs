@@ -84,15 +84,15 @@ pub fn keeps_tone_statistics(before: &ExposureParams, after: &ExposureParams) ->
 
 /// Whether rendering `exposure` with `masks` may read a map made from the whole
 /// photo: the haze map of Dehaze, or what an effect takes from the lights,
-/// contours or depth of the scene. These depend on the size of the frame they
-/// are made from, and on its noise.
+/// contours, broad light or depth of the scene. These depend on the size of the
+/// frame they are made from, and on its noise.
 pub fn reads_full_image_maps(exposure: &ExposureParams, masks: &MaskStack) -> bool {
     exposure.dehaze != 0.0 || masks.reads_full_image_maps()
 }
 
 /// The first stage a look changed from `before` to `after` reaches: tone
-/// analysis measures the scene with a camera look's exposure and balance, and
-/// the table is applied to the output. `None` when both render alike.
+/// analysis measures the scene with a camera look's offsets, and the table is
+/// applied to the output. `None` when both render alike.
 pub fn affected_look_stage(
     before: Option<&ResolvedLook>,
     after: Option<&ResolvedLook>,
@@ -100,7 +100,7 @@ pub fn affected_look_stage(
     if before == after {
         return None;
     }
-    let scene = |look: Option<&ResolvedLook>| look.map(ResolvedLook::scene).unwrap_or_default();
+    let scene = |look: Option<&ResolvedLook>| look.map(|look| look.scene).unwrap_or_default();
     Some(if scene(before) == scene(after) {
         ProcessingStage::Output
     } else {
@@ -154,6 +154,7 @@ impl RawStageControls {
             vibrance: _,
             treatment: _,
             brightness: _,
+            parametric_curve: _,
             tone_curve: _,
             tone_curve_response: _,
             tone_curve_red: _,

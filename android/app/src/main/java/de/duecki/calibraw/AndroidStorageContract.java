@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -34,7 +35,8 @@ final class AndroidStorageContract {
     /**
      * The XMP sidecar other photo apps keep beside a photo. The one named after the photo's full
      * name belongs to it alone, so it is renamed and deleted with it, as on desktop
-     * (calibraw_core::sidecar::raw_companion_paths).
+     * (calibraw_core::sidecar::raw_companion_paths). The one named without the photo's extension
+     * is renamed with the last photo of that name ({@link #basenameXmpToRename}).
      */
     static final String XMP_SUFFIX = ".xmp";
     /**
@@ -163,9 +165,12 @@ final class AndroidStorageContract {
         if (!basename) {
             return companionDisplayName(rawDisplayName, XMP_SUFFIX);
         }
-        String name = companionDisplayName(rawDisplayName, "");
+        return withoutExtension(companionDisplayName(rawDisplayName, "")) + XMP_SUFFIX;
+    }
+
+    private static String withoutExtension(String name) {
         int dot = name.lastIndexOf('.');
-        return (dot > 0 ? name.substring(0, dot) : name) + XMP_SUFFIX;
+        return dot > 0 ? name.substring(0, dot) : name;
     }
 
     static String companionDisplayName(String rawDisplayName, String suffix) {
@@ -200,6 +205,40 @@ final class AndroidStorageContract {
     static boolean isBasenameXmpOf(String name, String photoName) {
         int dot = photoName.lastIndexOf('.');
         return dot > 0 && name.equalsIgnoreCase(photoName.substring(0, dot) + XMP_SUFFIX);
+    }
+
+    /**
+     * The XMP sidecar among the {@code names} of a folder that is renamed with {@code photoName}
+     * to {@code requestedName}: the one named after the photo without its extension, unless
+     * another photo there shares it. Null when there is none to rename.
+     *
+     * @throws IllegalStateException when the photo would take an XMP that is there for its own
+     */
+    static String basenameXmpToRename(
+            Collection<String> names, String photoName, String requestedName) {
+        if (withoutExtension(photoName).equals(withoutExtension(requestedName))) {
+            return null;
+        }
+        String xmp = null;
+        String taken = null;
+        boolean shared = false;
+        boolean joins = false;
+        for (String name : names) {
+            if (isBasenameXmpOf(name, photoName)) {
+                xmp = name;
+            } else if (isBasenameXmpOf(name, requestedName)) {
+                taken = name;
+            } else if (!name.equals(photoName) && isSupportedImageName(name)) {
+                String other = withoutExtension(name);
+                shared |= other.equalsIgnoreCase(withoutExtension(photoName));
+                joins |= other.equalsIgnoreCase(withoutExtension(requestedName));
+            }
+        }
+        // An XMP that is another photo's stays shared with the photo that joins it.
+        if (xmp != null && taken != null && (!shared || !joins)) {
+            throw new IllegalStateException(taken + " already exists");
+        }
+        return shared ? null : xmp;
     }
 
     static String importPartialName(String destinationName) {

@@ -19,14 +19,15 @@
 //!   photo is opened (`LoadedRaw::resolve_white_balance`,
 //!   `pipeline/raw_loader/white_balance.rs`). Their file layout is read and
 //!   written by `white_balance_offsets`.
-//! - Performance settings versions 1 to 9: the old desktop decoded-RAW
+//! - Performance settings versions 1 to 10: the old desktop decoded-RAW
 //!   cache default, automatic vignetting correction, Develop navigation
 //!   labels, on memory-constrained devices the Preview quality tiers, the
 //!   Develop card order before Calibration moved above Lens Corrections, the
 //!   export watermark's margin before it became an offset from its anchor
-//!   (`SavedWatermark::margin`), and the export watermark's kind, an image
-//!   before text watermarks existed, updated when the settings are loaded
-//!   (`calibraw-ui`, `performance_settings.rs`).
+//!   (`SavedWatermark::margin`), the export watermark's kind, an image
+//!   before text watermarks existed, and HDD mode turned on before it became
+//!   automatic, updated when the settings are loaded (`calibraw-ui`,
+//!   `performance_settings.rs`).
 //! - The dragged height of the tool sheet that v1.6.0 and v1.6.1 saved on
 //!   Android, which starts at its own height again (`calibraw-ui`,
 //!   `app/lifecycle/startup.rs`).
@@ -137,6 +138,7 @@ pub(crate) mod negative_dehaze;
 pub(crate) mod negative_highlights;
 pub(crate) mod older_readers;
 pub mod onnx_runtime_selection;
+pub(crate) mod persistent_history;
 pub(crate) mod point_curve_slots;
 mod profile_tone_curves;
 mod scene_depth_controls;

@@ -42,7 +42,11 @@ pub(in crate::app) const fn generated_model(feature: AiFeature) -> Option<AiMask
         AiFeature::Subject => Some(AiMaskModel::Subject),
         AiFeature::Sky => Some(AiMaskModel::Sky),
         AiFeature::SceneDepth => Some(AiMaskModel::Depth),
-        AiFeature::Object | AiFeature::People | AiFeature::Remove | AiFeature::Denoise => None,
+        AiFeature::Object
+        | AiFeature::People
+        | AiFeature::Remove
+        | AiFeature::Denoise
+        | AiFeature::AutoWhiteBalance => None,
     }
 }
 
@@ -63,6 +67,7 @@ impl ForegroundOperationKind {
             Self::Ai(AiFeature::People) => tr("Preparing people mask"),
             Self::Ai(AiFeature::Remove) => tr("Applying Remove"),
             Self::Ai(AiFeature::Denoise) => tr("Applying AI denoise"),
+            Self::Ai(AiFeature::AutoWhiteBalance) => tr("Estimating white balance"),
             Self::LensCorrection => tr("Applying lens correction"),
             Self::AutoGeometry(kind) => kind.title(),
             Self::CameraMatch => tr("Applying Camera match"),
@@ -79,6 +84,7 @@ impl ForegroundOperationKind {
             Self::Ai(AiFeature::People) => tr("People mask ready"),
             Self::Ai(AiFeature::Remove) => tr("Remove applied"),
             Self::Ai(AiFeature::Denoise) => tr("AI denoise applied"),
+            Self::Ai(AiFeature::AutoWhiteBalance) => tr("Neutralize finished"),
             Self::LensCorrection => tr("Lens correction applied"),
             // Not that the photo changed: it may be level or upright already.
             Self::AutoGeometry(AutoGeometry::Straighten) => tr("Straightening finished"),
@@ -143,6 +149,9 @@ impl CalibRawApp {
                 .model_presence(&self.ai_model_root()),
             AiFeature::Denoise => {
                 ModelPresence::current_if(self.ai.ai_denoise_quality.models_are_present())
+            }
+            AiFeature::AutoWhiteBalance => {
+                calibraw_ai::models::auto_wb::model_presence(&self.ai_model_root())
             }
         };
         if presence == ModelPresence::Previous && self.ai.previous_models.contains(feature) {
@@ -255,6 +264,13 @@ impl CalibRawApp {
             .then_some(consent)
     }
 
+    /// Whether a `feature` job the user asks for must download something
+    /// first.
+    pub(in crate::app) fn ai_download_needed(&self, feature: AiFeature) -> bool {
+        self.consent_needed(feature, AiJobOrigin::Requested, AiConsentRequester::Editor)
+            .is_some()
+    }
+
     /// The question about a `feature` job, with what it must download now.
     pub(in crate::app) fn ai_consent(
         &self,
@@ -300,6 +316,7 @@ impl CalibRawApp {
                 }
             }
             AiFeature::Denoise => self.start_ai_denoise(downloads, None),
+            AiFeature::AutoWhiteBalance => self.start_auto_wb(downloads),
             AiFeature::Subject
             | AiFeature::Sky
             | AiFeature::SceneDepth
@@ -338,6 +355,9 @@ impl CalibRawApp {
                 self.inpaint.pending_retouch = None;
                 self.inpaint.last_brush_uv = None;
             }
+            // Like a cancelled one, a declined Library refresh keeps the
+            // photo's AI denoise for its next open.
+            AiFeature::Denoise if self.ai.library_mask_refresh.is_some() => {}
             AiFeature::Denoise => {
                 // Declining a restore turns off a saved edit, so record it.
                 let changed = self.develop.exposure.ai_denoise_enabled;
@@ -347,7 +367,10 @@ impl CalibRawApp {
                     self.note_edit_changed();
                 }
             }
-            AiFeature::Subject | AiFeature::Sky | AiFeature::SceneDepth => {}
+            AiFeature::Subject
+            | AiFeature::Sky
+            | AiFeature::SceneDepth
+            | AiFeature::AutoWhiteBalance => {}
         }
         if is_content_feature(feature) && self.ai.update.is_some() {
             self.cancel_ai_update();

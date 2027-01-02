@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::i18n::{tr, tr_fmt};
+use crate::performance_settings::PinnedFolder;
+use crate::ui::progress_dialog::ProgressCancel;
 use egui_phosphor::bold;
 use moduwu_design::MenuItem;
 
@@ -30,6 +32,7 @@ struct RootTreeView<'a> {
     selected_folder: Option<&'a str>,
     /// Set on a linked folder, with whether its last scan could reach it.
     linked: Option<(&'a crate::platform::LinkedFolder, bool)>,
+    pinned: &'a PinnedFolders,
     action_in_progress: bool,
 }
 
@@ -39,6 +42,7 @@ impl<'a> RootTreeView<'a> {
         folders: &'a [crate::platform::LibraryFolder],
         selected_folder: Option<&'a str>,
         linked: Option<(&'a crate::platform::LinkedFolder, bool)>,
+        pinned: &'a PinnedFolders,
         action_in_progress: bool,
     ) -> Self {
         let mut children_by_parent = HashMap::<&str, Vec<&crate::platform::LibraryFolder>>::new();
@@ -53,6 +57,7 @@ impl<'a> RootTreeView<'a> {
             children_by_parent,
             selected_folder,
             linked,
+            pinned,
             action_in_progress,
         }
     }
@@ -107,8 +112,15 @@ fn show_android_library_folder_node(
         });
     }
     let shown = tree.selected_folder.is_some();
-    if shown || linked.is_some() {
+    let pinnable = PinnedFolder::media(tree.key, path);
+    if shown || pinnable.is_some() {
         moduwu_design::context_menu(&row.row, |ui| {
+            if let Some(folder) = &pinnable {
+                if pin_menu_item(ui, tree.pinned, folder) {
+                    *requested_action =
+                        Some(AndroidLibraryFolderUiAction::TogglePin(folder.clone()));
+                }
+            }
             if shown {
                 let new_item = MenuItem::new(tr("New folder here…")).icon(bold::FOLDER_PLUS);
                 if ui.add(new_item).clicked() {
@@ -168,6 +180,7 @@ fn show_root_tree(
     shown_root: &str,
     selected_folder: &str,
     linked: Option<(&crate::platform::LinkedFolder, bool)>,
+    pinned: &PinnedFolders,
     action_in_progress: bool,
     requested_action: &mut Option<AndroidLibraryFolderUiAction>,
 ) {
@@ -180,6 +193,7 @@ fn show_root_tree(
         folders,
         (key == shown_root).then_some(selected_folder),
         linked,
+        pinned,
         action_in_progress,
     );
     show_android_library_folder_node(ui, &view, "", label, 0, expanded, requested_action);
@@ -211,16 +225,47 @@ pub(super) fn apply_android_library_folder_ui_action(
                 focus_requested: false,
             });
         }
+        AndroidLibraryFolderUiAction::TogglePin(folder) => app.library.toggle_pinned_folder(folder),
         AndroidLibraryFolderUiAction::Refresh => app.library.refresh(context),
     }
 }
 
-pub(in crate::ui::library) fn start_local_library_ai_mask_refresh(
-    app: &mut CalibRawApp,
-    assets: &[LibraryAsset],
-    frame: &eframe::Frame,
-) {
-    app.start_library_ai_mask_refresh(photos_of(assets), frame);
+/// The pinned folders as rows; not one of a linked folder that is not listed.
+fn pinned_rows<'a>(
+    pinned: &'a [PinnedFolder],
+    media: &MediaLibraryState,
+    action_in_progress: bool,
+) -> Vec<PinnedRow<'a>> {
+    pinned
+        .iter()
+        .filter_map(|folder| {
+            let PinnedFolder::Media { root, path } = folder else {
+                return None;
+            };
+            let root_label = if root.is_empty() {
+                tr("Library")
+            } else {
+                let linked = &media.linked_folders;
+                &linked.iter().find(|folder| &folder.key == root)?.label
+            };
+            let parent = android_folder_parent(path);
+            Some(PinnedRow {
+                folder,
+                name: match path.rsplit('/').next() {
+                    Some("") | None => root_label.to_owned(),
+                    Some(name) => name.to_owned(),
+                },
+                parent: (!path.is_empty()).then(|| match parent.rsplit('/').next() {
+                    Some("") | None => root_label.to_owned(),
+                    Some(name) => name.to_owned(),
+                }),
+                location: android_library_location_label(root_label, path),
+                selected: &media.root == root && &media.folder == path,
+                enabled: !action_in_progress,
+                available: !media.unavailable_roots.contains(root),
+            })
+        })
+        .collect()
 }
 
 pub(in crate::ui::library) fn start_local_library_export(
@@ -277,6 +322,22 @@ pub(in crate::ui::library) fn show_local_folder_tree(
     action_in_progress: bool,
 ) {
     let can_link = app.caps().linked_folders;
+    let mut requested_action = show_pinned_folders(
+        ui,
+        &pinned_rows(
+            app.library.pinned_folders(),
+            &app.library.media,
+            action_in_progress,
+        ),
+    )
+    .and_then(|action| match action {
+        PinnedRowAction::Open(PinnedFolder::Media { root, path }) => {
+            Some(AndroidLibraryFolderUiAction::Select { root, folder: path })
+        }
+        PinnedRowAction::Open(PinnedFolder::Local { .. }) => None,
+        PinnedRowAction::Unpin(folder) => Some(AndroidLibraryFolderUiAction::TogglePin(folder)),
+    });
+    let pinned = &app.library.pinned;
     let MediaLibraryState {
         folder: selected_folder,
         trees,
@@ -285,7 +346,6 @@ pub(in crate::ui::library) fn show_local_folder_tree(
         unavailable_roots,
         ..
     } = &mut app.library.media;
-    let mut requested_action = None;
 
     moduwu_design::tree(ui, |ui| {
         show_root_tree(
@@ -296,6 +356,7 @@ pub(in crate::ui::library) fn show_local_folder_tree(
             root,
             selected_folder,
             None,
+            pinned,
             action_in_progress,
             &mut requested_action,
         );
@@ -315,6 +376,7 @@ pub(in crate::ui::library) fn show_local_folder_tree(
                     root,
                     selected_folder,
                     Some((folder, available)),
+                    pinned,
                     action_in_progress,
                     &mut requested_action,
                 );
@@ -352,19 +414,25 @@ pub(in crate::ui::library) fn show_page_dialogs(ui: &mut Ui, app: &mut CalibRawA
     show_unlink_folder_dialog(ui, app);
     if let Some(status) = app.android.photo_import {
         let tip = app.progress_tip(ui.ctx());
-        show_photo_import_progress(ui, status, tip);
+        if show_photo_import_progress(ui, status, tip) {
+            app.android.cancel_photo_import(&*app.platform);
+        }
     }
 }
 
 /// Covers the gap between picking photos and their placeholders appearing.
-/// Android copies them without a way to cancel, so the dialog has no buttons.
+/// Returns whether to cancel the copy.
+#[must_use]
 fn show_photo_import_progress(
     ui: &mut Ui,
     status: crate::app::PhotoImportStatus,
     tip: crate::ui::progress_tips::ProgressTipView,
-) {
-    let progress = match status {
-        crate::app::PhotoImportStatus::Copying(progress) => {
+) -> bool {
+    let (progress, cancel) = match status {
+        crate::app::PhotoImportStatus::Copying {
+            progress,
+            cancelling,
+        } => (
             crate::app::ForegroundProgress::fraction(
                 if progress.total == 0 {
                     0.0
@@ -378,23 +446,29 @@ fn show_photo_import_progress(
                         ("total", &progress.total),
                     ],
                 ),
-            )
-        }
-        crate::app::PhotoImportStatus::Loading => {
-            crate::app::ForegroundProgress::indeterminate(tr("Loading library…"))
-        }
+            ),
+            if cancelling {
+                ProgressCancel::Stopping
+            } else {
+                ProgressCancel::Offered
+            },
+        ),
+        crate::app::PhotoImportStatus::Loading => (
+            crate::app::ForegroundProgress::indeterminate(tr("Loading library…")),
+            ProgressCancel::Unavailable,
+        ),
     };
     crate::ui::progress_dialog::ProgressDialog {
         id: "library-photo-import-progress",
         title: tr("Importing photos"),
         tiles: None,
         progress: &progress,
-        cancel: crate::ui::progress_dialog::ProgressCancel::Unavailable,
+        cancel,
         warning: None,
         tip,
         done: crate::ui::progress_dialog::TaskDone::Notice(tr("Import finished")),
     }
-    .show(ui.ctx());
+    .show(ui.ctx())
 }
 
 pub(in crate::ui::library) fn android_library_location_label(root: &str, folder: &str) -> String {

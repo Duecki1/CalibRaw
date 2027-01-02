@@ -1,6 +1,8 @@
 use crate::app::ToneCurveTab;
 use crate::i18n::tr;
-use crate::pipeline::{ExposureParams, LocalAdjustments, PointCurve, MAX_POINT_CURVE_POINTS};
+use crate::pipeline::{
+    ExposureParams, LocalAdjustments, ParametricCurve, PointCurve, MAX_POINT_CURVE_POINTS,
+};
 use crate::ui::theme::{CHANNEL_BLUE, CHANNEL_GREEN, CHANNEL_RED};
 use eframe::egui::{self, Color32, Pos2, Sense, Stroke, StrokeKind, Ui};
 
@@ -55,7 +57,8 @@ struct GrabbedPoint {
     offset: [f32; 2],
 }
 
-/// The curve editor. With `touch` in the panel, a drag that begins away from
+/// The editor of `curve`, over the faint line of the `parametric` curve
+/// before it. With `touch` in the panel, a drag that begins away from
 /// every point is left to the scroll area around the editor, so the panel
 /// scrolls; over the preview the editor keeps it, so the photo does not pan.
 fn tone_curve_editor(
@@ -64,6 +67,7 @@ fn tone_curve_editor(
     curve_color: Color32,
     touch: bool,
     surface: Surface,
+    parametric: ParametricCurve,
 ) -> bool {
     curve.sanitize();
     let size = match surface {
@@ -118,14 +122,15 @@ fn tone_curve_editor(
     let painter = ui.painter_at(rect);
     let overlay_painter = ui.painter().with_clip_rect(ui.clip_rect());
     let visuals = ui.visuals();
-    // Over the photo the lines are light and the curve has a dark outline, so
-    // both read on any image without a background hiding it.
-    let (frame, grid, diagonal) = match surface {
+    // Over the photo the lines are light and the curves have a dark outline, so
+    // all read on any image without a background hiding it.
+    let (frame, grid, diagonal, parametric_color) = match surface {
         Surface::Panel => {
             painter.rect_filled(rect, 4.0, visuals.extreme_bg_color);
             (
                 visuals.widgets.noninteractive.bg_stroke.color,
                 visuals.faint_bg_color,
+                visuals.weak_text_color(),
                 visuals.weak_text_color(),
             )
         }
@@ -133,14 +138,16 @@ fn tone_curve_editor(
             Color32::from_white_alpha(90),
             Color32::from_white_alpha(40),
             Color32::from_white_alpha(60),
+            Color32::from_white_alpha(170),
         ),
     };
     painter.rect_stroke(rect, 4.0, Stroke::new(1.0, frame), StrokeKind::Inside);
 
-    for step in 1..4 {
-        let t = step as f32 / 4.0;
-        let x = egui::lerp(rect.left()..=rect.right(), t);
-        let y = egui::lerp(rect.bottom()..=rect.top(), t);
+    // The columns are where the parametric curve's regions meet: quarters,
+    // like the rows, until its splits move.
+    for (step, split) in (1..4).zip(parametric.splits) {
+        let x = egui::lerp(rect.left()..=rect.right(), split / 100.0);
+        let y = egui::lerp(rect.bottom()..=rect.top(), step as f32 / 4.0);
         let grid = Stroke::new(1.0, grid);
         painter.line_segment(
             [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
@@ -160,21 +167,28 @@ fn tone_curve_editor(
         Stroke::new(1.0, diagonal),
     );
 
-    let line: Vec<Pos2> = (0..=128)
-        .map(|sample| {
-            let x = sample as f32 / 128.0;
-            curve_to_screen(rect, [x, sample_curve(curve, x)])
-        })
-        .collect();
-    if matches!(surface, Surface::Overlay(_)) {
-        overlay_painter.add(egui::Shape::line(
-            line.clone(),
-            Stroke::new(4.0, Color32::from_black_alpha(110)),
-        ));
+    let draw_curve = |curve: &PointCurve, stroke: Stroke| {
+        let line: Vec<Pos2> = (0..=128)
+            .map(|sample| {
+                let x = sample as f32 / 128.0;
+                curve_to_screen(rect, [x, sample_curve(curve, x)])
+            })
+            .collect();
+        if matches!(surface, Surface::Overlay(_)) {
+            overlay_painter.add(egui::Shape::line(
+                line.clone(),
+                Stroke::new(4.0, Color32::from_black_alpha(110)),
+            ));
+        }
+        for segment in line.windows(2) {
+            overlay_painter.line_segment([segment[0], segment[1]], stroke);
+        }
+    };
+    if !parametric.is_identity() {
+        let stroke = Stroke::new(1.5, parametric_color);
+        draw_curve(&parametric.point_curve(), stroke);
     }
-    for segment in line.windows(2) {
-        overlay_painter.line_segment([segment[0], segment[1]], Stroke::new(2.0, curve_color));
-    }
+    draw_curve(curve, Stroke::new(2.0, curve_color));
 
     for point in curve.points.iter().take(curve.len as usize) {
         let center = curve_to_screen(rect, *point);
@@ -457,6 +471,9 @@ pub(crate) struct ToneCurveChannels<'a> {
     pub red: &'a mut PointCurve,
     pub green: &'a mut PointCurve,
     pub blue: &'a mut PointCurve,
+    /// Drawn behind the curves, which apply after it. Masks have none, which
+    /// is one at rest.
+    parametric: ParametricCurve,
 }
 
 impl<'a> ToneCurveChannels<'a> {
@@ -467,6 +484,7 @@ impl<'a> ToneCurveChannels<'a> {
             red: &mut exposure.tone_curve_red,
             green: &mut exposure.tone_curve_green,
             blue: &mut exposure.tone_curve_blue,
+            parametric: exposure.parametric_curve,
         }
     }
 
@@ -477,6 +495,7 @@ impl<'a> ToneCurveChannels<'a> {
             red: &mut adjustments.tone_curve_red,
             green: &mut adjustments.tone_curve_green,
             blue: &mut adjustments.tone_curve_blue,
+            parametric: ParametricCurve::default(),
         }
     }
 
@@ -528,6 +547,7 @@ pub(crate) fn tone_curve_channel_editor(
             overlay.enabled,
         );
         gesture_hint(ui);
+        let parametric = curves.parametric;
         let (curve, color) = selected_tone_curve(curves, *selected_tab, Color32::WHITE);
         egui::Area::new(ui.id().with("tone-curve-overlay"))
             .order(egui::Order::Middle)
@@ -538,8 +558,8 @@ pub(crate) fn tone_curve_channel_editor(
             .enabled(ui.is_enabled())
             .show(ui.ctx(), |ui| {
                 crate::app::canvas_gesture::fade_surface(ui);
-                changed |=
-                    tone_curve_editor(ui, curve, color, touch, Surface::Overlay(square.width()));
+                let surface = Surface::Overlay(square.width());
+                changed |= tone_curve_editor(ui, curve, color, touch, surface, parametric);
             });
     } else {
         changed |= channel_row(
@@ -550,9 +570,10 @@ pub(crate) fn tone_curve_channel_editor(
             overlay.enabled,
         );
         gesture_hint(ui);
+        let parametric = curves.parametric;
         let (curve, color) =
             selected_tone_curve(curves, *selected_tab, ui.visuals().strong_text_color());
-        changed |= tone_curve_editor(ui, curve, color, touch, Surface::Panel);
+        changed |= tone_curve_editor(ui, curve, color, touch, Surface::Panel, parametric);
         // A curve in the panel shows whole at the Portrait sheet's automatic
         // height.
         crate::ui::sheet_reveal::reveal_whole(ui, ui.min_rect().bottom());

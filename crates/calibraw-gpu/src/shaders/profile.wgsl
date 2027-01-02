@@ -86,6 +86,28 @@ fn profile_map_fetch(map_info: vec4<u32>, h: u32, s: u32, v: u32) -> vec3<f32> {
     return profile_data[profile_map_index(map_info, h, s, v)].xyz;
 }
 
+// Bilinearly samples the residual log-chroma `(u, v) = (ln(L_R/L_G), ln(L_B/L_G))`
+// in linear sRGB from the spatial white-balance grid stored at the tail of
+// `profile_data` (`Common::camera_uniforms.local_wb_map = (w, h, offset, 0)`).
+// `full_uv` is in [0, 1]^2 over the whole image; cell centers sit at (i + 0.5)/N.
+fn sample_local_wb_uv(full_uv: vec2<f32>) -> vec2<f32> {
+    let info = Common::camera_uniforms.local_wb_map;
+    let width = info.x;
+    let height = info.y;
+    let offset = info.z;
+    let grid_pos = full_uv * vec2<f32>(f32(width), f32(height)) - vec2<f32>(0.5);
+    let max_coord = vec2<f32>(f32(width - 1u), f32(height - 1u));
+    let clamped = clamp(grid_pos, vec2<f32>(0.0), max_coord);
+    let base = vec2<u32>(floor(clamped));
+    let next = min(base + vec2<u32>(1u), vec2<u32>(width - 1u, height - 1u));
+    let frac = clamped - vec2<f32>(base);
+    let c00 = profile_data[offset + base.y * width + base.x].xy;
+    let c10 = profile_data[offset + base.y * width + next.x].xy;
+    let c01 = profile_data[offset + next.y * width + base.x].xy;
+    let c11 = profile_data[offset + next.y * width + next.x].xy;
+    return mix(mix(c00, c10, frac.x), mix(c01, c11, frac.x), frac.y);
+}
+
 fn profile_map_sample(map_info: vec4<u32>, hsv: vec3<f32>) -> vec3<f32> {
     let hue_count = max(map_info.x, 1u);
     let saturation_count = max(map_info.y, 2u);

@@ -43,7 +43,7 @@ use calibraw_ai::models::denoise::{spawn_ai_denoise, AiDenoiseJob, AiDenoiseQual
 use calibraw_ai::models::depth::{self, SceneDepthQuality};
 use calibraw_ai::models::masks::{spawn_ai_mask, AiMaskModel, AiMaskResult, AiMaskWorkerRequest};
 use calibraw_ai::models::object::{
-    spawn_object_mask, ObjectInferenceCache, ObjectMaskQuality, ObjectMaskRequest,
+    spawn_object_mask, ObjectInferenceCache, ObjectMaskEvent, ObjectMaskQuality, ObjectMaskRequest,
     ObjectMaskWorkerRequest, ObjectModels,
 };
 use calibraw_ai::models::people::{
@@ -73,8 +73,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 const GOLDEN_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/ai-parity");
 const PINS: &str = "SHA256SUMS";
@@ -288,26 +289,65 @@ fn object() {
     harness.check("object-decoder-only", Tolerance::MaskIou(0.98), &output);
 }
 
-/// HQ-SAM 2, and HQ-SAM 2 with CascadePSP's edge refinement: the ship's hull
-/// painted over in two passes, as the Object tool is used.
+/// HQ-SAM 2, and HQ-SAM 2 with CascadePSP's edge refinement, on the painted
+/// hull.
 #[test]
 #[ignore = "needs CALIBRAW_PARITY_PHOTOS, the HQ-SAM 2 and CascadePSP models and ONNX Runtime"]
 fn object_quality() {
     let harness = Harness::lock();
-    let mut points = line([0.48, 0.89], [0.87, 0.89], 24);
-    points.extend(line([0.87, 0.91], [0.48, 0.91], 24));
-    let hull = ObjectStroke {
-        points,
-        positive: true,
-        brush_size: 0.012,
-    };
     for (quality, name) in [
         (ObjectMaskQuality::Medium, "object-medium"),
         (ObjectMaskQuality::High, "object-high"),
     ] {
-        let (output, _) = harness.object_job(quality, vec![hull.clone()], 0.0, None);
+        let (output, _) = harness.object_job(quality, vec![painted_hull()], 0.0, None);
         harness.check(name, Tolerance::MaskIou(0.98), &output);
     }
+}
+
+/// A cancelled object job ends soon, whether it is loading a model, in the
+/// middle of a run or between runs, and leaves the sessions as they were: the
+/// next job's mask is the golden one.
+#[test]
+#[ignore = "needs CALIBRAW_PARITY_PHOTOS, the HQ-SAM 2 and CascadePSP models and ONNX Runtime"]
+fn object_cancelled() {
+    /// Above the longest step that cannot be stopped: one graph node, or the
+    /// optimization of a model's graph while it loads.
+    const LONGEST_WAIT: Duration = Duration::from_secs(3);
+    let harness = Harness::lock();
+    for after in [0, 200, 1_000, 2_500, 5_000, 8_000].map(Duration::from_millis) {
+        let cancellation = Arc::new(AtomicBool::new(false));
+        let events = harness.object_events(
+            ObjectMaskQuality::High,
+            vec![painted_hull()],
+            0.0,
+            None,
+            &cancellation,
+        );
+        while !matches!(events.recv(), Ok(AiJobEvent::Progress(_))) {}
+        if let Ok(AiJobEvent::Finished(_)) = events.recv_timeout(after) {
+            eprintln!("object-cancelled: the job ended within {after:.1?}");
+            break;
+        }
+        cancellation.store(true, Ordering::Release);
+        let cancelled = Instant::now();
+        let result = events.iter().find_map(|event| match event {
+            AiJobEvent::Finished(result) => Some(result),
+            _ => None,
+        });
+        let waited = cancelled.elapsed();
+        eprintln!("object-cancelled: ended {waited:.2?} after a cancel at {after:.1?}");
+        match result {
+            Some(Err(error)) => assert!(error.contains("cancelled"), "{error}"),
+            Some(Ok(_)) => panic!("a cancelled job returned a mask"),
+            None => panic!("a job ended without its result"),
+        }
+        assert!(
+            waited < LONGEST_WAIT,
+            "a cancelled job ran on for {waited:.1?}"
+        );
+    }
+    let (output, _) = harness.object_job(ObjectMaskQuality::High, vec![painted_hull()], 0.0, None);
+    harness.check("object-high", Tolerance::MaskIou(0.98), &output);
 }
 
 /// RF-DETR-Seg and Sapiens2: the face and hair of the most prominent person,
@@ -722,15 +762,16 @@ impl Harness {
         }
     }
 
-    fn object_job(
+    fn object_events(
         &self,
         quality: ObjectMaskQuality,
         strokes: Vec<ObjectStroke>,
         edge_refine: f32,
         cache: Option<ObjectInferenceCache>,
-    ) -> (Output, ObjectInferenceCache) {
+        cancellation: &Arc<AtomicBool>,
+    ) -> mpsc::Receiver<ObjectMaskEvent> {
         let scene = self.scene();
-        let events = spawn_object_mask(ObjectMaskWorkerRequest {
+        spawn_object_mask(ObjectMaskWorkerRequest {
             models: ObjectModels::new(quality, &self.models),
             downloads: self.downloads(),
             inference: ObjectMaskRequest {
@@ -742,8 +783,19 @@ impl Harness {
                 edge_refine,
                 cache,
             },
-            cancellation: Arc::new(AtomicBool::new(false)),
-        });
+            cancellation: Arc::clone(cancellation),
+        })
+    }
+
+    fn object_job(
+        &self,
+        quality: ObjectMaskQuality,
+        strokes: Vec<ObjectStroke>,
+        edge_refine: f32,
+        cache: Option<ObjectInferenceCache>,
+    ) -> (Output, ObjectInferenceCache) {
+        let cancellation = Arc::new(AtomicBool::new(false));
+        let events = self.object_events(quality, strokes, edge_refine, cache, &cancellation);
         let result = finish(events, |event| match event {
             AiJobEvent::Finished(result) => Some(result),
             _ => None,
@@ -915,6 +967,18 @@ fn finish<E, T>(
         }
     }
     panic!("AI job ended without a result");
+}
+
+/// The ship's hull in the scene photo, painted over in two passes, as the
+/// Object tool is used.
+fn painted_hull() -> ObjectStroke {
+    let mut points = line([0.48, 0.89], [0.87, 0.89], 24);
+    points.extend(line([0.87, 0.91], [0.48, 0.91], 24));
+    ObjectStroke {
+        points,
+        positive: true,
+        brush_size: 0.012,
+    }
 }
 
 /// `count` evenly spaced points from `from` to `to`.

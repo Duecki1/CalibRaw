@@ -75,6 +75,9 @@ pub(in crate::pipeline::gpu) const MASK_DENOISE_LEVELS: usize = MASK_DENOISE_LEV
 /// Octaves of the native resolution the levels cover (`MASK_DENOISE_OCTAVES`
 /// in mask_denoise.wgsl).
 pub(in crate::pipeline::gpu) const MASK_DENOISE_OCTAVES: f32 = MASK_DENOISE_LEVELS as f32;
+/// Gaussian sigma of Surface's widest base (`SURFACE_WIDEST_SIGMA` in
+/// surface.wgsl), in pixels per reference scale.
+pub(in crate::pipeline::gpu) const SURFACE_WIDEST_SIGMA: f32 = 24.0;
 
 /// Where every program sits in the pass list. Program templates share
 /// compiled programs by position, so bind group layouts, pass assembly and
@@ -184,6 +187,14 @@ pub(in crate::pipeline::gpu) struct StageIndices {
     /// which run before the scene preparation. They come last so that adding
     /// them kept earlier positions.
     pub(in crate::pipeline::gpu) mask_denoise_start_index: usize,
+    /// Surface's cascade levels, then `apply_surface_node`. They run between
+    /// the scene effects and the blurs but come last so that adding them kept
+    /// earlier positions.
+    pub(in crate::pipeline::gpu) surface_start_index: usize,
+    /// Accumulation into the broad light grid, which runs with the tone stage,
+    /// then its resolve. They come last so that adding them kept earlier
+    /// positions.
+    pub(in crate::pipeline::gpu) broad_light_pass_index: usize,
     pub(in crate::pipeline::gpu) pass_count: usize,
 }
 
@@ -247,6 +258,8 @@ impl StageIndices {
         let raster_highlight_pass_index = take(1);
         let capture_deconvolution_start_index = take(CAPTURE_DECONVOLUTION_ENTRIES.len());
         let mask_denoise_start_index = take(MASK_DENOISE_ENTRIES.len());
+        let surface_start_index = take(DETAIL_PYRAMID_LEVELS + 1);
+        let broad_light_pass_index = take(BROAD_LIGHT_PASSES);
         let pass_count = next;
         Self {
             highlight_pass_index,
@@ -293,6 +306,8 @@ impl StageIndices {
             raster_highlight_pass_index,
             capture_deconvolution_start_index,
             mask_denoise_start_index,
+            surface_start_index,
+            broad_light_pass_index,
             pass_count,
         }
     }
@@ -313,6 +328,11 @@ impl StageIndices {
             FullImageMap::Contours => FullImageMapPasses {
                 accumulate: self.contour_accumulate_pass_index,
                 resolve: self.scene_emission_pass_index..self.scene_emission_pass_index,
+            },
+            FullImageMap::BroadLight => FullImageMapPasses {
+                accumulate: self.broad_light_pass_index,
+                resolve: self.broad_light_pass_index + 1
+                    ..self.broad_light_pass_index + BROAD_LIGHT_PASSES,
             },
         }
     }
@@ -392,7 +412,11 @@ impl PassAssembler<'_> {
                 layouts,
                 work: match PassWork::for_entry(self.device, entry) {
                     // Pixels outside the masks return early.
-                    work if MASK_DENOISE_ENTRIES.contains(&entry) => work.uneven(),
+                    work if MASK_DENOISE_ENTRIES.contains(&entry)
+                        || entry == "apply_surface_node" =>
+                    {
+                        work.uneven()
+                    }
                     work => work,
                 },
                 entry: entry.to_owned(),
@@ -990,6 +1014,42 @@ pub(in crate::pipeline::gpu) fn assemble_passes(
             &layouts.bgl_mask_denoise,
             bind_group.clone(),
             image_workgroups,
+        ));
+    }
+
+    ensure_planned(&passes, indices.surface_start_index, "Surface")?;
+    for (level, bind_group) in groups.bg_detail_pyramid.iter().enumerate() {
+        passes.push(assembler.make_pass(
+            shaders.creative_effects_module.as_ref(),
+            &format!("build_surface_level_{level}"),
+            &layouts.bgl_detail_pyramid,
+            bind_group.clone(),
+            image_workgroups,
+        ));
+    }
+    passes.push(assembler.make_pass(
+        shaders.creative_effects_module.as_ref(),
+        "apply_surface_node",
+        &layouts.bgl_surface,
+        InputBoundPass::Surface,
+        image_workgroups,
+    ));
+
+    ensure_planned(&passes, indices.broad_light_pass_index, "broad light")?;
+    for (index, entry) in ["accumulate_broad_light", "resolve_broad_light"]
+        .into_iter()
+        .enumerate()
+    {
+        passes.push(assembler.make_pass(
+            shaders.tone_analysis_module.as_ref(),
+            entry,
+            &layouts.bgl_broad_light[index],
+            InputBoundPass::BroadLight(index),
+            [
+                BROAD_LIGHT_GRID_LONG.div_ceil(WORKGROUP_EDGE),
+                BROAD_LIGHT_GRID_LONG.div_ceil(WORKGROUP_EDGE),
+                1,
+            ],
         ));
     }
 

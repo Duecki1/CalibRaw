@@ -83,6 +83,11 @@ pub(super) fn arrow_steps(ui: &egui::Ui, response: &egui::Response) -> egui::Vec
     )
 }
 
+/// Page Up presses minus Page Down presses on a focused handle this frame.
+pub(super) fn page_steps(ui: &egui::Ui, response: &egui::Response) -> f32 {
+    key_steps(ui, response, egui::Key::PageUp) - key_steps(ui, response, egui::Key::PageDown)
+}
+
 /// Presses of `key` on a focused handle this frame, a fifth of a step each
 /// with Shift. They are consumed so they do not also browse photos.
 pub(super) fn key_steps(ui: &egui::Ui, response: &egui::Response, key: egui::Key) -> f32 {

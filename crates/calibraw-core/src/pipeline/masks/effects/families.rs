@@ -28,6 +28,7 @@ pub enum EffectFamily {
     Relight,
     Pixelate,
     ColorFringe,
+    Surface,
     Atmosphere,
     Grain,
     Halation,

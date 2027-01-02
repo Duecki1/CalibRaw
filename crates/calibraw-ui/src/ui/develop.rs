@@ -11,6 +11,7 @@ use crate::ui::library::{
     BadgeSlots, Corner, EditBadge, FilmstripItem, LibraryAsset, LibraryAssetId, BADGE_EDGE,
     MIN_BADGE_TILE_WIDTH,
 };
+use crate::ui::swipe::Swipe;
 use crate::ui::{photo_contents, photo_flight};
 use eframe::egui::{self, Align2, Color32, FontId, Sense, Stroke, StrokeKind, Ui};
 use moduwu_design::ScrollFade;
@@ -56,8 +57,8 @@ fn filmstrip_card_height(ctx: &egui::Context) -> f32 {
 }
 
 /// Opens the photo before or after the open one, or the one opening, as the
-/// library shows them: for the previous and next photo keys and Portrait's
-/// swipe.
+/// library shows them: for the previous and next photo keys and a swipe
+/// across the photo.
 pub(crate) fn open_adjacent_photo(
     ctx: &egui::Context,
     app: &mut CalibRawApp,
@@ -85,6 +86,19 @@ pub(crate) fn open_adjacent_photo(
     }
 }
 
+/// Opens the photo that a `swipe` across the photo asks for, on phones and
+/// tablets. On a desktop the drag was a mouse's, which turns nothing here.
+pub(crate) fn follow_touch_swipe(
+    ctx: &egui::Context,
+    app: &mut CalibRawApp,
+    swipe: Option<Swipe>,
+    frame: &eframe::Frame,
+) {
+    if let Some(swipe) = swipe.filter(|_| app.caps().is_mobile()) {
+        open_adjacent_photo(ctx, app, swipe.forward(), frame);
+    }
+}
+
 /// Opens `asset` from Develop: a folder photo at the current zoom and
 /// position. The photo fades in where the last one was
 /// ([`photo_flight::switch`]).
@@ -105,7 +119,7 @@ impl Develop {
     /// The previous and next photo keys (← and → by default) open those
     /// photos; rating and flag keys change the open photo, and with Shift also
     /// open the next one. The clipping key (J) shows or hides both clipping
-    /// indicators, the backdrop key (B) switches to the next preview
+    /// indicators, the focus key (K) the focus, the backdrop key (B) switches to the next preview
     /// background, the Compare key (`\`) switches Compare on or off, and
     /// the layout keys (Y, Shift+Y, Alt+Y) show Side by side, Split view and
     /// Side by side top and bottom, or switch Compare off again. In Retouch,
@@ -179,6 +193,7 @@ impl Develop {
                 input,
                 &[
                     ShortcutAction::ToggleClipping,
+                    ShortcutAction::FocusOverlay,
                     ShortcutAction::NextPreviewBackground,
                     ShortcutAction::Compare,
                     ShortcutAction::CompareSideBySide,
@@ -202,9 +217,13 @@ impl Develop {
         match pressed {
             Some(ShortcutAction::ToggleClipping) => {
                 let state = &mut app.preview.clipping;
-                let show = !(state.shadows || state.highlights);
+                let show = !state.enabled();
                 state.shadows = show;
                 state.highlights = show;
+            }
+            Some(ShortcutAction::FocusOverlay) => {
+                let shown = &mut app.preview.focus_overlay.shown;
+                *shown = !*shown;
             }
             Some(ShortcutAction::NextPreviewBackground) => {
                 app.set_preview_backdrop(app.preferences.preview_backdrop.next());

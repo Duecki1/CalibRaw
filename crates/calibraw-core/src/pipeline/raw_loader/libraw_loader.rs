@@ -535,12 +535,13 @@ pub(super) fn unpack_dng_samples(
 
 pub(super) fn read_exif_capture_metadata(path: &Path) -> Result<super::CaptureMetadata> {
     // LibRaw and Rawler report the numeric capture fields themselves; EXIF
-    // only supplies the verbatim dates and the flash state.
+    // only supplies the verbatim dates, the flash state and the focus point.
     let capture = crate::pipeline::exif_metadata::ExifSummary::read(path)?.capture;
     Ok(super::CaptureMetadata {
         exif_dates: capture.exif_dates,
         flash: capture.flash,
         preserved_exif: capture.preserved_exif,
+        focus: capture.focus,
         ..Default::default()
     })
 }
@@ -550,6 +551,7 @@ pub(super) fn read_exif_capture_metadata(path: &Path) -> Result<super::CaptureMe
 fn merge_exif_capture_metadata(capture: &mut super::CaptureMetadata, exif: super::CaptureMetadata) {
     capture.flash = exif.flash.or(capture.flash);
     capture.preserved_exif = exif.preserved_exif;
+    capture.focus = exif.focus;
     for (tag, value) in exif.exif_dates {
         capture.exif_dates.retain(|(existing, _)| *existing != tag);
         capture.exif_dates.push((tag, value));
@@ -1027,6 +1029,7 @@ fn loaded_raw_from_context(
             description: c_array_to_string(&other.desc),
             artist: c_array_to_string(&other.artist),
             preserved_exif: Vec::new(),
+            focus: None,
         },
         cfa_kind,
         raw_pixels: raw_pixels.into(),

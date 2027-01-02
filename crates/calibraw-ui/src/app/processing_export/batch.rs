@@ -336,9 +336,12 @@ fn prepare_desktop_library_export_item(
                     queue,
                     &raw,
                     &edits.exposure,
-                    &preview,
-                    MatchSource::of(edits.camera_match.reference()),
+                    crate::app::camera_match::FitTarget {
+                        image: &preview,
+                        source: MatchSource::of(edits.camera_match.reference()),
+                    },
                     None,
+                    &|| cancellation.load(Ordering::Acquire),
                 )
             });
         let label = job.label();
@@ -455,6 +458,9 @@ fn prepare_desktop_library_export_item(
             masks,
             remove,
             look,
+            local_white_balance: edits
+                .local_white_balance
+                .filter(|_| edits.exposure.card_on(crate::pipeline::CardSwitch::Color)),
             source_file_name,
             review,
             gpu_export_prewarm: None,

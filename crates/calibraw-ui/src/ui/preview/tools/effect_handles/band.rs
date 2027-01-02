@@ -219,7 +219,7 @@ pub(super) fn show(
             continue;
         }
         let response = grab(ui, id, screen, part.name(), part.value(&original));
-        if let Some(edit) = edit_for(ui, &response, id, part, screen, &layout, frames, &settings) {
+        if let Some(edit) = edit_for(ui, &response, part, screen, &layout, frames, &settings) {
             apply(&mut settings, edit);
             edits.push(edit);
         }
@@ -232,11 +232,9 @@ pub(super) fn show(
     edits
 }
 
-#[allow(clippy::too_many_arguments)]
 fn edit_for(
     ui: &Ui,
     response: &egui::Response,
-    id: egui::Id,
     part: Part,
     screen: Pos2,
     layout: &Layout,
@@ -255,12 +253,9 @@ fn edit_for(
     }
     let placement = match part {
         Part::Center => layout.center,
-        _ => Placement {
-            anchor: screen,
-            drawn: screen,
-        },
+        _ => Placement::at(screen),
     };
-    let Some(moved) = drag_to(ui, response, id, placement) else {
+    let Some(moved) = drag_to(ui, response, placement) else {
         return key_edit(ui, response, part, settings);
     };
     let position = frames.position_at(Frame::Source, moved);
@@ -325,7 +320,10 @@ fn apply(settings: &mut TiltShiftEffectSettings, edit: EffectHandleEdit) {
         EffectHandleEdit::Angle(angle) => settings.angle = angle,
         EffectHandleEdit::FocusWidth(width) => settings.focus_width = width,
         EffectHandleEdit::Feather(width) => settings.feather = width,
-        EffectHandleEdit::Depth(_) | EffectHandleEdit::Size(_) | EffectHandleEdit::Select => {}
+        EffectHandleEdit::Depth(_)
+        | EffectHandleEdit::Size(_)
+        | EffectHandleEdit::Width(_)
+        | EffectHandleEdit::Select => {}
     }
 }
 

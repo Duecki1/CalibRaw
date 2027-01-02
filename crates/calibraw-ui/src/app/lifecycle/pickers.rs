@@ -298,7 +298,10 @@ impl CalibRawApp {
         self.poll_linked_folders();
         // Before the results: a batch's progress always precedes its `BatchImported`.
         if let Some(progress) = self.platform.take_import_progress() {
-            self.android.photo_import = Some(PhotoImportStatus::Copying(progress));
+            self.android.photo_import = Some(PhotoImportStatus::Copying {
+                progress,
+                cancelling: self.android.photo_import_cancelled(),
+            });
         }
         while let Some(result) = self.platform.take_camera_profile_folder_result() {
             match result {
@@ -394,7 +397,10 @@ impl CalibRawApp {
 
         while let Some(result) = self.platform.take_picker_result() {
             self.android.picker_pending = false;
-            self.android.photo_import = None;
+            // A finished import reads there whether it was cancelled.
+            if !matches!(result, crate::platform::PickerResult::BatchImported { .. }) {
+                self.android.photo_import = None;
+            }
             let requested = self.android.requested_photo.take();
             self.handle_android_picker_result(result, requested, frame);
         }
@@ -540,6 +546,7 @@ impl CalibRawApp {
                 failed,
                 errors,
             } => {
+                let cancelled = self.android.photo_import_cancelled();
                 self.develop_ui.loading_thumbnail.clear();
                 self.android.pending_android_library_reload = None;
                 // Batch import completion updates the visible tab directly;
@@ -563,6 +570,9 @@ impl CalibRawApp {
                         &[("imported", &imported), ("failed", &failed)],
                     ),
                 };
+                if cancelled {
+                    self.ui.status = format!("{} {}", tr("Import cancelled."), self.ui.status);
+                }
                 if failed > 0 {
                     self.report_error(
                         ErrorKind::Import,

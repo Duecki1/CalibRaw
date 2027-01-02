@@ -1,17 +1,17 @@
 //! GPU inputs that only some effects read, allocated the first time one of
 //! them renders: scene depth and the scene map that every depth-reading effect
 //! shares, the scene shadow map, the image-light map that Fog and Smoke
-//! scatter, the contours and the light that Glow and Neon emit into the scene,
-//! the haze map Dehaze applies, the LUT the view pass applies, the scene
-//! bake (`scene`), whose working image a pass of this pipeline accumulates,
-//! the Glow's pyramids (`styled_glow`) and Lens Blur's textures (`defocus`).
+//! scatter, the broad light that Surface's Glow changes, the contours and the
+//! light that Glow and Neon emit into the scene, the haze map Dehaze applies,
+//! the LUT the view pass applies, the scene bake (`scene`), whose working image
+//! a pass of this pipeline accumulates, the Glow's pyramids (`styled_glow`) and
+//! Lens Blur's textures (`defocus`).
 //!
 //! Until then the passes that read them are bound to placeholders of one
 //! texel, so a pipeline whose edits never use these effects holds none of their
-//! memory. The process
-//! budget reserves them with the pipeline (`GpuResourceResidency::OnDemand`),
-//! so allocating them later cannot exceed it. Once allocated they stay until
-//! the pipeline is dropped.
+//! memory. The process budget reserves them with the pipeline
+//! (`GpuResourceResidency::OnDemand`), so allocating them later cannot exceed
+//! it. Once allocated they stay until the pipeline is dropped.
 //!
 //! The LUT texture is the exception: its size depends on the LUT, so it takes
 //! its own reservation when a LUT is uploaded, and pipelines without one
@@ -41,6 +41,8 @@ pub(super) const IMAGE_LIGHT_PASSES: usize = 4;
 /// The haze passes (haze_analysis.wgsl): accumulate, airlight, transmission
 /// and the guided filter's two window passes.
 pub(super) const HAZE_PASSES: usize = 5;
+/// The broad light passes (tone_analysis.wgsl): accumulate and resolve.
+pub(super) const BROAD_LIGHT_PASSES: usize = 2;
 /// The scene emission passes (scene_emission.wgsl): the emitter grid, then the
 /// light on surfaces and in the volume.
 pub(super) const SCENE_EMISSION_PASSES: usize = 3;
@@ -58,10 +60,18 @@ pub(super) enum FullImageMap {
     /// How much of the photo lies on its contours, for Neon's scene light
     /// (tone_analysis.wgsl). Views copy the grid itself; it has no resolve.
     Contours,
+    /// The mean light in and around each cell by brightness, for Surface's Glow
+    /// (tone_analysis.wgsl).
+    BroadLight,
 }
 
 impl FullImageMap {
-    pub(super) const ALL: [Self; 3] = [Self::ImageLights, Self::Haze, Self::Contours];
+    pub(super) const ALL: [Self; 4] = [
+        Self::ImageLights,
+        Self::Haze,
+        Self::Contours,
+        Self::BroadLight,
+    ];
 }
 
 /// The resources of an allocated [`FullImageMap`].
@@ -95,6 +105,10 @@ pub(super) enum InputBoundPass {
     Haze(usize),
     /// Accumulation into the contour grid.
     Contours,
+    /// Accumulation into the broad light grid, then its resolve.
+    BroadLight(usize),
+    /// `apply_surface_node`, which reads the broad light.
+    Surface,
     /// One of the scene emission passes, in pass order.
     SceneEmission(usize),
     /// Accumulation into the scene bake's working image.
@@ -118,6 +132,8 @@ struct InputBindGroups {
     image_lights: [wgpu::BindGroup; IMAGE_LIGHT_PASSES],
     haze: [wgpu::BindGroup; HAZE_PASSES],
     contours: wgpu::BindGroup,
+    broad_light: [wgpu::BindGroup; BROAD_LIGHT_PASSES],
+    surface: wgpu::BindGroup,
     scene_emission: [wgpu::BindGroup; SCENE_EMISSION_PASSES],
     scene_bake_accumulation: wgpu::BindGroup,
     styled_glow: StyledGlowBindGroups,
@@ -136,6 +152,8 @@ impl InputBindGroups {
             InputBoundPass::ImageLights(index) => &self.image_lights[index],
             InputBoundPass::Haze(index) => &self.haze[index],
             InputBoundPass::Contours => &self.contours,
+            InputBoundPass::BroadLight(index) => &self.broad_light[index],
+            InputBoundPass::Surface => &self.surface,
             InputBoundPass::SceneEmission(index) => &self.scene_emission[index],
             InputBoundPass::SceneBakeAccumulation => &self.scene_bake_accumulation,
             InputBoundPass::StyledGlow(program) => self.styled_glow.first(program),
@@ -153,6 +171,8 @@ pub(super) struct InputBindingSources {
     pub(super) image_light_layouts: [wgpu::BindGroupLayout; IMAGE_LIGHT_PASSES],
     pub(super) haze_layouts: [wgpu::BindGroupLayout; HAZE_PASSES],
     pub(super) contour_layout: wgpu::BindGroupLayout,
+    pub(super) broad_light_layouts: [wgpu::BindGroupLayout; BROAD_LIGHT_PASSES],
+    pub(super) surface_layout: wgpu::BindGroupLayout,
     pub(super) scene_emission_layouts: [wgpu::BindGroupLayout; SCENE_EMISSION_PASSES],
     pub(super) scene_bake_accumulation_layout: wgpu::BindGroupLayout,
     pub(super) styled_glow_layouts: [wgpu::BindGroupLayout; STYLED_GLOW_PASSES],
@@ -177,6 +197,8 @@ pub(super) struct InputBindingSources {
     pub(super) mask_sampler: wgpu::Sampler,
     pub(super) full_image_mask: wgpu::TextureView,
     pub(super) pixelate_blocks: wgpu::TextureView,
+    /// Where the last level of the detail pyramid and of Surface's cascade lies.
+    pub(super) detail_pyramid: wgpu::TextureView,
 }
 
 /// The image-light grid and its maps (tone_analysis.wgsl).
@@ -243,6 +265,48 @@ impl ContourInputs {
                     | wgpu::BufferUsages::COPY_SRC
                     | wgpu::BufferUsages::COPY_DST,
             ),
+        }
+    }
+}
+
+/// The broad light grid and its map (tone_analysis.wgsl).
+struct BroadLightInputs {
+    cells: wgpu::Buffer,
+    /// The means Surface samples, a layer per brightness; cropped and zoomed
+    /// views copy it from the full frame.
+    map: wgpu::Texture,
+    map_view: wgpu::TextureView,
+}
+
+impl BroadLightInputs {
+    /// Inputs for a grid of `edge` × `edge` cells with `bins` brightnesses.
+    fn new(device: &wgpu::Device, edge: u32, bins: u32) -> Self {
+        let map = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("calibraw full-image broad light map"),
+            size: wgpu::Extent3d {
+                width: edge,
+                height: edge,
+                depth_or_array_layers: bins,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: BROAD_LIGHT_FORMAT,
+            usage: wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[BROAD_LIGHT_FORMAT],
+        });
+        Self {
+            cells: create_gpu_buffer(
+                device,
+                "calibraw broad light grid",
+                broad_light_cells_bytes(edge, bins),
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            ),
+            map_view: default_texture_view(&map),
+            map,
         }
     }
 }
@@ -426,6 +490,7 @@ struct BoundInputs<'a> {
     image_lights: &'a ImageLightInputs,
     haze: &'a HazeInputs,
     contours: &'a ContourInputs,
+    broad_light: &'a BroadLightInputs,
     scene_emission: &'a SceneEmissionInputs,
     look_lut: &'a LookLutInputs,
     graphics: &'a GraphicsAtlasTexture,
@@ -868,6 +933,46 @@ impl InputBindingSources {
                 buffer_binding(78, &inputs.contours.cells),
             ],
         );
+        let [accumulate, resolve] = &self.broad_light_layouts;
+        let broad_light = [
+            create_bind_group(
+                device,
+                "bg broad light accumulation",
+                accumulate,
+                &[
+                    buffer_binding(0, &self.camera_uniforms),
+                    texture_binding(11, &self.scene),
+                    buffer_binding(20, &self.profile),
+                    buffer_binding(141, &inputs.broad_light.cells),
+                ],
+            ),
+            create_bind_group(
+                device,
+                "bg broad light resolve",
+                resolve,
+                &[
+                    buffer_binding(0, &self.camera_uniforms),
+                    buffer_binding(141, &inputs.broad_light.cells),
+                    texture_binding(142, &inputs.broad_light.map_view),
+                ],
+            ),
+        ];
+        let surface = create_bind_group(
+            device,
+            "bg Surface",
+            &self.surface_layout,
+            &[
+                buffer_binding(0, &self.camera_uniforms),
+                texture_binding(17, &self.tone_guide),
+                texture_binding(22, &self.tex2),
+                texture_binding(23, &self.tex1),
+                texture_binding(27, &self.mask),
+                sampler_binding(28, &self.mask_sampler),
+                buffer_binding(33, &self.mask_data),
+                texture_binding(50, &self.detail_pyramid),
+                texture_binding(143, &inputs.broad_light.map_view),
+            ],
+        );
         let emission = inputs.scene_emission;
         let [emitters, surfaces, volume] = &self.scene_emission_layouts;
         let scene_emission = [
@@ -925,6 +1030,8 @@ impl InputBindingSources {
             image_lights,
             haze: haze_groups,
             contours,
+            broad_light,
+            surface,
             scene_emission,
             scene_bake_accumulation: create_bind_group(
                 device,
@@ -959,6 +1066,7 @@ struct Allocated {
     image_lights: Option<ImageLightInputs>,
     haze: Option<HazeInputs>,
     contours: Option<ContourInputs>,
+    broad_light: Option<BroadLightInputs>,
     scene_emission: Option<SceneEmissionInputs>,
     look_lut: Option<LookLutInputs>,
     /// The LUT that last failed to upload and why, so it is not retried for
@@ -988,6 +1096,7 @@ pub(super) struct EffectInputs {
     placeholder_image_lights: ImageLightInputs,
     placeholder_haze: HazeInputs,
     placeholder_contours: ContourInputs,
+    placeholder_broad_light: BroadLightInputs,
     placeholder_scene_emission: SceneEmissionInputs,
     placeholder_look_lut: LookLutInputs,
     placeholder_graphics: GraphicsAtlasTexture,
@@ -1012,6 +1121,8 @@ impl EffectInputs {
         let placeholder_image_lights = ImageLightInputs::new(device, 1);
         let placeholder_haze = HazeInputs::new(device, 1);
         let placeholder_contours = ContourInputs::new(device, 1);
+        // Never read: Surface skips it unless its Glow is set.
+        let placeholder_broad_light = BroadLightInputs::new(device, 1, 1);
         // Never read: receivers skip the light unless an effect emits it.
         let placeholder_scene_emission = SceneEmissionInputs::new(device, 1, 1, 1);
         // Never read: the view pass skips the LUT unless one was uploaded.
@@ -1028,6 +1139,7 @@ impl EffectInputs {
                 image_lights: &placeholder_image_lights,
                 haze: &placeholder_haze,
                 contours: &placeholder_contours,
+                broad_light: &placeholder_broad_light,
                 scene_emission: &placeholder_scene_emission,
                 look_lut: &placeholder_look_lut,
                 graphics: &placeholder_graphics,
@@ -1044,6 +1156,7 @@ impl EffectInputs {
             placeholder_image_lights,
             placeholder_haze,
             placeholder_contours,
+            placeholder_broad_light,
             placeholder_scene_emission,
             placeholder_look_lut,
             placeholder_graphics,
@@ -1055,6 +1168,7 @@ impl EffectInputs {
                 image_lights: None,
                 haze: None,
                 contours: None,
+                broad_light: None,
                 scene_emission: None,
                 look_lut: None,
                 look_lut_failure: None,
@@ -1129,6 +1243,16 @@ impl EffectInputs {
                     return;
                 }
                 allocated.contours = Some(ContourInputs::new(&self.device, CONTOUR_GRID_LONG));
+            }
+            FullImageMap::BroadLight => {
+                if allocated.broad_light.is_some() {
+                    return;
+                }
+                allocated.broad_light = Some(BroadLightInputs::new(
+                    &self.device,
+                    BROAD_LIGHT_GRID_LONG,
+                    BROAD_LIGHT_BINS,
+                ));
             }
         }
         self.rebind(&mut allocated);
@@ -1227,6 +1351,10 @@ impl EffectInputs {
                     .contours
                     .as_ref()
                     .unwrap_or(&self.placeholder_contours),
+                broad_light: allocated
+                    .broad_light
+                    .as_ref()
+                    .unwrap_or(&self.placeholder_broad_light),
                 scene_emission: allocated
                     .scene_emission
                     .as_ref()
@@ -1563,6 +1691,16 @@ impl EffectInputs {
                         cells: contours.cells.clone(),
                         textures: Vec::new(),
                         buffers: vec![contours.cells.clone()],
+                    })
+            }
+            FullImageMap::BroadLight => {
+                allocated
+                    .broad_light
+                    .as_ref()
+                    .map(|broad_light| FullImageMapResources {
+                        cells: broad_light.cells.clone(),
+                        textures: vec![broad_light.map.clone()],
+                        buffers: Vec::new(),
                     })
             }
         }

@@ -1,4 +1,5 @@
 use crate::app::CalibRawApp;
+use crate::app::JobSteps;
 use crate::app::LibraryExportDestination;
 use crate::app::LibraryJob;
 use crate::i18n::{tr, tr_fmt};
@@ -25,23 +26,29 @@ use std::time::{Duration, Instant};
 mod actions;
 mod adjustments;
 mod badges;
+mod batch_edit;
+mod batch_rename;
 mod catalog;
 mod clipboard;
 mod companions;
 mod deferred_metadata;
 mod dialogs;
 mod export;
+mod file_action;
 mod filter;
+mod focus;
 mod folders;
 mod hover;
 mod keys;
 mod local;
 mod media_library;
 mod merge;
+mod pinned;
 mod review;
+mod select_by_list;
 mod sources;
 mod state;
-pub(crate) use state::LibraryPreferences;
+pub(crate) use state::{HddMode, LibraryPreferences};
 mod storage;
 mod thumbnails;
 mod view;
@@ -56,13 +63,17 @@ pub(crate) use state::ReviewSave;
 use actions::*;
 use adjustments::*;
 use badges::*;
+use batch_edit::{show_batch_edit_dialog, LibraryBatchEditDialog};
+use batch_rename::{show_rename_controls, start_batch_rename, RenameTemplate};
 use catalog::*;
 use clipboard::*;
 use companions::*;
 use deferred_metadata::*;
 use dialogs::*;
 use export::*;
+use file_action::FileAction;
 use filter::*;
+use focus::{paint_verdict_badge, show_quick_preview, EntryFocus, LibraryFocus, FOCUS_ICON};
 use folders::catalog::*;
 use folders::files::*;
 use keys::*;
@@ -70,6 +81,7 @@ use media_library::catalog::*;
 use media_library::{
     android_folder_ancestors, android_folder_parent, android_library_location_label,
 };
+use pinned::{pin_menu_item, show_pinned_folders, PinnedFolders, PinnedRow, PinnedRowAction};
 use sources::*;
 use storage::*;
 use thumbnails::*;
@@ -344,6 +356,9 @@ pub(crate) struct LibraryView {
     pub(crate) square_thumbnails: bool,
     /// Also show the photos of every folder below the selected one.
     pub(crate) include_subfolders: bool,
+    /// Focus crops: each tile shows its photo at 100% where the camera
+    /// focused.
+    pub(crate) focus_crops: bool,
 }
 
 /// The manual worker setting's initial and reset value.
@@ -392,8 +407,8 @@ pub(crate) struct LibraryAssetMetadata {
     pub(crate) bytes: u64,
     pub(crate) dimensions_hint: Option<[u32; 2]>,
     /// Capture settings, zero until they have been read or when the file does
-    /// not record them. The media library filters by them but does not show
-    /// them ([`LibraryAsset::shows_capture_settings`]).
+    /// not record them. The media library filters by them and shows them in
+    /// Quick preview, not in its grid ([`LibraryAsset::shows_capture_settings`]).
     pub(crate) iso_speed: f32,
     pub(crate) shutter_seconds: f32,
     pub(crate) focal_length: f32,
@@ -485,9 +500,9 @@ impl LibraryAsset {
         }
     }
 
-    /// Whether the library shows the photo's capture settings and sorts it by
-    /// the date it was taken. Media-library photos show none and stay on their
-    /// file date.
+    /// Whether the grid shows the photo's capture settings and sorts it by the
+    /// date it was taken. Media-library photos show none there and stay on
+    /// their file date.
     fn shows_capture_settings(&self) -> bool {
         match self.locator {
             SidecarTarget::Desktop(_) => true,
@@ -543,6 +558,7 @@ pub(crate) struct LibraryEntry {
     thumbnail_loads_received: u32,
     edits: ThumbnailEdits,
     last_used: u64,
+    focus: EntryFocus,
 }
 
 impl LibraryEntry {
@@ -655,6 +671,8 @@ pub(crate) enum ThumbnailStage {
     Previews,
     /// Rendering the saved edits that previews do not show, after them.
     Edits,
+    /// Reading what is known of every photo's focus, while that is used.
+    Focus,
 }
 
 impl ThumbnailBackgroundProgress {
@@ -748,6 +766,11 @@ enum ScanEvent {
         assets: Vec<LibraryAsset>,
         warning_count: usize,
         truncated: bool,
+    },
+    /// Whether the scanned folder is on a hard drive.
+    HardDrive {
+        generation: u64,
+        hard_drive: bool,
     },
     FolderTree {
         generation: u64,
@@ -868,9 +891,13 @@ struct LibraryPermanentDeleteConfirmation {
 
 #[derive(Clone)]
 struct LibraryAiMaskRefreshPrompt {
-    assets: Vec<LibraryAsset>,
+    photos: Vec<crate::app::AiRefreshPhoto>,
+    /// The results were asked for, by turning on AI denoise in Batch edit, so
+    /// they are generated without the question.
+    requested: bool,
 }
 
+#[derive(Default)]
 struct RawImportResult {
     imported: Vec<PathBuf>,
     imported_folders: Vec<PathBuf>,
@@ -879,6 +906,8 @@ struct RawImportResult {
     /// Sidecars chosen without the photo they are named after.
     without_photo: usize,
     failures: Vec<String>,
+    /// The person stopped it with items left.
+    cancelled: bool,
 }
 
 enum RawImportOutcome {
@@ -900,6 +929,12 @@ struct LibraryFolderClipboard {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LibraryFolderDrag(PathBuf);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LibraryFolderMove {
+    source: PathBuf,
+    destination_parent: PathBuf,
+}
 
 enum LibraryFolderOperation {
     Create {
@@ -952,10 +987,9 @@ enum LibraryFolderUiAction {
     ImportPhotos(PathBuf),
     Rename(PathBuf),
     Delete(PathBuf),
-    Move {
-        source: PathBuf,
-        destination_parent: PathBuf,
-    },
+    /// Asks whether to move a folder that was dropped onto another one.
+    Move(LibraryFolderMove),
+    TogglePin(crate::performance_settings::PinnedFolder),
     Refresh,
 }
 
@@ -1049,6 +1083,7 @@ enum AndroidLibraryFolderUiAction {
     Refresh,
     Link,
     Unlink(crate::platform::LinkedFolder),
+    TogglePin(crate::performance_settings::PinnedFolder),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1090,6 +1125,7 @@ pub(crate) struct LibraryState {
     folder_tree: Option<LibraryFolderNode>,
     expanded_folders: HashSet<PathBuf>,
     folder_sidebar_open: bool,
+    pinned: PinnedFolders,
     platform: Arc<dyn Platform>,
     media: MediaLibraryState,
     entries: Vec<LibraryEntry>,
@@ -1102,6 +1138,8 @@ pub(crate) struct LibraryState {
     thumbnail_progress: ThumbnailBackgroundProgress,
     /// Renders the saved edits of photos whose thumbnail does not show them.
     developed: DevelopedRenders,
+    /// Focus crops, Quick preview and the comparison of bursts.
+    focus: LibraryFocus,
     /// The editor's GPU device for those renders, once the app has one.
     saved_edits_gpu: Option<crate::app::SavedEditsGpu>,
     scanning: bool,
@@ -1113,6 +1151,7 @@ pub(crate) struct LibraryState {
     /// The manual worker limit; see `automatic_thumbnail_workers`.
     thumbnail_workers: usize,
     automatic_thumbnail_workers: bool,
+    hdd_mode: HddMode,
     sort_order: LibrarySortOrder,
     view: LibraryView,
     search_query: String,
@@ -1128,21 +1167,26 @@ pub(crate) struct LibraryState {
     /// The last selection confirmed in the copy dialog, which opens with it
     /// again until CalibRaw quits.
     chosen_copy_selection: Option<crate::sidecar::EditSelection>,
-    asset_transfer_receiver: Option<mpsc::Receiver<AssetTransferCompletion>>,
+    asset_transfer: Option<FileAction<AssetTransferCompletion>>,
     merge: Option<merge::MergeTask>,
     merge_dialog: Option<merge::MergeDialog>,
-    merge_choices: merge::MergeChoices,
-    raw_import_receiver: Option<mpsc::Receiver<RawImportResult>>,
-    folder_operation_receiver: Option<mpsc::Receiver<LibraryFolderOperationCompletion>>,
+    /// By merge, the choices last confirmed or left in its dialog.
+    merge_choices: HashMap<MergeKind, merge::MergeChoices>,
+    raw_import: Option<FileAction<RawImportResult>>,
+    folder_operation: Option<FileAction<LibraryFolderOperationCompletion>>,
     folder_clipboard: Option<LibraryFolderClipboard>,
     folder_name_dialog: Option<LibraryFolderNameDialog>,
     folder_delete_confirmation: Option<PathBuf>,
+    /// A folder dropped onto another one, until the move is confirmed.
+    folder_move_confirmation: Option<LibraryFolderMove>,
     delete_confirmation: Option<LibraryDeleteConfirmation>,
     permanent_delete_confirmation: Option<LibraryPermanentDeleteConfirmation>,
     raw_name_dialog: Option<LibraryRawNameDialog>,
+    select_by_list: Option<select_by_list::SelectByListDialog>,
     export_dialog: Option<LibraryExportDialog>,
     adjustment_copy_dialog: Option<LibraryAdjustmentCopyDialog>,
     adjustment_paste_dialog: Option<LibraryAdjustmentPasteDialog>,
+    batch_edit_dialog: Option<LibraryBatchEditDialog>,
     ai_mask_refresh_prompt: Option<LibraryAiMaskRefreshPrompt>,
 }
 

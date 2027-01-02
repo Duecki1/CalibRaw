@@ -74,8 +74,8 @@ use work::{
 use builder::*;
 pub use clipping::{PreviewClippingGpu, PreviewClippingProgram};
 use effect_inputs::{
-    EffectInputs, FullImageMap, InputBindingSources, InputBoundPass, HAZE_PASSES,
-    SCENE_EMISSION_PASSES,
+    EffectInputs, FullImageMap, InputBindingSources, InputBoundPass, BROAD_LIGHT_PASSES,
+    HAZE_PASSES, SCENE_EMISSION_PASSES,
 };
 use effect_programs::{EffectModules, EffectPrograms, EffectSet, Readiness};
 pub(crate) use geometry_resample::{
@@ -127,7 +127,7 @@ pub use remove_scene::*;
 use stage_params::*;
 use treatment::{treated_adjustments, treated_exposure};
 
-const GPU_PARAMS_ABI_VERSION: u32 = 17;
+const GPU_PARAMS_ABI_VERSION: u32 = 18;
 const MASK_EFFECT_ID_SHIFT: u32 = 16;
 /// The flag bits of an effect slot's `metadata[3]` that hold its light bake
 /// channel plus one (`assign_scene_bake_lights`).
@@ -138,12 +138,13 @@ pub(super) const FULL_IMAGE_MASK_ATLAS_EDGE: u32 = if cfg!(target_os = "android"
     512
 };
 const GPU_PARAMS_ABI_SIZE_BYTES: u32 = 1_120;
-const CAMERA_UNIFORMS_SIZE_BYTES: u32 = 464;
-const SCENE_TONE_UNIFORMS_SIZE_BYTES: u32 = 1_792;
+const CAMERA_UNIFORMS_SIZE_BYTES: u32 = 480;
+const SCENE_TONE_UNIFORMS_SIZE_BYTES: u32 = 1_936;
 const EFFECTS_UNIFORMS_SIZE_BYTES: u32 = 224;
 const GPU_STAGE_UNIFORM_SIZE_BYTES: u32 =
     CAMERA_UNIFORMS_SIZE_BYTES + SCENE_TONE_UNIFORMS_SIZE_BYTES + EFFECTS_UNIFORMS_SIZE_BYTES;
-const GPU_STAGE_UNIFORM_ALLOCATION_BYTES: u64 = 512 + SCENE_TONE_UNIFORMS_SIZE_BYTES as u64 + 256;
+const GPU_STAGE_UNIFORM_ALLOCATION_BYTES: u64 =
+    512 + (SCENE_TONE_UNIFORMS_SIZE_BYTES as u64).next_multiple_of(256) + 256;
 const MAX_RENDER_MASK_SLOTS: usize =
     MAX_LOCAL_MASKS * (MAX_EFFECT_COMPONENTS + 1) + MAX_EFFECT_COMPONENTS;
 const MASK_DATA_SIZE_BYTES: u64 = (std::mem::size_of::<MaskData>() * MAX_RENDER_MASK_SLOTS) as u64;
@@ -531,12 +532,12 @@ impl StageIndices {
 
     /// The output stage up to the scene effects: the noise reduction of masks,
     /// scene preparation and tone into the second work texture, then only the
-    /// passes `params` give work
-    /// to. The mask tone pass moves the image to the first work texture and
-    /// the scene effects pass, which reads it there, back to the second. A
-    /// pass left out would have copied its input unchanged, so the image is
-    /// the same wherever it ends. Returns whether that is the second work
-    /// texture.
+    /// passes `params` give work to. The mask tone pass moves the image to the
+    /// first work texture and the scene effects pass, which reads it there, back
+    /// to the second. Surface then measures the first and moves the image from
+    /// the second to it. A pass left out would have copied its input unchanged,
+    /// so the image is the same wherever it ends. Returns whether that is the
+    /// second work texture.
     fn visit_scene_adjustments(&self, params: &GpuParams, mut visit: impl FnMut(usize)) -> bool {
         self.mask_denoise_passes(params, params.render_tier())
             .for_each(&mut visit);
@@ -546,23 +547,28 @@ impl StageIndices {
             return true;
         }
         let scene_effects = params.needs_scene_effects_pass();
-        if !scene_effects && !params.needs_local_tone_pass() {
-            return true;
-        }
-        // Without mask tone it copies, which the scene effects pass needs:
-        // it and the detail pyramid read the first work texture.
-        visit(self.adjustment_local_tone_pass_index);
-        if !scene_effects {
-            return false;
-        }
-        if let Some(levels) = params.detail_pyramid_levels() {
-            let start = self.detail_pyramid_start_index;
-            for index in start..start + levels {
-                visit(index);
+        if scene_effects || params.needs_local_tone_pass() {
+            // Without mask tone it copies, which the scene effects pass needs:
+            // it and the detail pyramid read the first work texture.
+            visit(self.adjustment_local_tone_pass_index);
+            if !scene_effects {
+                return false;
             }
+            if let Some(levels) = params.detail_pyramid_levels() {
+                let start = self.detail_pyramid_start_index;
+                for index in start..start + levels {
+                    visit(index);
+                }
+            }
+            visit(self.adjustment_effects_pass_index);
         }
-        visit(self.adjustment_effects_pass_index);
-        true
+        let Some(surface_levels) = params.surface_levels() else {
+            return true;
+        };
+        let start = self.surface_start_index;
+        (start..start + surface_levels).for_each(&mut visit);
+        visit(start + DETAIL_PYRAMID_LEVELS);
+        false
     }
 
     /// The passes whose programs a graph leaves out until an edit asks for
@@ -867,12 +873,19 @@ pub struct RawGpuPipeline {
     uploaded_mask_slots: Mutex<Vec<MaskData>>,
     tone_histogram_buffer: wgpu::Buffer,
     tone_stats_buffer: wgpu::Buffer,
-    /// The camera profile's tables (`ProfileGpuData`), and room for more.
+    /// The camera profile's tables (`ProfileGpuData`), and room for more, with
+    /// the local white-balance grid at its tail.
     profile_buffer: wgpu::Buffer,
-    /// Words `profile_buffer` holds.
-    profile_capacity_words: usize,
+    /// Words of `profile_buffer` reserved for camera profile tables.
+    profile_table_capacity_words: usize,
+    /// Word offset into `profile_buffer` where the local white-balance grid begins.
+    local_wb_offset_words: usize,
+    /// Words reserved at `local_wb_offset_words` for the local white-balance grid.
+    local_wb_capacity_words: usize,
     /// The camera profile whose tables `profile_buffer` holds.
     uploaded_profile: Mutex<Arc<ProfileColor>>,
+    /// The local white-balance grid `profile_buffer` currently holds.
+    uploaded_local_wb: Mutex<Option<Arc<calibraw_core::pipeline::LocalWhiteBalanceMap>>>,
     /// Relight's surface, the scene shadow map and the full-image maps, allocated
     /// when an effect first reads them. Cropped and zoomed views copy the
     /// full-image maps from the full frame like the tone statistics.
@@ -1090,6 +1103,8 @@ impl RawGpuPipeline {
         if !self.upload_highlight_model(queue, params.highlight_model.as_ref()) {
             camera = GpuParams::without_highlight_model(camera);
         }
+        camera.local_wb_map =
+            self.upload_local_white_balance(queue, params.local_white_balance.as_ref());
         let scene_tone = params.scene_tone_for_upload(look_lut_uploaded);
         match self.uploaded_stage_uniforms.lock() {
             Ok(mut uploaded) => {
@@ -1620,16 +1635,58 @@ impl RawGpuPipeline {
             log::error!("keeping the previous camera profile tables: {error:#}");
             return;
         }
-        if data.words.len() > self.profile_capacity_words {
+        if data.words.len() > self.profile_table_capacity_words {
             log::error!(
                 "camera profile tables of {} words exceed the graph's {}",
                 data.words.len(),
-                self.profile_capacity_words
+                self.profile_table_capacity_words
             );
             return;
         }
         queue.write_buffer(&self.profile_buffer, 0, bytemuck::cast_slice(&data.words));
         *uploaded = Arc::clone(color);
+    }
+
+    /// Uploads `map` into the tail of `profile_buffer` unless already uploaded,
+    /// returning the `CameraUniforms::local_wb_map` descriptor `[w, h, offset, 0]`.
+    fn upload_local_white_balance(
+        &self,
+        queue: &wgpu::Queue,
+        map: Option<&Arc<calibraw_core::pipeline::LocalWhiteBalanceMap>>,
+    ) -> [u32; 4] {
+        let Some(map) = map else {
+            return [0; 4];
+        };
+        if map.word_count() > self.local_wb_capacity_words {
+            log::error!(
+                "local white balance map of {} words exceeds the graph's {}",
+                map.word_count(),
+                self.local_wb_capacity_words
+            );
+            return [0; 4];
+        }
+        let Ok(mut uploaded) = self.uploaded_local_wb.lock() else {
+            return [0; 4];
+        };
+        if !uploaded
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, map))
+        {
+            let words = map.gpu_words();
+            let byte_offset = (self.local_wb_offset_words * std::mem::size_of::<[f32; 4]>()) as u64;
+            queue.write_buffer(
+                &self.profile_buffer,
+                byte_offset,
+                bytemuck::cast_slice(&words),
+            );
+            *uploaded = Some(Arc::clone(map));
+        }
+        [
+            map.width(),
+            map.height(),
+            self.local_wb_offset_words as u32,
+            0,
+        ]
     }
 
     /// Uploads `model` unless the pipeline holds it already. Returns whether the highlight

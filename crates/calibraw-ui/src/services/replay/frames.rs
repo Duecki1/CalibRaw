@@ -461,7 +461,7 @@ pub(super) fn brand_outro_frame(width: u32, height: u32) -> Result<Vec<u8>, Stri
                 &[("error", &error)],
             )
         })?
-        .into_rgb8();
+        .into_rgba8();
     let short_edge = width.min(height);
     // A very wide or tall crop makes a frame narrower than the smallest icon.
     let icon_side = ((short_edge as f32 * 0.18).round() as u32)
@@ -486,12 +486,10 @@ pub(super) fn brand_outro_frame(width: u32, height: u32) -> Result<Vec<u8>, Stri
 
     let icon_x = (width.saturating_sub(icon_side) / 2) as usize;
     let icon_y = group_top as usize;
-    for y in 0..icon_side as usize {
-        let source_start = y * icon_side as usize * 3;
-        let destination_start = ((icon_y + y) * width as usize + icon_x) * 3;
-        let bytes = icon_side as usize * 3;
-        frame[destination_start..destination_start + bytes]
-            .copy_from_slice(&icon.as_raw()[source_start..source_start + bytes]);
+    for (x, y, pixel) in icon.enumerate_pixels() {
+        let target = ((icon_y + y as usize) * width as usize + icon_x + x as usize) * 3;
+        let [red, green, blue, alpha] = pixel.0;
+        blend_pixel(&mut frame[target..target + 3], [red, green, blue], alpha);
     }
 
     let brand_y = group_top + icon_side as i32 + gap_after_icon;

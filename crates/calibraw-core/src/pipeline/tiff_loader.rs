@@ -63,7 +63,7 @@ pub const EXPORT_SOFTWARE: &str = concat!("CalibRaw ", env!("CARGO_PKG_VERSION")
 /// What the Software tag of a Develop TIFF starts with, whichever version wrote it:
 /// [`EXPORT_SOFTWARE`], "CalibRaw 2.0" up to version 1.6.1, and "AuRaw 2.0" before
 /// CalibRaw was renamed.
-const DEVELOP_TIFF_WRITERS: [&[u8]; 2] = [b"CalibRaw ", b"AuRaw "];
+pub(super) const DEVELOP_TIFF_WRITERS: [&[u8]; 2] = [b"CalibRaw ", b"AuRaw "];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Directories {

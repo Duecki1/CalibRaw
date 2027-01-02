@@ -4,6 +4,7 @@
 //! `diagnostics` ("AI job calibraw-onnx-mask finished in 18.81 s"). A job
 //! that succeeds keeps its models' run times (`run_times`).
 
+use crate::job_stop::JobStop;
 use crate::registry::install::{ModelDownloadProgress, ModelInstallSpec};
 use crate::registry::ModelSpec;
 use crate::run_times::JobRuns;
@@ -160,6 +161,7 @@ where
             // process, where the system may end the app for it.
             let heap_release = PromptHeapRelease::begin();
             let runs = JobRuns::begin();
+            let stop = JobStop::begin(Arc::clone(&context.cancellation), kind.cancelled);
             let result = std::panic::catch_unwind(AssertUnwindSafe(|| run(&context)))
                 .unwrap_or_else(|panic| {
                     let message = panic
@@ -170,6 +172,7 @@ where
                     Err(anyhow::anyhow!("{}: {message}", kind.panicked))
                 });
             let seconds = started.elapsed().as_secs_f64();
+            drop(stop);
             runs.end(result.is_ok());
             drop(heap_release);
             // Return freed activation/weight pages to the OS on a background

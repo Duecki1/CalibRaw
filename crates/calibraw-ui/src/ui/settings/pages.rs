@@ -52,14 +52,15 @@ impl SettingsPage {
 impl Settings {
     pub(crate) fn show(ui: &mut Ui, app: &mut CalibRawApp) {
         let rect = ui.available_rect_before_wrap();
-        let visible = rect.intersect(moduwu_design::unobscured_content_rect(ui.ctx()));
-        if visible.bottom() < rect.bottom() {
-            let mut settings = ui.new_child(egui::UiBuilder::new().id(ui.id()).max_rect(visible));
+        let visible = crate::ui::soft_keyboard::above_keyboard(ui.ctx(), rect);
+        // Drawn in a child with or without the keyboard: the ids egui numbers
+        // differ between the two, and a field whose id changes as the keyboard
+        // opens loses the focus.
+        let mut settings = ui.new_child(egui::UiBuilder::new().id(ui.id()).max_rect(visible));
+        if visible != rect {
             settings.shrink_clip_rect(visible);
-            Self::show_settings(&mut settings, app);
-        } else {
-            Self::show_settings(ui, app);
         }
+        Self::show_settings(&mut settings, app);
     }
 
     fn show_settings(ui: &mut Ui, app: &mut CalibRawApp) {

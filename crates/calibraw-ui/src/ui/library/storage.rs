@@ -73,43 +73,45 @@ pub(super) fn close_for_deletion(
     }
 }
 
-/// Deletes a folder photo, or a virtual copy of one, by `delete`.
-fn delete_folder_photo(
-    app: &mut CalibRawApp,
+/// How a photo in a folder is deleted. A media library has no trash.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Deletion {
+    Trash,
+    /// Without the trash. Only for photos the trash refused, after the person
+    /// confirmed it.
+    Permanent,
+}
+
+/// A photo that was to be deleted, and whether it was.
+pub(super) type DeletedAsset = (LibraryAsset, Result<(), DeleteAssetError>);
+
+/// Deletes the photo of `asset` with everything that belongs to it, or the
+/// virtual copy it shows alone. It must not be open ([`close_for_deletion`]).
+/// For workers.
+pub(super) fn delete_library_asset(
     asset: &LibraryAsset,
-    delete: impl FnOnce(DeletedFiles) -> Result<(), DeleteAssetError>,
+    deletion: Deletion,
+    platform: &dyn Platform,
 ) -> Result<(), DeleteAssetError> {
-    let SidecarTarget::Desktop(photo) = &asset.locator else {
-        return Err(DeleteAssetError::Failed(
-            tr("Library asset is not available from desktop storage").to_owned(),
-        ));
-    };
-    let was_open = close_for_deletion(app, &asset.locator).is_some();
-    delete(DeletedFiles::of(photo).map_err(DeleteAssetError::Failed)?)?;
-    if was_open {
-        app.develop.current_path = None;
+    match &asset.locator {
+        SidecarTarget::Desktop(photo) => {
+            let files = DeletedFiles::of(photo).map_err(DeleteAssetError::Failed)?;
+            match deletion {
+                Deletion::Trash => files.recycle().map_err(DeleteAssetError::NotRecycled),
+                Deletion::Permanent => files.remove().map_err(DeleteAssetError::Failed),
+            }
+        }
+        SidecarTarget::Android(LibraryPhoto {
+            raw_uri,
+            display_name,
+            copy: Some(copy),
+        }) => platform
+            .delete_virtual_copy(raw_uri, display_name, *copy)
+            .map_err(DeleteAssetError::Failed),
+        SidecarTarget::Android(photo) => platform
+            .delete_library_document(&photo.raw_uri, &photo.display_name)
+            .map_err(DeleteAssetError::Failed),
     }
-    Ok(())
-}
-
-pub(super) fn delete_desktop_asset(
-    app: &mut CalibRawApp,
-    asset: &LibraryAsset,
-) -> Result<(), DeleteAssetError> {
-    delete_folder_photo(app, asset, |files| {
-        files.recycle().map_err(DeleteAssetError::NotRecycled)
-    })
-}
-
-/// [`delete_desktop_asset`] without the trash. Only for photos the trash
-/// refused, after the person confirmed it.
-pub(super) fn delete_library_asset_permanently(
-    app: &mut CalibRawApp,
-    asset: &LibraryAsset,
-) -> Result<(), DeleteAssetError> {
-    delete_folder_photo(app, asset, |files| {
-        files.remove().map_err(DeleteAssetError::Failed)
-    })
 }
 
 #[derive(Debug)]
@@ -117,12 +119,13 @@ pub(super) struct MaterializedLibraryAsset {
     /// The file, with the version of its edits the asset shows.
     pub(super) photo: PhotoFile,
     pub(super) display_name: String,
-    cleanup: bool,
+    /// The file is a copy, deleted with its sidecar when this drops.
+    temporary: bool,
 }
 
-impl MaterializedLibraryAsset {
-    pub(super) fn cleanup(&self) {
-        if !self.cleanup {
+impl Drop for MaterializedLibraryAsset {
+    fn drop(&mut self) {
+        if !self.temporary {
             return;
         }
         let _ = fs::remove_file(self.photo.path());
@@ -140,16 +143,21 @@ pub(super) fn materialize_library_asset(
         SidecarTarget::Desktop(photo) => Ok(MaterializedLibraryAsset {
             photo: photo.clone(),
             display_name: asset.display_name.clone(),
-            cleanup: false,
+            temporary: false,
         }),
         SidecarTarget::Android(source) => {
             let raw_path =
                 platform.materialize_library_document(&source.raw_uri, &source.display_name)?;
-            // The copy on disk holds this version's edits as its own.
-            let photo = PhotoFile::original(raw_path);
+            // Deletes the copies also when staging the sidecar fails.
+            let materialized = MaterializedLibraryAsset {
+                // The copy on disk holds this version's edits as its own.
+                photo: PhotoFile::original(raw_path),
+                display_name: asset.display_name.clone(),
+                temporary: true,
+            };
             let sidecar = platform.materialize_raw_sidecar(source)?;
             if let Some(sidecar) = sidecar {
-                let destination = crate::sidecar::sidecar_path_for_raw(&photo);
+                let destination = crate::sidecar::sidecar_path_for_raw(&materialized.photo);
                 let copy_result = fs::copy(&sidecar, &destination)
                     .map(|_| ())
                     .map_err(|error| {
@@ -159,16 +167,9 @@ pub(super) fn materialize_library_asset(
                         )
                     });
                 let _ = fs::remove_file(sidecar);
-                if let Err(error) = copy_result {
-                    let _ = fs::remove_file(photo.path());
-                    return Err(error);
-                }
+                copy_result?;
             }
-            Ok(MaterializedLibraryAsset {
-                photo,
-                display_name: asset.display_name.clone(),
-                cleanup: true,
-            })
+            Ok(materialized)
         }
     }
 }
@@ -209,12 +210,14 @@ pub(super) enum ImportedLibraryAsset {
 
 /// Copies the photo to `destination`: every version of it when `all_versions`,
 /// which only a photo in a folder can have beside it, else the edits the asset
-/// shows, as the new photo's own.
+/// shows, as the new photo's own. Fails once `steps` are cancelled, leaving no
+/// copy in a folder.
 pub(super) fn import_materialized_library_asset(
     materialized: &MaterializedLibraryAsset,
     destination: &LibraryTransferDestination,
     all_versions: bool,
     platform: &dyn Platform,
+    steps: &JobSteps,
 ) -> Result<ImportedLibraryAsset, String> {
     match destination {
         LibraryTransferDestination::LocalFolder(folder) => {
@@ -229,6 +232,7 @@ pub(super) fn import_materialized_library_asset(
                 std::ffi::OsStr::new(&materialized.display_name),
                 folder,
                 &versions,
+                steps,
             )?;
             Ok(ImportedLibraryAsset::Desktop(destination))
         }

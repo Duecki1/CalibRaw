@@ -309,23 +309,21 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
     } = source;
     drop(raw_fd_guard);
 
-    // An unreadable sidecar holds no edits this photo's could have grown from.
-    let known_edits = reload_edits.is_none().then(|| {
-        crate::sidecar::KnownEdits::new(match &loaded_sidecar {
-            Ok(Some(loaded)) => loaded.stored,
-            Ok(None) | Err(_) => crate::sidecar::StoredEdits::None,
-        })
-    });
     let snapshots = reload_edits.is_none().then(|| match &loaded_sidecar {
         Ok(Some(loaded)) => loaded.snapshots.clone(),
         Ok(None) | Err(_) => crate::sidecar::Snapshots::default(),
     });
-    let (history, history_incomplete) = match (&loaded_sidecar, &decoded) {
-        (Ok(Some(loaded)), Ok(decoded)) if reload_edits.is_none() && !loaded.history.is_empty() => {
-            crate::app::edit_history::RestoredHistory::read(loaded, &decoded.original, cancelled)
+    let (mut history, history_incomplete) = match (&loaded_sidecar, &decoded) {
+        (Ok(Some(loaded)), Ok(_)) if reload_edits.is_none() && !loaded.history.is_empty() => {
+            crate::app::edit_history::RestoredHistory::read(loaded, cancelled)
         }
         _ => (None, false),
     };
+    let known_edits = reload_edits.is_none().then(|| match &loaded_sidecar {
+        _ if history_incomplete => crate::sidecar::KnownEdits::incomplete_history(),
+        Ok(Some(loaded)) => crate::sidecar::KnownEdits::new(loaded.stored),
+        _ => crate::sidecar::KnownEdits::default(),
+    });
     let sidecar_unreadable = loaded_sidecar
         .as_ref()
         .err()
@@ -352,6 +350,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             mut masks,
             remove,
             look_lut,
+            local_white_balance,
             saved_lens,
             ai_masks_need_update,
             geometry,
@@ -455,6 +454,9 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             automatic_lens,
             &mut sidecar_warning,
         );
+        if let Some(history) = &mut history {
+            history.settle(&original_raw, &lens_correction);
+        }
         // A film negative the Library marked is estimated from this photo as
         // the Film negative card's Auto would, and saved.
         match exposure.settle_film(&full_raw, geometry) {
@@ -537,10 +539,14 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             geometry,
             masks.masks.len(),
         );
+        let rendered_local_wb = local_white_balance
+            .as_ref()
+            .filter(|_| exposure.card_on(CardSwitch::Color));
         let initial_look = rendered_look(creative_look.clone(), camera_match.look());
         let initial_params = GpuParams::new(&rendered_exposure, &masks, &preview_raw)
             .with_vignette_geometry(geometry)
-            .with_look_lut(initial_look.as_ref());
+            .with_look_lut(initial_look.as_ref())
+            .with_local_white_balance(rendered_local_wb);
         stop_if_replaced()?;
         let pipeline = create_preview_pipeline(
             &device,
@@ -565,6 +571,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
                     &preview_raw,
                     &exposure,
                     &preview,
+                    &cancelled,
                 ),
                 match_source,
             );
@@ -616,7 +623,8 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         ));
         let params = GpuParams::new(&rendered_exposure, rendered_masks, &preview_raw)
             .with_vignette_geometry(geometry)
-            .with_look_lut(look.as_ref());
+            .with_look_lut(look.as_ref())
+            .with_local_white_balance(rendered_local_wb);
         stop_if_replaced()?;
         let render_started = Instant::now();
         pipeline
@@ -664,11 +672,14 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             document_generation,
             sidecar_unreadable,
             sidecar_warning,
-            sidecar_needs_rewrite,
+            // Opening a partially readable archive must not replace it with
+            // just the steps we managed to restore.
+            sidecar_needs_rewrite: sidecar_needs_rewrite && !history_incomplete,
             editing_time_ms,
             selected_camera_profile,
             look_lut,
             look_lut_table,
+            local_white_balance,
             camera_match,
             custom_match,
             camera_preview,
@@ -768,7 +779,8 @@ pub(super) fn prepare_ahead_of_open(
 /// The camera profile to request from the decoder.
 struct CameraProfileRequest {
     choice: CameraProfileChoice,
-    /// The request came from the document's sidecar, so a mismatch is reported.
+    /// The document's sidecar holds a profile chosen for the photo, so a
+    /// mismatch is reported.
     from_sidecar: bool,
 }
 
@@ -795,7 +807,8 @@ impl CameraProfileRequest {
                         loaded.edits.camera_profile.as_deref(),
                         folder,
                     ),
-                    from_sidecar: loaded.edits.camera_profile.is_some(),
+                    from_sidecar: loaded.edits.camera_profile.is_some()
+                        && !loaded.edits.camera_profile_unchecked,
                 }
             }
             // No sidecar, or one without adjustments: start like a first import.
@@ -962,6 +975,7 @@ struct InitialEdits {
     masks: MaskStack,
     remove: RemoveEditState,
     look_lut: Option<crate::luts::LookLut>,
+    local_white_balance: Option<Arc<crate::pipeline::LocalWhiteBalanceMap>>,
     saved_lens: Option<crate::sidecar::LensEditState>,
     ai_masks_need_update: bool,
     geometry: GeometryTransform,
@@ -1041,12 +1055,14 @@ impl InitialEdits {
     ) -> Self {
         // What the Library left to the first open is saved as settled.
         let settles_on_open = edits.exposure.detail_pending
+            || edits.camera_profile_unchecked
             || edits.lens.source == crate::sidecar::LensSource::Automatic;
         Self {
             exposure: edits.exposure,
             masks: Arc::unwrap_or_clone(edits.masks),
             remove: Arc::unwrap_or_clone(edits.remove),
             look_lut: edits.look_lut,
+            local_white_balance: edits.local_white_balance,
             camera_match: edits.camera_match,
             saved_lens: Some(edits.lens),
             ai_masks_need_update: edits.ai_masks_need_update,
@@ -1068,6 +1084,7 @@ impl InitialEdits {
             masks: MaskStack::default(),
             remove: RemoveEditState::default(),
             look_lut: None,
+            local_white_balance: None,
             camera_match: CameraMatch::Off,
             saved_lens: None,
             ai_masks_need_update: false,

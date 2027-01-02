@@ -285,6 +285,35 @@ impl CalibRawApp {
                     decline: tr("Turn off AI denoise"),
                 }),
             },
+            AiFeature::AutoWhiteBalance => {
+                let model = calibraw_ai::models::auto_wb::MODEL;
+                AiJobDescription {
+                    label: tr("Neutralize"),
+                    model: tr_fmt(
+                        "{name} (~{size} MB)",
+                        &[
+                            ("name", &model.name),
+                            ("size", &format!("{:.1}", megabytes(model.download_bytes))),
+                        ],
+                    ),
+                    purpose: tr("estimate white balance and mixed lighting"),
+                    details_id: "auto-wb-download-details",
+                    artifact: (
+                        tr("Neutralize model artifact"),
+                        format!("{ARTIFACTS_URL}/autowb"),
+                    ),
+                    details: tr_fmt(
+                        "{name} runs locally on CPU at {edge} × {edge} pixels. License: {license}.",
+                        &[
+                            ("name", &model.name),
+                            ("edge", &model.input.edge()),
+                            ("license", &calibraw_ai::models::auto_wb::MODEL_LICENSE),
+                        ],
+                    ),
+                    terms: None,
+                    restore: None,
+                }
+            }
         }
     }
 

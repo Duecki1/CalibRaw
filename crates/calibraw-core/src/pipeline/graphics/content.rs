@@ -7,7 +7,7 @@
 //! held only to look one up or store it, never while text is shaped.
 
 use super::fonts::{has_font, resolve_font, FontId};
-use super::image::GraphicImage;
+use super::image_view::ImageView;
 use super::text::{TextAlign, TextLayout};
 use crate::fnv;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -19,12 +19,12 @@ const CACHED_LAYOUTS: usize = 16;
 #[derive(Clone, Debug)]
 pub enum GraphicContent {
     Text(Arc<TextLayout>),
-    Image(GraphicImage),
+    Image(ImageView),
 }
 
 impl GraphicContent {
-    /// Identifies what is drawn: equal for the same text in the same font and
-    /// alignment, or the same image.
+    /// Identifies what is drawn: equal for the same text in the same font,
+    /// alignment and width, or the same part of the same image.
     pub fn key(&self) -> u64 {
         match self {
             Self::Text(layout) => layout.key,
@@ -32,9 +32,9 @@ impl GraphicContent {
         }
     }
 
-    /// The width and height of the drawn block relative to its size: in em for
-    /// text, and with the longer side 1 for an image. Zero for text without
-    /// glyphs.
+    /// The width and height of what is drawn relative to the block's size: in
+    /// em for text, and with the longer side 1 for an image. Zero for text
+    /// without glyphs.
     pub fn unit_extent(&self) -> [f32; 2] {
         match self {
             Self::Text(layout) => layout.size_em(),
@@ -45,6 +45,24 @@ impl GraphicContent {
                     image.height() as f32 / longer,
                 ]
             }
+        }
+    }
+
+    /// The width of the block relative to its size: text that wraps may be
+    /// narrower than its block.
+    pub fn unit_width(&self) -> f32 {
+        match self {
+            Self::Text(layout) => layout.width_em(),
+            Self::Image(_) => self.unit_extent()[0],
+        }
+    }
+
+    /// How far right of the block's center the center of what is drawn lies,
+    /// relative to the block's size.
+    pub fn unit_shift(&self) -> f32 {
+        match self {
+            Self::Text(layout) => layout.shift_em(),
+            Self::Image(_) => 0.0,
         }
     }
 
@@ -60,6 +78,7 @@ struct CachedLayout {
     text: String,
     font: FontId,
     align: TextAlign,
+    width: f32,
     /// Whether the font was found, rather than replaced by the default.
     resolved: bool,
     layout: Arc<TextLayout>,
@@ -67,14 +86,16 @@ struct CachedLayout {
 
 static LAYOUTS: Mutex<Vec<CachedLayout>> = Mutex::new(Vec::new());
 
-/// `text` laid out in `font` with `align`, from the cache when it was laid out
-/// recently. A font this device lacks sets it in the default font.
-pub fn text_layout(text: &str, font: &FontId, align: TextAlign) -> Arc<TextLayout> {
+/// `text` laid out in `font` with `align` and wrapped at `width`
+/// ([`TextLayout::new`]), from the cache when it was laid out recently. A font
+/// this device lacks sets it in the default font.
+pub fn text_layout(text: &str, font: &FontId, align: TextAlign, width: f32) -> Arc<TextLayout> {
     let resolved = has_font(font);
     let matches = |entry: &CachedLayout| {
         entry.text == text
             && entry.font == *font
             && entry.align == align
+            && entry.width == width
             && entry.resolved == resolved
     };
     {
@@ -87,8 +108,8 @@ pub fn text_layout(text: &str, font: &FontId, align: TextAlign) -> Arc<TextLayou
             return layout;
         }
     }
-    let mut laid_out = TextLayout::new(text, resolve_font(font), align);
-    laid_out.key = text_key(text, font, align, resolved);
+    let mut laid_out = TextLayout::new(text, resolve_font(font), align, width);
+    laid_out.key = text_key(text, font, align, width, resolved);
     let layout = Arc::new(laid_out);
     let mut layouts = LAYOUTS.lock().unwrap_or_else(PoisonError::into_inner);
     if !layouts.iter().any(matches) {
@@ -98,6 +119,7 @@ pub fn text_layout(text: &str, font: &FontId, align: TextAlign) -> Arc<TextLayou
                 text: text.to_owned(),
                 font: font.clone(),
                 align,
+                width,
                 resolved,
                 layout: Arc::clone(&layout),
             },
@@ -107,7 +129,7 @@ pub fn text_layout(text: &str, font: &FontId, align: TextAlign) -> Arc<TextLayou
     layout
 }
 
-fn text_key(text: &str, font: &FontId, align: TextAlign, resolved: bool) -> u64 {
+fn text_key(text: &str, font: &FontId, align: TextAlign, width: f32, resolved: bool) -> u64 {
     let align = match align {
         TextAlign::Left => 0,
         TextAlign::Center => 1,
@@ -117,5 +139,6 @@ fn text_key(text: &str, font: &FontId, align: TextAlign, resolved: bool) -> u64 
         .chain([0])
         .chain(font.as_str().bytes())
         .chain([0, align, u8::from(resolved)])
+        .chain(width.to_le_bytes())
         .fold(fnv::OFFSET_BASIS, fnv::step)
 }

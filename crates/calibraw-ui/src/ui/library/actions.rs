@@ -24,6 +24,8 @@ pub(crate) enum LibraryAction {
     ImportEdit(LibraryAsset),
     ApplyPreset(Vec<LibraryAsset>, PathBuf),
     SetFilm(Vec<LibraryAsset>, FilmSource),
+    /// Opens the dialog that chooses what to change on the photos.
+    BatchEdit(Vec<LibraryAsset>),
     Copy(Vec<LibraryAsset>),
     Cut(Vec<LibraryAsset>),
     PasteIntoAssetFolder(LibraryAsset),
@@ -108,7 +110,11 @@ pub(crate) fn photo_actions_menu(
     }
     if assets.len() >= 2 {
         let merge = ui.add_enabled_ui(enabled, |ui| {
-            moduwu_design::submenu(ui, MenuItem::new(tr("Merge")).icon(bold::STACK), merge_menu)
+            moduwu_design::submenu(
+                ui,
+                MenuItem::new(tr("Merge")).icon(BarAction::Merge.icon().glyph()),
+                merge_menu,
+            )
         });
         if let Some(Some(kind)) = merge.inner.inner {
             action = Some(LibraryAction::Merge(kind, assets.to_vec()));
@@ -119,6 +125,14 @@ pub(crate) fn photo_actions_menu(
     let edits = ui.add_enabled_ui(enabled, |ui| {
         moduwu_design::submenu(ui, MenuItem::new(tr("Edits")).icon(bold::COPY), |ui| {
             let mut chosen = None;
+            if assets.len() >= 2 {
+                let item =
+                    MenuItem::new(tr("Batch edit…")).icon(BarAction::BatchEdit.icon().glyph());
+                if menu_row(ui, enabled, item).clicked() {
+                    chosen = Some(LibraryAction::BatchEdit(assets.to_vec()));
+                }
+                ui.separator();
+            }
             if let Some(adjustment_action) = adjustment_actions_menu(ui, app, assets, enabled) {
                 chosen = Some(adjustment_action);
             }
@@ -320,25 +334,15 @@ fn film_menu(ui: &mut Ui) -> Option<FilmSource> {
     chosen
 }
 
-/// HDR merge, focus stacking and panoramas, for two or more photos.
+/// The merges, for two or more photos.
 fn merge_menu(ui: &mut Ui) -> Option<super::MergeKind> {
     let mut chosen = None;
-    for (kind, help) in [
-        (
-            super::MergeKind::Hdr,
-            tr("Auto-align and merge RAW exposures into an editable 32-bit float TIFF"),
-        ),
-        (
-            super::MergeKind::FocusStack,
-            tr("Auto-align photos focused at different distances and combine their sharpest parts into an editable TIFF"),
-        ),
-        (
-            super::MergeKind::Panorama,
-            tr("Auto-align overlapping photos shot from one spot and stitch them into an editable TIFF"),
-        ),
-    ] {
-        let item = MenuItem::new(kind.title()).icon(BarAction::Merge(kind).icon().glyph());
-        if menu_row(ui, true, item).on_hover_text(help).clicked() {
+    for kind in super::MergeKind::ALL {
+        let item = MenuItem::new(kind.title()).icon(kind.icon());
+        if menu_row(ui, true, item)
+            .on_hover_text(kind.help())
+            .clicked()
+        {
             chosen = Some(kind);
         }
     }
@@ -415,6 +419,7 @@ pub(crate) fn apply_library_action(
             | LibraryAction::ApplyPreset(..)
             | LibraryAction::ResetAdjustments(..)
             | LibraryAction::SetFilm(..)
+            | LibraryAction::BatchEdit(..)
             | LibraryAction::CreateVirtualCopy(..)
             | LibraryAction::Rename(..)
             | LibraryAction::Delete(..)
@@ -461,6 +466,9 @@ pub(crate) fn apply_library_action(
         LibraryAction::SetFilm(assets, film) => {
             start_transfer(app, assets, LibraryTransfer::Film(film), frame);
         }
+        LibraryAction::BatchEdit(assets) => app
+            .library
+            .open_batch_edit_dialog(assets, crate::sidecar::BatchEdit::default()),
         LibraryAction::Copy(assets) => {
             set_library_clipboard(app, ImageClipboardMode::Copy, assets);
         }
@@ -531,11 +539,13 @@ fn create_virtual_copies(app: &mut CalibRawApp, assets: Vec<LibraryAsset>) {
         app.save_open_photo();
     }
     let platform = Arc::clone(&app.library.platform);
-    app.start_library_job(
+    let total = assets.len();
+    app.start_library_steps(
         LibraryJob::VirtualCopy,
-        move || {
-            assets
-                .into_iter()
+        total,
+        move |steps| {
+            steps
+                .each(assets)
                 .map(|asset| {
                     let created = match &asset.locator {
                         SidecarTarget::Desktop(photo) => crate::sidecar::create_virtual_copy(photo)
@@ -549,17 +559,18 @@ fn create_virtual_copies(app: &mut CalibRawApp, assets: Vec<LibraryAsset>) {
                 })
                 .collect::<Vec<_>>()
         },
-        |app, _, ctx, results| {
+        move |app, _, ctx, results| {
             app.library.clear_selection();
             app.library.refresh(ctx);
-            let total = results.len();
-            let failures = results
+            let mut failures = results
                 .iter()
                 .filter_map(|(name, created)| {
                     let error = created.as_ref().err()?;
                     Some(format!("{name}: {error}"))
                 })
                 .collect::<Vec<_>>();
+            let created = results.len() - failures.len();
+            note_cancelled(&mut failures, results.len() < total);
             app.library
                 .report(match (failures.as_slice(), &results[..]) {
                     ([], [(name, _)]) => {
@@ -569,7 +580,7 @@ fn create_virtual_copies(app: &mut CalibRawApp, assets: Vec<LibraryAsset>) {
                     (failures, _) => tr_fmt(
                         "Created {count} of {total} virtual copies. {details}",
                         &[
-                            ("count", &(total - failures.len())),
+                            ("count", &created),
                             ("total", &total),
                             ("details", &failures.join(" · ")),
                         ],
@@ -579,62 +590,47 @@ fn create_virtual_copies(app: &mut CalibRawApp, assets: Vec<LibraryAsset>) {
     );
 }
 
-fn delete_confirmed_library_assets(ui: &Ui, app: &mut CalibRawApp, assets: Vec<LibraryAsset>) {
-    if app.caps().has_media_library() {
-        delete_media_library_assets(app, assets);
-        return;
-    }
-    let results = assets
-        .into_iter()
-        .map(|asset| {
-            let deleted = delete_desktop_asset(app, &asset);
-            (asset, deleted)
-        })
-        .collect();
-    report_deleted_library_assets(app, ui.ctx(), results);
-}
-
-/// Deletes media-library photos on a worker, where their provider can take as
-/// long as it needs. The open photo is closed first, and opened again if it
-/// could not be deleted.
-fn delete_media_library_assets(app: &mut CalibRawApp, assets: Vec<LibraryAsset>) {
+/// Deletes `assets` as `deletion` says, then has `report` say what was done:
+/// the outcome of each photo before the person cancelled. The open photo is
+/// closed first, and opened again if it is still there.
+fn delete_library_assets(
+    app: &mut CalibRawApp,
+    frame: &eframe::Frame,
+    assets: Vec<LibraryAsset>,
+    deletion: Deletion,
+    report: impl FnOnce(&mut CalibRawApp, &egui::Context, Vec<DeletedAsset>) + Send + 'static,
+) {
     let open = assets
         .iter()
         .enumerate()
         .find_map(|(index, asset)| Some((index, close_for_deletion(app, &asset.locator)?)));
     let platform = Arc::clone(&app.library.platform);
-    app.start_library_job(
+    app.queue_library_steps(
         LibraryJob::Delete,
-        move || {
-            assets
-                .into_iter()
+        frame,
+        assets.len(),
+        move |steps| {
+            steps
+                .each(assets)
                 .map(|asset| {
-                    let deleted = match &asset.locator {
-                        SidecarTarget::Android(LibraryPhoto {
-                            raw_uri,
-                            display_name,
-                            copy: Some(copy),
-                        }) => platform.delete_virtual_copy(raw_uri, display_name, *copy),
-                        SidecarTarget::Android(photo) => {
-                            platform.delete_library_document(&photo.raw_uri, &photo.display_name)
-                        }
-                        SidecarTarget::Desktop(_) => {
-                            Err(tr("Library asset is not available from Android storage")
-                                .to_owned())
-                        }
-                    }
-                    .map_err(DeleteAssetError::Failed);
+                    let deleted = delete_library_asset(&asset, deletion, &*platform);
                     (asset, deleted)
                 })
                 .collect::<Vec<_>>()
         },
         move |app, frame, ctx, results| {
             if let Some((index, photo)) = open {
-                if let Some((_, Err(_))) = results.get(index) {
-                    app.open_photo(photo, frame);
+                match results.get(index) {
+                    Some((_, Ok(()))) if app.caps().has_folders() => {
+                        app.develop.current_path = None;
+                    }
+                    Some((_, Ok(()))) => {}
+                    // One the trash refused closes again if the person then
+                    // has it deleted without the trash.
+                    Some((_, Err(_))) | None => app.reopen_photo(photo, frame),
                 }
             }
-            report_deleted_library_assets(app, ctx, results);
+            report(app, ctx, results);
         },
     );
 }
@@ -642,9 +638,10 @@ fn delete_media_library_assets(app: &mut CalibRawApp, assets: Vec<LibraryAsset>)
 fn report_deleted_library_assets(
     app: &mut CalibRawApp,
     ctx: &egui::Context,
-    results: Vec<(LibraryAsset, Result<(), DeleteAssetError>)>,
+    total: usize,
+    results: Vec<DeletedAsset>,
 ) {
-    let total = results.len();
+    let undone = results.len() < total;
     let only_copies = results
         .iter()
         .all(|(asset, _)| asset.virtual_copy().is_some());
@@ -668,6 +665,8 @@ fn report_deleted_library_assets(
             }
         }
     }
+    note_cancelled(&mut failures, undone);
+    note_cancelled(&mut other_failures, undone);
     app.library.clear_selection();
     app.library.refresh(ctx);
     let status = match (failures.is_empty(), app.caps().has_folders(), deleted == 1) {
@@ -723,8 +722,8 @@ fn report_deleted_library_assets(
 /// Deletes the photos the trash refused without it, after the person
 /// confirmed that, and reports the whole delete.
 fn delete_refused_library_assets_permanently(
-    ui: &Ui,
     app: &mut CalibRawApp,
+    frame: &eframe::Frame,
     confirmation: LibraryPermanentDeleteConfirmation,
 ) {
     let LibraryPermanentDeleteConfirmation {
@@ -734,43 +733,50 @@ fn delete_refused_library_assets_permanently(
         mut failures,
         outcome: _,
     } = confirmation;
-    let mut deleted = 0usize;
-    for (asset, _) in &refused {
-        match delete_library_asset_permanently(app, asset) {
-            Ok(()) => deleted += 1,
-            Err(DeleteAssetError::NotRecycled(error) | DeleteAssetError::Failed(error)) => {
-                failures.push(format!("{}: {error}", photo_name(&asset.locator)));
+    let count = refused.len();
+    let assets = refused.into_iter().map(|(asset, _)| asset).collect();
+    let report = move |app: &mut CalibRawApp, ctx: &egui::Context, results: Vec<DeletedAsset>| {
+        let undone = results.len() < count;
+        let mut deleted = 0usize;
+        for (asset, result) in results {
+            match result {
+                Ok(()) => deleted += 1,
+                Err(DeleteAssetError::NotRecycled(error) | DeleteAssetError::Failed(error)) => {
+                    failures.push(format!("{}: {error}", photo_name(&asset.locator)));
+                }
             }
         }
-    }
-    app.library.refresh(ui.ctx());
-    let status = match (failures.is_empty(), recycled, deleted == 1) {
-        (true, 0, true) => tr_fmt(
-            "Deleted {deleted} original permanently",
-            &[("deleted", &deleted)],
-        ),
-        (true, 0, false) => tr_fmt(
-            "Deleted {deleted} originals permanently",
-            &[("deleted", &deleted)],
-        ),
-        (true, recycled, _) => tr_fmt(
-            "Moved to the {trash}: {recycled} · Deleted permanently: {deleted}",
-            &[
-                ("trash", &crate::platform::trash_name()),
-                ("recycled", &recycled),
-                ("deleted", &deleted),
-            ],
-        ),
-        (false, recycled, _) => tr_fmt(
-            "Removed {deleted} of {total} selected originals. {details}",
-            &[
-                ("deleted", &(recycled + deleted)),
-                ("total", &total),
-                ("details", &failures.join(" · ")),
-            ],
-        ),
+        note_cancelled(&mut failures, undone);
+        app.library.refresh(ctx);
+        let status = match (failures.is_empty(), recycled, deleted == 1) {
+            (true, 0, true) => tr_fmt(
+                "Deleted {deleted} original permanently",
+                &[("deleted", &deleted)],
+            ),
+            (true, 0, false) => tr_fmt(
+                "Deleted {deleted} originals permanently",
+                &[("deleted", &deleted)],
+            ),
+            (true, recycled, _) => tr_fmt(
+                "Moved to the {trash}: {recycled} · Deleted permanently: {deleted}",
+                &[
+                    ("trash", &crate::platform::trash_name()),
+                    ("recycled", &recycled),
+                    ("deleted", &deleted),
+                ],
+            ),
+            (false, recycled, _) => tr_fmt(
+                "Removed {deleted} of {total} selected originals. {details}",
+                &[
+                    ("deleted", &(recycled + deleted)),
+                    ("total", &total),
+                    ("details", &failures.join(" · ")),
+                ],
+            ),
+        };
+        app.library.report(status);
     };
-    app.library.report(status);
+    delete_library_assets(app, frame, assets, Deletion::Permanent, report);
 }
 
 fn set_library_clipboard(
@@ -808,7 +814,9 @@ fn set_library_clipboard(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BarAction {
     Export,
-    Merge(super::MergeKind),
+    BatchEdit,
+    /// Opens the menu of merges.
+    Merge,
     CopyAdjustments,
     PasteAdjustments,
     Copy,
@@ -820,11 +828,7 @@ impl BarAction {
     fn available(count: usize, caps: PlatformCaps, can_paste_adjustments: bool) -> Vec<Self> {
         let mut actions = vec![Self::Export];
         if count >= 2 {
-            actions.extend([
-                Self::Merge(super::MergeKind::Hdr),
-                Self::Merge(super::MergeKind::FocusStack),
-                Self::Merge(super::MergeKind::Panorama),
-            ]);
+            actions.extend([Self::BatchEdit, Self::Merge]);
         }
         if count == 1 {
             actions.push(Self::CopyAdjustments);
@@ -843,10 +847,8 @@ impl BarAction {
     fn icon(self) -> Icon {
         match self {
             Self::Export => Icon::Export,
-            Self::Merge(super::MergeKind::Hdr) => Icon::Layers,
-            Self::Merge(super::MergeKind::FocusStack) => Icon::FocusStack,
-            Self::Merge(super::MergeKind::Panorama) => Icon::Panorama,
-            Self::CopyAdjustments => Icon::Sliders,
+            Self::Merge => Icon::Layers,
+            Self::BatchEdit | Self::CopyAdjustments => Icon::Sliders,
             Self::PasteAdjustments => Icon::Paste,
             Self::Copy => Icon::Copy,
         }
@@ -855,17 +857,26 @@ impl BarAction {
     fn label(self) -> &'static str {
         match self {
             Self::Export => tr("Export"),
-            Self::Merge(kind) => kind.title(),
+            Self::BatchEdit => tr("Batch edit"),
+            Self::Merge => tr("Merge"),
             Self::CopyAdjustments => tr("Copy edits"),
             Self::PasteAdjustments => tr("Paste edits"),
             Self::Copy => tr("Copy"),
         }
     }
 
-    fn action(self, assets: &[LibraryAsset]) -> Option<LibraryAction> {
+    /// What its button, `response`, asks for on `assets`.
+    fn action(self, response: &egui::Response, assets: &[LibraryAsset]) -> Option<LibraryAction> {
+        if self != Self::Merge && !response.clicked() {
+            return None;
+        }
         Some(match self {
+            Self::Merge => {
+                let kind = moduwu_design::dropdown_menu(response, merge_menu)??;
+                LibraryAction::Merge(kind, assets.to_vec())
+            }
             Self::Export => LibraryAction::Export(assets.to_vec()),
-            Self::Merge(kind) => LibraryAction::Merge(kind, assets.to_vec()),
+            Self::BatchEdit => LibraryAction::BatchEdit(assets.to_vec()),
             Self::CopyAdjustments => LibraryAction::CopyAdjustments(assets.first()?.clone()),
             Self::PasteAdjustments => LibraryAction::PasteAdjustments(assets.to_vec()),
             Self::Copy => LibraryAction::Copy(assets.to_vec()),
@@ -970,9 +981,10 @@ fn shared_review(assets: &[LibraryAsset]) -> crate::sidecar::PhotoReview {
     })
 }
 
-/// The bar shown while selecting: the count, Select all, rating and flags,
-/// the photo actions and the way back to browsing. It always fits the
-/// library's width: actions give up their labels first, then their buttons.
+/// The bar shown while selecting: the count, Select all, Select by list,
+/// rating and flags, the photo actions and the way back to browsing. It
+/// always fits the library's width: actions give up their labels first, then
+/// their buttons.
 pub(super) fn show_library_selection_action_bar(
     ui: &Ui,
     app: &mut CalibRawApp,
@@ -986,7 +998,7 @@ pub(super) fn show_library_selection_action_bar(
     let compact = !moduwu_design::ResponsiveWidth::from_width(bounds.width()).is_wide();
     let count = selected.len();
     let caps = app.caps();
-    // A phone keeps the count, Select all, Share, ⋯ and ✕; rating, flag and
+    // A phone keeps the count, both Selects, Share, ⋯ and ✕; rating, flag and
     // the other actions wait in ⋯, which holds them all.
     let phone = caps.is_mobile() && compact;
     let can_paste_adjustments = app.library.has_copied_adjustments();
@@ -994,6 +1006,7 @@ pub(super) fn show_library_selection_action_bar(
     let action_enabled = library_actions_enabled(app) && count > 0;
     let inner_margin = moduwu_design::SPACE_SM;
     let mut select_all = false;
+    let mut select_by_list = false;
     let mut clear_selection = false;
     let bar = egui::Area::new(egui::Id::new("library-selection-action-bar"))
         .order(super::view::BOTTOM_BAR_ORDER)
@@ -1026,9 +1039,9 @@ pub(super) fn show_library_selection_action_bar(
                         } else {
                             tr_fmt("{count} selected", &[("count", &count)])
                         };
-                    // The count, Select all, rating (not on a phone), ✕ and
-                    // the separators always show; the actions share what is
-                    // left.
+                    // The count, Select all, Select by list, rating (not on a
+                    // phone), ✕ and the separators always show; the actions
+                    // share what is left.
                     let review = if phone {
                         0.0
                     } else {
@@ -1036,7 +1049,7 @@ pub(super) fn show_library_selection_action_bar(
                     };
                     let fixed = body_text_width(ui, count_label.clone())
                         + spacing
-                        + icon
+                        + 2.0 * icon
                         + review
                         + separator
                         + icon;
@@ -1067,6 +1080,13 @@ pub(super) fn show_library_selection_action_bar(
                             tr("Select all"),
                         )
                         .clicked();
+                        select_by_list = moduwu_design::ghost_icon_button(
+                            ui,
+                            egui_phosphor::bold::LIST_MAGNIFYING_GLASS,
+                            moduwu_design::toolbar_icon_size(),
+                            tr("Select by list"),
+                        )
+                        .clicked();
                         if !phone {
                             ui.add(egui::Separator::default().spacing(BAR_SEPARATOR_SPACING));
                             let review = ui
@@ -1084,10 +1104,14 @@ pub(super) fn show_library_selection_action_bar(
                             }
                         }
                         for bar_action in inline {
-                            if selection_bar_action_button(ui, *bar_action, action_enabled, labeled)
-                                .clicked()
-                            {
-                                *library_action = bar_action.action(&selected);
+                            let button = selection_bar_action_button(
+                                ui,
+                                *bar_action,
+                                action_enabled,
+                                labeled,
+                            );
+                            if let Some(action) = bar_action.action(&button, &selected) {
+                                *library_action = Some(action);
                             }
                         }
                         let more = ui
@@ -1126,6 +1150,9 @@ pub(super) fn show_library_selection_action_bar(
     if select_all {
         app.library.select_all();
     }
+    if select_by_list {
+        app.library.select_by_list = Some(Default::default());
+    }
     if clear_selection {
         app.library.clear_selection();
     }
@@ -1151,7 +1178,16 @@ pub(crate) fn show_library_action_overlays(
     if let Some(confirmed) = delete_choice {
         if let Some(confirmation) = app.library.delete_confirmation.take() {
             if confirmed {
-                delete_confirmed_library_assets(ui, app, confirmation.assets);
+                let total = confirmation.assets.len();
+                delete_library_assets(
+                    app,
+                    frame,
+                    confirmation.assets,
+                    Deletion::Trash,
+                    move |app, ctx, results| {
+                        report_deleted_library_assets(app, ctx, total, results);
+                    },
+                );
             }
         }
     }
@@ -1164,7 +1200,7 @@ pub(crate) fn show_library_action_overlays(
     if let Some(confirmed) = permanent_choice {
         if let Some(confirmation) = app.library.permanent_delete_confirmation.take() {
             if confirmed {
-                delete_refused_library_assets_permanently(ui, app, confirmation);
+                delete_refused_library_assets_permanently(app, frame, confirmation);
             } else if confirmation.recycled > 0 || !confirmation.failures.is_empty() {
                 // The dialog itself named the photos the trash refused.
                 app.library.report(confirmation.outcome);
@@ -1173,6 +1209,7 @@ pub(crate) fn show_library_action_overlays(
     }
 
     show_library_raw_name_dialog(ui, app, frame);
+    super::select_by_list::show_dialog(ui.ctx(), &mut app.library);
     super::merge::show_dialog(ui, app, frame);
 
     let copy_choice = app
@@ -1224,23 +1261,50 @@ pub(crate) fn show_library_action_overlays(
         }
     }
 
+    let lens_corrections = app.preferences.automatic_lens_correction.corrections;
+    let batch_choice = app
+        .library
+        .batch_edit_dialog
+        .as_mut()
+        .map(|dialog| show_batch_edit_dialog(ui, dialog, lens_corrections));
+    match batch_choice {
+        Some(moduwu_design::DialogAction::Confirm) => {
+            if let Some(LibraryBatchEditDialog {
+                assets,
+                edit,
+                rename,
+            }) = app.library.batch_edit_dialog.take()
+            {
+                match rename {
+                    Some(template) => start_batch_rename(app, assets, template, edit),
+                    None => start_transfer(app, assets, LibraryTransfer::Batch(edit), frame),
+                }
+            }
+        }
+        Some(moduwu_design::DialogAction::Cancel) => app.library.batch_edit_dialog = None,
+        Some(moduwu_design::DialogAction::None) | None => {}
+    }
+
     let can_regenerate = app.can_start_library_ai_mask_refresh();
     let refresh_choice = app
         .library
         .ai_mask_refresh_prompt
         .as_ref()
         .and_then(|prompt| {
+            if prompt.requested {
+                return can_regenerate.then_some(AiMaskRefreshChoice::Regenerate);
+            }
             show_ai_mask_refresh_choice(
                 ui,
                 "library-ai-mask-refresh-prompt",
-                prompt.assets.len(),
+                prompt.photos.len(),
                 can_regenerate,
             )
         });
     if let Some(choice) = refresh_choice {
         if let Some(prompt) = app.library.ai_mask_refresh_prompt.take() {
             if choice == AiMaskRefreshChoice::Regenerate {
-                start_library_ai_mask_refresh_for_assets(app, prompt.assets, frame);
+                app.start_library_ai_mask_refresh(&prompt.photos, frame);
             }
         }
     }

@@ -10,6 +10,7 @@ Checked items are done. Order within a section is not a priority.
 - [X]  Auto level
 - [X]  HDR merge (clipping highlights, error correction, phone support)
 - [X]  Focus stacking
+- [X]  Long exposure, star trails and burst denoise merges
 - [X]  Clone and heal fixes
 - [X]  Light rays: no steps in sky when source is off-screen
 - [X]  Temp and tint slider fixes
@@ -67,11 +68,14 @@ Checked items are done. Order within a section is not a priority.
 - [X]  Warning instead of hard limit for large images
 - [X]  Virtual copies
 - [X]  Snapshots of an edit, saved with the photo
+- [X]  Batch edit: denoise, lens correction, relative adjustments
 - [ ]  Culling tools
+- [X]  Focus crops, Quick preview, sharpest frame of a burst and a filter for soft photos
 - [ ]  Collections
 - [X]  Tiff thumbnails
 - [X]  Stale thumbnail re-rendering
-- [ ]  Faster initial indexing on HDDs, automatic HDD mode
+- [ ]  Faster initial indexing on HDDs
+- [X]  Automatic HDD mode
 - [X]  Duplicate-file export naming (`_1`, `_2`, …)
 - [X]  Keep zoom when switching color profiles
 - [ ]  Better drag and drop
@@ -105,7 +109,7 @@ Checked items are done. Order within a section is not a priority.
 - [X]  Grey theme
 - [X]  Issue and PR templates
 - [X]  Simpler right-click menu and detail card
-- [ ]  New app icon
+- [X]  New app icon
 - [X]  Tutorial pop-ups with images/GIFs, smaller GIFs
 - [ ]  Keyboard shortcuts changeable
 - [ ]  Preset repository

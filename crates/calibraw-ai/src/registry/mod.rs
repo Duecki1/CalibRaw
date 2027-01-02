@@ -39,6 +39,7 @@ pub(crate) enum AiModel {
     GreycardBestXTrans,
     PersonDetector,
     BodyParts,
+    AutoWhiteBalance,
 }
 
 impl AiModel {
@@ -65,6 +66,7 @@ impl AiModel {
             Self::GreycardBestXTrans => &GREYCARD_BEST_XTRANS,
             Self::PersonDetector => &PERSON_DETECTOR,
             Self::BodyParts => &BODY_PARTS,
+            Self::AutoWhiteBalance => &AUTO_WHITE_BALANCE,
         }
     }
 
@@ -92,10 +94,11 @@ pub enum AiFeature {
     Remove,
     Denoise,
     People,
+    AutoWhiteBalance,
 }
 
 impl AiFeature {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Subject,
         Self::Sky,
         Self::SceneDepth,
@@ -103,6 +106,7 @@ impl AiFeature {
         Self::Remove,
         Self::Denoise,
         Self::People,
+        Self::AutoWhiteBalance,
     ];
 }
 
@@ -898,4 +902,24 @@ pub(crate) const FLUX_PROMPT: ModelInstallSpec = ModelInstallSpec {
     },
     download: FLUX_DOWNLOAD,
     progress_label: "FLUX removal prompt",
+};
+
+const AUTO_WHITE_BALANCE: ModelSpec = ModelSpec {
+    id: AiModel::AutoWhiteBalance,
+    feature: AiFeature::AutoWhiteBalance,
+    artifact: ModelArtifact {
+        name: "CalibRaw Auto White Balance",
+        url: Some("https://huggingface.co/Duecki/CalibRaw-Artifacts/resolve/c75e540f84631d9030257f935ad993c45e5d3c9e/models/autowb/calibraw-autowb-v5-fp16weights.onnx"),
+        sha256: "90d5c37a5ea26aa023d23f88dedf61858e0df8ab44dc442bed146e8a016a55b2",
+        bytes: 35_435_519,
+        cache_filename: "calibraw-autowb-v5-fp16weights.onnx",
+    },
+    source: ModelSource::Download {
+        options: MASK_MODEL_DOWNLOAD,
+        progress_label: "Neutralize model",
+    },
+    input: InputShape::Square { edge: 256 },
+    // ~52 ms warm (~216 ms cold) on CPU at 256x256 with zero GPU VRAM overhead across all platforms.
+    session: SessionOptions::new("Auto White Balance").cpu_only(),
+    retention: ModelRetention::OneShot,
 };

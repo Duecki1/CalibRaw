@@ -46,6 +46,11 @@ pub(super) fn validate_edit_state(edits: &EditState) -> Result<(), SidecarError>
         finite("LUT amount", &[look.amount])?;
         bounded("LUT amount", look.amount, 0.0, 1.0)?;
     }
+    if let Some(local_wb) = &edits.local_white_balance {
+        if let Err(reason) = local_wb.validate() {
+            return invalid(reason);
+        }
+    }
     let stack = &edits.masks;
     if stack.masks.len() > MAX_LOCAL_MASKS {
         return invalid("sidecar contains too many local masks");
@@ -587,6 +592,8 @@ fn validate_exposure(exposure: &ExposureParams) -> Result<(), SidecarError> {
             calibration.blue.saturation,
         ],
     )?;
+    finite("parametric tone curve", &exposure.parametric_curve.amounts)?;
+    finite("parametric tone curve", &exposure.parametric_curve.splits)?;
     finite("global HSL hue", &exposure.hsl_hue)?;
     finite("global HSL saturation", &exposure.hsl_saturation)?;
     finite("global HSL luminance", &exposure.hsl_luminance)?;

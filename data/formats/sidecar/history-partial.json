@@ -1,0 +1,7 @@
+{
+  "$base": "history-v19",
+  "history_revision": "$delete",
+  "history": {
+    "redo": [null]
+  }
+}

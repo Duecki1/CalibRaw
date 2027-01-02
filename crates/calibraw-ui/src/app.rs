@@ -46,6 +46,7 @@ use std::time::{Duration, Instant};
 mod actions;
 pub(crate) use actions::AppAction;
 mod ai_denoise;
+mod auto_wb;
 mod discord_presence;
 mod edit_in;
 mod gamepad;
@@ -61,8 +62,8 @@ pub(crate) use version_update::{
 };
 mod worker;
 use worker::drain_worker_events;
-use worker::spawn_ui_worker;
 use worker::{model_download_progress, poll_ai_job, AiJobUpdate};
+pub(crate) use worker::{spawn_ui_worker, JobSteps};
 
 mod decoded_raw_cache;
 mod develop_cards;
@@ -112,7 +113,7 @@ pub(crate) use decoded_raw_cache::{DecodeKey, DecodeRequest, DecodedRaw, Decoded
 pub(crate) use develop_state::*;
 pub(crate) use edit_package::{EditPackageState, ReloadAfter};
 pub(crate) use effect_graphics::{
-    EffectGraphicRequest, EffectGraphicsState, GraphicPick, GraphicPickKind,
+    EffectGraphicRequest, EffectGraphicsState, GraphicPickKind, GraphicRequest, ImageCropDialog,
 };
 pub(crate) use effect_handles::{
     EffectComponentRef, EffectHandle, EffectHandleAction, EffectHandleEdit, EffectList,
@@ -158,7 +159,7 @@ pub struct CalibRawApp {
     gamepad: gamepad::GamepadKeys,
     egui_ctx: egui::Context,
     task_service: TaskServiceState,
-    adjustment_job: Option<(LibraryJob, library_adjustments::AdjustmentJob)>,
+    adjustment_job: Option<library_adjustments::RunningLibraryJob>,
     foreground_operation: Option<ForegroundOperation>,
     pub(crate) android: AndroidState,
     pub(crate) platform: Arc<dyn Platform>,
@@ -269,6 +270,8 @@ impl CalibRawApp {
             self.set_full_screen(false);
             self.pause_raw_edit_timer();
             self.hide_original_preview();
+            self.preview.original_fade.clear();
+            self.develop_ui.ai_update_prompt = false;
             self.platform.release_free_memory();
         }
         if self.ui.active_tab == AppTab::Settings {
@@ -301,12 +304,13 @@ impl CalibRawApp {
     }
 
     /// Whether the app consumes system back presses: outside the library, or
-    /// while a tutorial shows or the library is selecting or has an open
-    /// folder sidebar to dismiss.
+    /// while a tutorial shows or the library is selecting or has Quick preview or
+    /// an open folder sidebar to dismiss.
     pub(crate) fn handles_back_navigation(&self) -> bool {
         self.ui.active_tab != AppTab::Library
             || self.ui.guide.tour_open()
             || self.library.is_selecting()
+            || self.library.quick_preview_open()
             || self.folders_page_open()
             || self.library.transient_dialog_open()
             || self.adjusting_photos()
@@ -423,7 +427,7 @@ mod luts;
 mod manual_lens;
 mod presets;
 pub(crate) use library_adjustments::{
-    EditTransfer, EditTransferOrigin, LibraryEditTransferOutcome, LibraryJob,
+    AiRefreshPhoto, EditTransfer, EditTransferOrigin, LibraryEditTransferOutcome, LibraryJob,
 };
 pub(crate) use luts::{
     missing_look_lut_notice, LutChoice, LutFolderSetting, LutFolderStatus, LutRef, LutState,
@@ -433,6 +437,7 @@ use presets::{fade_preset_edits, PresetEndpoints};
 pub(crate) use presets::{
     GroupDialogMode, PresetAmount, PresetEditor, PresetEditorMode, PresetState,
 };
+mod focus_overlay;
 mod full_resolution;
 mod highlight_model_fit;
 mod interaction;
@@ -443,6 +448,7 @@ mod preview_dispatch_gate;
 mod preview_histogram;
 mod preview_texture;
 mod preview_viewport;
+pub(crate) use focus_overlay::FocusMarks;
 pub(crate) use full_resolution::FullResolutionState;
 pub(crate) use highlight_model_fit::HighlightModelFit;
 pub(crate) use interactive_preview::{shown_pipeline, InteractiveState};
@@ -456,7 +462,7 @@ mod geometry;
 mod processing_export;
 pub(crate) use geometry::AutoGeometry;
 use geometry::AutoGeometryResult;
-pub(crate) use processing_export::OriginalPictures;
+pub(crate) use processing_export::{CropPicture, FadeLayer, OriginalFade, OriginalPictures};
 mod guide;
 pub(crate) use guide::{GuidePreferences, GuideState};
 mod unsupported_gpu;
@@ -475,7 +481,6 @@ use lifecycle::{
     masks_have_missing_range_sources, needs_canonical_mask_source,
     reconstruct_canonical_mask_source,
 };
-use sidecar_persistence::sidecar_interaction_active;
 pub(crate) use sidecar_persistence::SaveStatus;
 
 pub(crate) mod preview_visibility;

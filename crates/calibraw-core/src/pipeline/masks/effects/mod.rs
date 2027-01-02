@@ -32,6 +32,7 @@ mod settings;
 mod sharpen;
 mod smoke;
 mod styled_glow;
+mod surface;
 mod text;
 mod tilt_shift;
 mod vignette;
@@ -63,6 +64,7 @@ pub use settings::{EffectControl, EffectControls, EffectDetails, EffectSettings}
 pub use sharpen::SharpenEffectSettings;
 pub use smoke::SmokeEffectSettings;
 pub use styled_glow::{GlowShape, GlowSplitMode, GlowStyle, StarPoints, StyledGlowEffectSettings};
+pub use surface::SurfaceEffectSettings;
 pub use text::{TextBlock, TextEffectSettings};
 pub use tilt_shift::TiltShiftEffectSettings;
 pub use vignette::VignetteEffectSettings;
@@ -75,7 +77,7 @@ use legacy::{halation, highlight_glow as legacy_highlight_glow, lens_blur, light
 use crate::pipeline::graphics::GraphicContent;
 use crate::pipeline::processing::{
     CAPTURE_SHARPEN_SUPPORT, COLOR_FRINGE_SUPPORT, EDGE_GLOW_SUPPORT, FOCUS_BLUR_SUPPORT,
-    GLOW_SUPPORT, MASK_BLUR_SUPPORT, NEON_SUPPORT, PIXELATE_SUPPORT,
+    GLOW_SUPPORT, MASK_BLUR_SUPPORT, NEON_SUPPORT, PIXELATE_SUPPORT, SURFACE_SUPPORT,
 };
 
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
@@ -269,6 +271,15 @@ macro_rules! mask_effects {
                 match effect {
                     MaskEffect::Adjustment => false,
                     $(MaskEffect::$variant => self.$field.wants_scene_depth(),)+
+                }
+            }
+
+            /// Whether `effect` reads as far around a pixel as
+            /// [`MaskEffect::reach`] says.
+            pub fn reads_around(&self, effect: MaskEffect) -> bool {
+                match effect {
+                    MaskEffect::Adjustment => false,
+                    $(MaskEffect::$variant => self.$field.reads_around(),)+
                 }
             }
 
@@ -601,6 +612,16 @@ mask_effects! {
         passes: [DisplayFinish],
         reach: Pixel,
     }
+    Surface {
+        label: "Surface",
+        description: "Change how a material looks, such as skin, leather, metal or a road: from matte to wet, smooth to rough or clean to weathered. The mask controls where it applies.",
+        shader_id: 27,
+        category: Stylize,
+        family: Surface,
+        settings: surface: SurfaceEffectSettings,
+        passes: [Surface],
+        reach: SceneEffects(SURFACE_SUPPORT),
+    }
 }
 
 impl MaskEffect {
@@ -621,6 +642,7 @@ impl MaskEffect {
         Self::EdgeGlow,
         Self::Pixelate,
         Self::ColorFringe,
+        Self::Surface,
         Self::Fog,
         Self::Smoke,
         Self::Grain,

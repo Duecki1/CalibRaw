@@ -62,7 +62,7 @@ repository = "https://github.com/Duecki1/CalibRaw"
 readme = "README.md"
 
 [workspace.dependencies]
-moduwu-design = { version = "9.0.0", git = "https://github.com/Duecki1/Moduwu", rev = "86ba5e7668e2e04e7fdf06fe6567b5ecb1c5db6c" }
+moduwu-design = { version = "9.0.0", git = "https://github.com/Duecki1/Moduwu", rev = "2738f03e7237367c2fa0bf68834e4c9dcf3857ee" }
 calibraw-core = { version = "1.6.1", path = "crates/calibraw-core" }
 calibraw-gpu = { version = "1.6.1", path = "crates/calibraw-gpu" }
 calibraw-ai = { version = "1.6.1", path = "crates/calibraw-ai" }
@@ -120,6 +120,9 @@ objc2-metal = { version = "0.3.2", default-features = false, features = ["std", 
 objc2 = { version = "0.6.4", default-features = false, features = ["std"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSMenu", "NSMenuItem", "NSResponder", "NSWindow"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSObject", "NSString"] }
+# The versions gilrs uses, for the kind of drive a folder is on.
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFDictionary", "CFString"] }
+objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "libc"] }
 # The version winit uses, for the UIKit view eframe creates on iOS.
 raw-window-handle = "=0.6.2"
 naga = { version = "30", features = ["wgsl-in"] }
@@ -167,5 +170,6 @@ debug = 0
 opt-level = 1
 
 [profile.dev.package.calibraw-gpu]
-# Packs every pixel of a photo for upload while the UI thread builds a preview.
+# CPU pixel loops (packing preview sources for upload, export rows) run while a
+# photo opens, its preview is rebuilt and it is exported.
 opt-level = 1

@@ -1,3 +1,4 @@
+use crate::job_stop::ensure_running;
 use anyhow::{Context, Result};
 use calibraw_core::file_ops::{replace_file, sync_file, sync_parent_directory};
 use ring::digest::{Context as Sha256Context, SHA256};
@@ -70,14 +71,17 @@ where
 {
     match verify_artifact(path, artifact) {
         Ok(()) => return Ok(()),
-        Err(error) if path.exists() => {
-            log::warn!(
-                "replacing invalid {} cache {}: {error:#}",
-                artifact.name,
-                path.display()
-            );
+        Err(error) => {
+            // A cancelled check says nothing about the file.
+            ensure_running()?;
+            if path.exists() {
+                log::warn!(
+                    "replacing invalid {} cache {}: {error:#}",
+                    artifact.name,
+                    path.display()
+                );
+            }
         }
-        Err(_) => {}
     }
 
     download_artifact(path, artifact, options, progress, cancellation)?;
@@ -127,6 +131,8 @@ where
         .with_context(|| format!("publish {} to {}", artifact.name, path.display()))
 }
 
+/// Whether the file at `path` is `artifact`, by its SHA-256. It also fails once
+/// the job on this thread is cancelled, which says nothing about the file.
 pub(crate) fn verify_artifact(path: &Path, artifact: ModelArtifact) -> Result<()> {
     let metadata = fs::metadata(path)
         .with_context(|| format!("read {} metadata {}", artifact.name, path.display()))?;
@@ -148,7 +154,8 @@ pub(crate) fn verify_artifact(path: &Path, artifact: ModelArtifact) -> Result<()
     if modified.is_some() && hashed().get(path) == Some(&matched) {
         return Ok(());
     }
-    let matches = sha256_file_hex(path)? == artifact.sha256;
+    // A phone reads a large model for seconds.
+    let matches = sha256_file_hex(path, ensure_running)? == artifact.sha256;
     let outcome = if matches {
         matched
     } else {
@@ -182,11 +189,17 @@ pub(crate) fn artifact_is_present(path: &Path, artifact: ModelArtifact) -> bool 
         })
 }
 
-pub(crate) fn sha256_file_hex(path: &Path) -> Result<String> {
+/// The SHA-256 of the file at `path`, as lowercase hexadecimal digits. It reads
+/// the whole file and ends with the error `cancellation` returns meanwhile.
+pub(crate) fn sha256_file_hex(
+    path: &Path,
+    mut cancellation: impl FnMut() -> Result<()>,
+) -> Result<String> {
     let mut file = File::open(path).with_context(|| format!("open {}", path.display()))?;
     let mut hasher = Sha256Context::new(&SHA256);
     let mut buffer = vec![0u8; IO_BUFFER_BYTES];
     loop {
+        cancellation()?;
         let read = file
             .read(&mut buffer)
             .with_context(|| format!("hash {}", path.display()))?;
@@ -244,8 +257,9 @@ where
             downloaded = 0;
         }
         if downloaded > 0 {
-            if verify_artifact(partial.path(), artifact).is_ok() {
-                cancellation()?;
+            let complete = verify_artifact(partial.path(), artifact).is_ok();
+            cancellation()?;
+            if complete {
                 partial.publish(path).with_context(|| {
                     format!("publish resumed {} to {}", artifact.name, path.display())
                 })?;

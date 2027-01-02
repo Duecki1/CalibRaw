@@ -75,6 +75,23 @@ impl Drop for PartialCopy {
     }
 }
 
+/// A copy of the library's `file` in the app's temporary folder, which the caller deletes.
+#[cfg_attr(
+    test,
+    allow(dead_code, reason = "only ios.rs calls it outside its unit tests")
+)]
+pub(super) fn temporary_copy(file: &Path) -> Result<PathBuf, String> {
+    let extension = file.extension().unwrap_or_default().to_string_lossy();
+    let copy = tempfile::Builder::new()
+        .prefix("calibraw-library-")
+        .suffix(&format!(".{extension}"))
+        .tempfile()
+        .map_err(|error| error.to_string())?
+        .into_temp_path();
+    fs::copy(file, &copy).map_err(|error| error.to_string())?;
+    copy.keep().map_err(|error| error.to_string())
+}
+
 #[cfg_attr(
     test,
     allow(dead_code, reason = "only ios.rs calls it outside its unit tests")

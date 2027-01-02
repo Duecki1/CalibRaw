@@ -90,6 +90,14 @@ pub(super) enum ForegroundOperationReceiver {
     Object(mpsc::Receiver<ObjectMaskEvent>),
     People(mpsc::Receiver<PeopleMaskEvent>),
     AiDenoise(mpsc::Receiver<calibraw_ai::models::denoise::AiDenoiseEvent>),
+    AutoWhiteBalance(
+        mpsc::Receiver<
+            calibraw_ai::AiJobEvent<
+                calibraw_ai::models::auto_wb::AutoWbResult,
+                calibraw_ai::models::auto_wb::AutoWbProgress,
+            >,
+        >,
+    ),
     LensCorrection(mpsc::Receiver<LensCorrectionEvent>),
     AutoGeometry(mpsc::Receiver<AutoGeometryResult>),
     CameraMatch(mpsc::Receiver<super::camera_match::OpenPhotoFit>),
@@ -123,6 +131,7 @@ pub(super) enum ForegroundOperationContext {
         not_kept: Option<String>,
     },
     AiDenoise,
+    AutoWhiteBalance,
     LensCorrection(SourceTask),
     /// The geometry the estimate was made for; flips, skews and perspective change its
     /// meaning.
@@ -182,8 +191,7 @@ pub(crate) enum AiConsentRequester {
     /// The editor's staged job, which starts when the dialog is accepted and
     /// is dropped when it is declined.
     Editor,
-    /// A Library HDR merge or focus stack, which runs AI denoise on its
-    /// sources itself.
+    /// A Library merge, which runs AI denoise on its sources itself.
     Merge,
 }
 

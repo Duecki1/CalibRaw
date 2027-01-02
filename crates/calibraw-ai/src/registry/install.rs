@@ -2,6 +2,7 @@ use super::artifact::{
     artifact_is_present, ensure_artifact, verify_artifact, DownloadOptions, ModelArtifact,
 };
 use super::{ModelSource, ModelSpec};
+use crate::job_stop::ensure_running;
 use crate::jobs::ModelFiles;
 use anyhow::Result;
 use std::path::Path;
@@ -148,10 +149,11 @@ impl ModelInstallSpec {
 }
 
 fn verify_installed(path: &Path, artifact: ModelArtifact) -> Result<()> {
-    verify_artifact(path, artifact).map_err(|error| {
-        anyhow::anyhow!(
+    verify_artifact(path, artifact).map_err(|error| match ensure_running() {
+        Ok(()) => anyhow::anyhow!(
             "the pinned {} is unavailable or invalid ({error:#}); consent to its download again",
             artifact.name
-        )
+        ),
+        Err(cancelled) => cancelled,
     })
 }

@@ -24,6 +24,8 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 final class StorageManager {
     private static final String LOG_TAG = "CalibRaw";
@@ -37,6 +39,7 @@ final class StorageManager {
     static final int PHOTO_FOLDER_WRITABLE = 0;
     static final int PHOTO_IN_APP_LIBRARY = 1;
     static final int PHOTO_FOLDER_NOT_LINKED = 2;
+    private static final BooleanSupplier NEVER_CANCELLED = () -> false;
 
     /** Receives the outcome of copying documents into the library. */
     interface ImportCallbacks {
@@ -121,6 +124,8 @@ final class StorageManager {
     private volatile Selection selection;
     /** What the last listing read; null before the first. */
     private volatile Listing listing;
+    /** How often {@link #cancelPhotoImports} ran; it ends the imports that began before. */
+    private final AtomicInteger importCancellations = new AtomicInteger();
 
     /**
      * @param externalCallbacks receives photos other apps sent through "Open with" or Share.
@@ -409,6 +414,8 @@ final class StorageManager {
      */
     private void importDocuments(
             ArrayList<Uri> uris, ImportCallbacks target, boolean rememberPickerLocation) {
+        int cancellationsBefore = importCancellations.get();
+        BooleanSupplier cancelled = () -> importCancellations.get() != cancellationsBefore;
         ArrayList<PickedDocument> photos = new ArrayList<>();
         ArrayList<PickedDocument> companions = new ArrayList<>();
         for (Uri uri : uris) {
@@ -445,14 +452,14 @@ final class StorageManager {
         }
 
         int imported = 0;
-        for (int index = 0; index < photos.size(); index++) {
+        for (int index = 0; index < photos.size() && !cancelled.getAsBoolean(); index++) {
             PickedDocument photo = photos.get(index);
             if (photos.size() > 1) {
                 target.onImportProgress(index, photos.size());
             }
             LibraryStore.Stored stored = null;
             try {
-                stored = importDocumentIntoLibrary(photo, target);
+                stored = importDocumentIntoLibrary(photo, target, cancelled);
                 if (imported == 0 && rememberPickerLocation) {
                     pickerLocations.writeContentUri(RAW_PICKER_URI_KEY, photo.uri);
                 }
@@ -460,6 +467,10 @@ final class StorageManager {
             } catch (Exception error) {
                 if (stored != null) {
                     deleteStoredRaw(stored.uri, stored.displayName);
+                }
+                if (cancelled.getAsBoolean()) {
+                    // Cancelling stopped this copy; the photo did not fail.
+                    break;
                 }
                 failures.add(photo.displayName + ": " + error);
             }
@@ -473,11 +484,16 @@ final class StorageManager {
         target.onImportBatchFinished(imported, failed, String.join("\n", failures));
     }
 
+    /** Ends the running imports of several photos; what they have imported stays. */
+    void cancelPhotoImports() {
+        importCancellations.incrementAndGet();
+    }
+
     private void importSingleDocument(
             PickedDocument photo, ImportCallbacks target, boolean rememberPickerLocation) {
         LibraryStore.Stored stored = null;
         try {
-            stored = importDocumentIntoLibrary(photo, target);
+            stored = importDocumentIntoLibrary(photo, target, NEVER_CANCELLED);
             if (rememberPickerLocation) {
                 pickerLocations.writeContentUri(RAW_PICKER_URI_KEY, photo.uri);
             }
@@ -492,7 +508,8 @@ final class StorageManager {
 
     /** Stores {@code photo} and what was chosen with it; when one fails, none is kept. */
     private LibraryStore.Stored importDocumentIntoLibrary(
-            PickedDocument photo, ImportCallbacks target) throws Exception {
+            PickedDocument photo, ImportCallbacks target, BooleanSupplier cancelled)
+            throws Exception {
         if (!AndroidStorageContract.isSupportedImageName(photo.displayName)) {
             throw new IllegalArgumentException(
                     "Choose a supported photo (for example DNG, CR3, NEF, ARW, JPEG, or PNG)");
@@ -508,11 +525,12 @@ final class StorageManager {
                 photo.uri,
                 photo.displayName,
                 importSelection(target),
-                !photo.companions.isEmpty());
+                !photo.companions.isEmpty(),
+                cancelled);
         boolean completed = false;
         try {
             for (PickedDocument companion : photo.companions) {
-                importCompanion(companion, photo, stored);
+                importCompanion(companion, photo, stored, cancelled);
             }
             completed = true;
             return stored;
@@ -525,7 +543,10 @@ final class StorageManager {
 
     /** Saves {@code companion} beside {@code stored}, the library's copy of {@code photo}. */
     private void importCompanion(
-            PickedDocument companion, PickedDocument photo, LibraryStore.Stored stored)
+            PickedDocument companion,
+            PickedDocument photo,
+            LibraryStore.Stored stored,
+            BooleanSupplier cancelled)
             throws Exception {
         LibraryStore store = storeOf(stored.uri);
         CompanionName name = CompanionName.parse(companion.displayName);
@@ -549,7 +570,8 @@ final class StorageManager {
         } else {
             // An AI result is too large to stage; it goes where native code would write it.
             File local = new File(store.companionPath(stored.uri, stored.displayName, suffix));
-            try (InputStream input = openSourceInput(companion.uri);
+            try (InputStream input = new CancellableInputStream(
+                         openSourceInput(companion.uri), cancelled);
                  FileOutputStream output = new FileOutputStream(local)) {
                 BoundedStreams.copy(
                         input,
@@ -807,7 +829,11 @@ final class StorageManager {
         try {
             File sourceSidecar = new File(rawPath + AndroidStorageContract.SIDECAR_SUFFIX);
             imported = storeRawFile(
-                    Uri.fromFile(sourceRaw), displayName, selection, sourceSidecar.isFile());
+                    Uri.fromFile(sourceRaw),
+                    displayName,
+                    selection,
+                    sourceSidecar.isFile(),
+                    NEVER_CANCELLED);
             if (sourceSidecar.isFile()) {
                 publishRawSidecar(
                         sourceSidecar.getAbsolutePath(),
@@ -959,9 +985,14 @@ final class StorageManager {
 
     /** {@code bringsCompanions} as in {@link LibraryStore#store}. */
     private LibraryStore.Stored storeRawFile(
-            Uri source, String requestedName, Selection into, boolean bringsCompanions)
+            Uri source,
+            String requestedName,
+            Selection into,
+            boolean bringsCompanions,
+            BooleanSupplier cancelled)
             throws Exception {
-        try (InputStream input = openSourceInput(source)) {
+        try (InputStream input =
+                     new CancellableInputStream(openSourceInput(source), cancelled)) {
             return into.store.store(input, requestedName, into.folder, bringsCompanions);
         }
     }

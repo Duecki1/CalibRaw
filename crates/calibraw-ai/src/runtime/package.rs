@@ -6,13 +6,14 @@
 
 use super::AutomaticOnnxRuntimeInfo;
 use crate::config::Sha256;
-use crate::registry::artifact::{ensure_artifact, sha256_file_hex, DownloadOptions, ModelArtifact};
+use crate::job_stop;
+use crate::registry::artifact::{ensure_artifact, DownloadOptions, ModelArtifact};
 use anyhow::{Context, Result};
 use flate2::read::GzDecoder;
 use std::{
     fs::{self, File},
     path::{Component, Path, PathBuf},
-    sync::{Mutex, MutexGuard, OnceLock},
+    sync::Mutex,
     time::Duration,
 };
 
@@ -266,12 +267,8 @@ pub fn ai_sessions_may_use_gpu(manual_runtime: bool) -> bool {
         && (manual_runtime || automatic_onnx_runtime_has_gpu_provider())
 }
 
-fn install_lock() -> MutexGuard<'static, ()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
+/// Held while a job checks, downloads or installs the runtime.
+static INSTALL_LOCK: Mutex<()> = Mutex::new(());
 
 fn runtime_download_options() -> DownloadOptions {
     DownloadOptions {
@@ -311,7 +308,7 @@ fn ensure_automatic_runtime(
     runtime: AutomaticRuntime<'_>,
     allow_download: bool,
 ) -> Result<RuntimeLibraries> {
-    let _guard = install_lock();
+    let _guard = job_stop::lock(&INSTALL_LOCK)?;
     let package = match runtime {
         AutomaticRuntime::Bundled { path, .. } => {
             anyhow::ensure!(
@@ -356,7 +353,7 @@ fn ensure_automatic_runtime(
         artifact,
         runtime_download_options(),
         |_, _| {},
-        || Ok(()),
+        job_stop::ensure_running,
     )
     .with_context(|| format!("download automatic ONNX Runtime for {}", package.platform))?;
 
@@ -504,7 +501,7 @@ fn install_archive(
 
 /// Appends the manifest lines for `library`, below `root`.
 fn manifest_entry(root: &Path, library: &Path, prefix: &str, manifest: &mut String) -> Result<()> {
-    let sha256 = sha256_file_hex(library)?;
+    let sha256 = Sha256::of_file(library)?;
     let relative = library
         .strip_prefix(root)
         .context("automatic runtime escaped its install directory")?;

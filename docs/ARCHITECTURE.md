@@ -13,7 +13,7 @@ background work follows. Update it in the change that alters a boundary.
 | `calibraw-ai` | AI configuration and device capabilities (`config`), ONNX Runtime loading, its WebGPU plugin, the automatic packages and a runtime bundled by a packager (`runtime/`), where sessions run (GPU if they fit in free memory, else CPU), CPU memory admission, CPU fallback, GPU failure handling and platform and provider quirks (`placement/`), the model table, downloads and installation (`registry/`), the session slot (`slot`), the job worker (`jobs`), each model's measured run times (`run_times`), how well each AI quality suits the device (`suitability`), model-specific pre/postprocessing (`models/`) | `calibraw-core`, `calibraw-gpu` (denoise/remove render paths) | UI crates, egui/eframe |
 | `calibraw-ffi` | C ABI and the Android JNI bridge: storage, pickers, export publishing, notifications, replay encoder | `calibraw-core` (sidecar types), jni, android-activity | processing crates, UI crates, egui/eframe |
 | `calibraw-ui` (lib `calibraw`) | Application coordination (`app/`), views (`ui/`), presentation-independent services (`services/`), preview presentation, platform capabilities and OS services (`platform/`) | all crates above, eframe/egui, `moduwu-design`; in `platform/`, the OS crates (`calibraw-ffi`, `rfd`, `trash`, `zbus`, `wayland-client`, `x11rb`, `xkbcommon-dl`, `windows-sys`, `objc2` AppKit bindings, Discord IPC, loggers) | — |
-| `calibraw-cli` | Headless develop export, white-balance and Camera match diagnostics | `calibraw-core`, `calibraw-gpu` | UI crates, egui/eframe |
+| `calibraw-cli` | Headless develop export and merges, white-balance and Camera match diagnostics | `calibraw-core`, `calibraw-gpu` | UI crates, egui/eframe |
 | `xtask` | Repository tooling: architecture checks, line counts, baselines, Android build helpers, icons | std and tooling crates | product crates |
 | `moduwu-design` (separate repository) | Reusable egui tokens, themes, controls, frames and responsive helpers | egui | any CalibRaw crate |
 
@@ -115,6 +115,13 @@ change that establishes a boundary, not in advance.
   Whatever decodes the photo next settles them (`lens_to_open`,
   `LensEditState::requested_correction`, `LoadedRaw::settle_detail`), and
   opening it saves the result.
+- A batch edit (`sidecar::BatchEdit`) names changes instead of a photo to take
+  them from, and is applied like a paste or preset (`EditTransfer`). It changes
+  what the photo opens with, so a photo without edits first gets the camera
+  profile and preset for new photos. That profile may not fit the photo's
+  camera, which its next open checks (`EditState::camera_profile_unchecked`).
+  A closed photo it leaves as it was, such as
+  a JPEG under AI denoise, is not saved.
 - A photo can have several independent edits: its own in `<photo>.calibraw`, and
   those of its virtual copies in `<photo>.vc<number>.calibraw`, ordinary
   sidecars of the same layout, whose AI results are named the same way
@@ -130,8 +137,11 @@ change that establishes a boundary, not in advance.
   `PersistenceState::sidecar_target`; `DevelopState::current_path` is only
   the file it was read from.
 - Develop saves the history of each version inside its sidecar
-  (`sidecar::history`, schema 19 when present). Older versions reject that
-  schema. `edits` remains the current state. Undo and redo both begin at the
+  (`sidecar::history`, schema 23 when present). Older versions reject that
+  schema. The fork also wrote history in schema 19. Only a schema 19 file
+  with a history payload needs this migration. Upstream schema 19 files
+  without history keep the usual minimum version for their adjustments.
+  `edits` remains the current state. Undo and redo both begin at the
   step next to it. Each step is a sidecar without history or snapshots and
   inherits unchanged masks and retouch data from the nearer state. Snapshots
   remain separate. A new virtual copy starts at the copied edit with a fresh
@@ -143,7 +153,10 @@ change that establishes a boundary, not in advance.
   128 MiB for its decoded images and the remaining space up to 128 MiB for
   the file. Current edits and named snapshots take precedence. A missing or
   unusable step cuts off that side at the gap. Both truncation on save and
-  incomplete recovery are reported. Clear history in a step's context menu
+  incomplete recovery are reported. An incomplete load skips automatic
+  rewriting and treats the original as a conflicting edit on the next save.
+  A migration that would trim the old archive fails before replacing it.
+  Clear history in a step's context menu
   removes both stacks after confirmation and keeps the active edit and all
   named snapshots. The history revision participates in
   conflict checks independently of the edit fingerprint.
@@ -195,17 +208,19 @@ change that establishes a boundary, not in advance.
 - Text and Image (`effects/text.rs`, `effects/image.rs`) are mask effects drawn
   last in the Display finish (`graphics.wgsl`), over the photo after the view
   transform. `calibraw-core` owns what they draw (`pipeline/graphics/`): the
-  bundled Noto fonts and the imported ones, text laid out with harfrust and
-  skrifa into a coverage raster, and images (`GraphicImage`), which the
-  export watermark draws too (`export/watermark.rs`: its text is rasterized
-  at its size in the file, after the app fills in the photo's capture
-  details in `spawn_export_item`). Each `RawGpuPipeline` rasterizes them at the output's scale
-  into its graphics atlas (`gpu/graphics_atlas.rs`) as their slots are
-  uploaded. Final-size output sharpening leaves them unsharpened: export
-  computes their coverage at the final size (`export/graphics_protection.rs`)
-  and mixes sharpened pixels back by it, on the CPU and in
-  `output_finish.wgsl`. The watermark and the graphics share one Lanczos-3
-  resampler (`pipeline/lanczos.rs`).
+  bundled Noto fonts and the imported ones, text wrapped and laid out with
+  harfrust and skrifa into a coverage raster, and images (`GraphicImage`),
+  which the export watermark draws too (`export/watermark.rs`: its text is
+  rasterized at its size in the file, after the app fills in the photo's
+  capture details in `spawn_export_item`). An edit keeps the whole image and
+  its crop; renderers get the part that is drawn (`ImageView`). Each
+  `RawGpuPipeline` rasterizes them at the output's scale into its graphics
+  atlas (`gpu/graphics_atlas.rs`) as their slots are uploaded. They cover the
+  photo or combine with it in a `BlendMode`. Final-size output sharpening
+  leaves those that cover it unsharpened: export computes their coverage at
+  the final size (`export/graphics_protection.rs`) and mixes sharpened pixels
+  back by it, on the CPU and in `output_finish.wgsl`. The watermark and the
+  graphics share one Lanczos-3 resampler (`pipeline/lanczos.rs`).
 - An export's colour space changes only how its pixels are encoded, on the
   CPU, after the GPU's display-linear Rec.2020 readback (`OutputTransform` in
   `calibraw-core`): GPU passes and the preview are the same for every space,
@@ -265,10 +280,19 @@ change that establishes a boundary, not in advance.
   again, also in a batch export or on another device, does not need the file.
   The fit compares the as-shot fit with a fit using bounded red
   and blue gains relative to green. Both use the same held-out pixels.
+  Before either, it finds how much the camera brightened the corners of its
+  JPEG to undo the lens's vignetting, by how well the order of brightnesses
+  agrees (`search_corners`). No map from colour to colour can follow that, and
+  a matrix fitted without it breaks skin into red and orange patches. Where
+  the order agrees only a little better, the photo is fitted with and without,
+  and the corners are kept only for a clearly better look.
   Colours count by their area in the photo. A look that moves any hue
-  clearly away from the preview is refused even when the average improves,
+  clearly away from the preview (`colour_groups.rs`), or raises the contrast
+  within one clearly above both the preview's and the canonical render's
+  (`colour_contrast.rs`), is refused even when the average improves,
   and the photo is fitted again with common colours counting less, then with
-  the tone curve alone (`FitApproach`, `colour_groups.rs`). The matrix is
+  the tone curve alone (`FitApproach`). A photo for which every attempt is
+  refused keeps its natural colour without a look. The matrix is
   held to keep greys neutral (`NEUTRAL_SHARE`), and maps them exactly to
   greys in a photo that holds too few to show what it does to them, such as
   one lit by coloured LEDs (`Neutrals`). A clipped channel of the preview
@@ -280,9 +304,16 @@ change that establishes a boundary, not in advance.
   fitted to an effectively greyscale preview (a camera's B/W creative
   style), which leaves the photo in its natural colour without a look;
   monochrome sensors keep the exposure and curve fit. `ResolvedLook` carries
-  the gains and scene exposure offset at the chosen amount. The gains scale
-  the camera-to-working matrix columns and the offset adds to the profile's
-  default exposure. The curve, matrix and optional residual grid render
+  the gains, the scene exposure offset and the corner exposure at the chosen
+  amount (`SceneOffsets`). The gains scale the camera-to-working matrix
+  columns, and both exposures add to the profile's default exposure, the
+  corners' by the squared distance from the photo's centre
+  (`scene_source.wgsl`). A lens profile that corrects the vignetting
+  (`LensVignetting::Profile`) owns the corners: renders leave the look's corner
+  exposure out, and a fit accounts for the corners without storing them, so a
+  photo matched with a profile keeps its dark corners when the profile is
+  turned off, until it is matched again. Manual stops add to the look's. The
+  curve, matrix and optional residual grid render
   through the look-LUT stage as a 33³ table, composed on the CPU with the
   edit's LUT when present (`CameraLook::resolved`). The look and a chosen
   image belong to the photo. Presets and pastes never carry them. A reset
@@ -340,6 +371,8 @@ change that establishes a boundary, not in advance.
   persistence and background work. `ui/keyboard_focus.rs` owns where the
   keyboard is: where Tab and the arrows move the focus, the screen regions
   Tab moves between, the key surfaces, and the `KeyFocus` the shortcuts read.
+  `ui/soft_keyboard.rs` owns Android's on-screen keyboard: which layout shows
+  for the focused field, and keeping that field in view above it.
 - `services/` — presentation-independent workflows (no egui/eframe): edit
   replay, and the AI denoise of photos not open in Develop (exports,
   merges). Progress is reported through callbacks and failures through
@@ -450,7 +483,7 @@ about 33 ms each (`PREVIEW_CHUNK_TARGET`), an export's for 100 ms.
 | Job | Queue | Cancellation | Document change | Failure / disconnect |
 |---|---|---|---|---|
 | Document load | one worker at a time: it holds the load slot (`DevelopState::load_slot`) from before its first step until its result is sent, so a replacing worker waits for the replaced one to stop; a user's open replaces a user's load (`RunningLoad`); a load for a batch export or a library AI-mask refresh is not replaced, and a background open never replaces a user's, both refused with a notice; an Android tap made while the platform still opens the previous tap's file opens once it answers, in its place | dropping `RunningLoad` sets its `AtomicBool`, which the worker checks between steps and before and after waiting for the decode gate; a decode in flight finishes into `DecodedRawCache`, and the replaced receiver discards any result | the load installs the new document and bumps `document_generation` | notice or unsupported-file dialog; a disconnected worker is reported |
-| Camera match fit | runs inside the document load for a photo without a sidecar while the setting is on, and inside a camera-profile reload of a photo with a look; by hand, from its tile or card, in the `ForegroundOperation` slot | the load's own; by hand, the slot's `AtomicBool` is not checked mid-fit and a cancelled result is discarded | a fit inside the load installs with it, before the new-photo preset and before the start settles; by hand, applied only if `document_id` equals the current `document_generation` | inside the load, no look and a diagnostics line; an image the user chose is reported and stays offered in the card, and stays pending when the fit could not run; by hand, error dialog |
+| Camera match fit | runs inside the document load for a photo without a sidecar while the setting is on, and inside a camera-profile reload of a photo with a look; by hand, from its tile or card, in the `ForegroundOperation` slot | the load's own; by hand, the slot's `AtomicBool`; both are checked before each render of the fit | a fit inside the load installs with it, before the new-photo preset and before the start settles; by hand, applied only if `document_id` equals the current `document_generation` | inside the load, no look and a diagnostics line; an image the user chose is reported and stays offered in the card, and stays pending when the fit could not run; by hand, error dialog |
 | Neighbour prefetch (desktop) | one thread after each interactive load; prepares the library neighbours into `DecodedRawCache` | `AtomicBool` checked between steps and before and after waiting for the decode gate; a new load or a profile-settings change cancels it | results only fill caches; an open of a photo being prefetched waits for that decode | ignored; the open reports its own failure |
 | Preview rebuild / detail | single receiver each; latest request wins. A rebuild waits while content jobs hold the previews' memory ([Memory for AI models](#memory-for-ai-models)) | replaced receiver discards the stale result; `PreviewState::revision` rejects outdated detail renders. The zoomed crop's worker (`DetailRebuild`) also holds an `AtomicBool`, set when the view moves (`note_preview_motion`): it checks it every few rows it resamples (`build_region_proxy_until`) and ends with `Cancelled`; the next crop starts once that is reported and the view has settled. A finished crop is not installed while a drag is followed by the reduced preview. An edit of the shown crop that renders on a worker (`DetailWork::RenderingEdit`) takes the crop's own graph and holds the slot until it is installed; edits made meanwhile wait in `detail_pending_stage` | receivers cleared with the preview (`drop_detail_rebuild` also sets the flag) | disconnect clears the pending state |
 | First-use program compilation (`edit_programs_ready`) | One `calibraw-preview-compile` worker per preview dispatch gate, started when a preview the UI thread renders first needs a program no graph has compiled: Saturation, Texture, Dehaze, chromatic aberration, colour denoise, capture sharpening, the noise reduction of masks, or the demosaic variant Luminance denoise changes. The worker shares only the missing programs selected by `RawGpuProgramTemplate::pending_edit_programs` with the renderer. | The driver call runs to completion. The next frame rechecks the latest edit before submitting the pending stage. | No image or edit is returned. A replaced graph only reuses programs from its own template. | Dropping the job releases the slot and requests a frame, with a delay if the worker failed to start or unwound. |
@@ -462,14 +495,16 @@ about 33 ms each (`PREVIEW_CHUNK_TARGET`), an export's for 100 ms.
 | Mask source capture (`app/ai/source.rs`) | one `MaskSourceCapture` in `MaskState`; whoever needs the source while it runs joins its `waiting` list. Desktops render a graph of their own on a worker; constrained devices, and a desktop whose GPU budget cannot hold that graph, have the fitted worker render the source in the fitted graph and then the edit again (`Prelude::Reference`). Where models that wait for the source need the graph's memory, that worker drops the graph instead and reports the source once the memory is free ([Memory for AI models](#memory-for-ai-models)) | the dialog's Cancel ends the wait; the render runs to its end and its result is dropped | dropped with the document (`document_id`), and when the photo's content changes (`forget_source`) | the error reaches whoever waited: error dialog, or the status line for range masks |
 | Compare's original (`preview/compare.rs`) | no worker of its own: `OriginalCapture` runs ahead of the edit in the render of the fitted graph or the crop, on the worker where that render goes to one | none | the pictures belong to a `PreviewState::revision`, fitted graph and crop | a picture that never arrives is rendered again |
 | Highlight model fit (`app/highlight_model_fit.rs`) | one `calibraw-highlight-fit` thread at a time. An edit whose highlight model is not cached (a new white balance, black point, highlight clip or AI denoise setting) waits while the previews keep the exposure they render; once a fit ends they render the edit it was fitted for and the next fit starts for the newest edit, so a drag updates with every fit and skips the values it passed. Preview dispatch also waits for, and fits, the model of an exposure the previews took another way | none; one fit is short, and a fit the edit has moved on from only fills the cache | a document load drops the waiting edit; an exposure the previews take another way ends the wait; a previous photo's fit keeps that source alive until it ends and is not rendered | a fit that panics or cannot start leaves that photo's previews to fit on the UI thread, as before the worker; a diagnostics line records it |
-| Foreground AI / lens correction / auto straighten and perspective | one `ForegroundOperation` slot; a second request is refused. A mask or depth model that finds memory short takes the previews' first ([Memory for AI models](#memory-for-ai-models)). A result an edit newly needs, such as scene depth for its first depth effect, comes from the photo's cache or is requested at once, or when the running job ends (`AiState::wanted`); scene depth joins the history step that needed it (`EditHistory::resolve_scene_depth`). The lens-correction task prepares the source again: after a lens edit, or when the edit's hot pixel removal differs from the installed source's, which the app checks every frame, so an undo, paste or card switch prepares it too. A removal that failed is not retried until the edit asks for the other. The task also fits the highlight model of the prepared source. Installing it renders nothing on the UI thread: a constrained device uploads the pixels into the fitted graph and leaves the render to the dispatch, others hand the new graph's first render to the fitted worker where it can be slow (`replace_fitted_graph`) | shared `AtomicBool`; the worker stops at its next safe point | results are applied only if `document_id` equals the current `document_generation`; an automatic geometry estimate also needs the flips and skews it was made for (and, for straightening, the perspective correction) | error dialog or notice; slot cleared |
+| Foreground AI / lens correction / auto straighten and perspective | one `ForegroundOperation` slot; a second request is refused. A mask or depth model that finds memory short takes the previews' first ([Memory for AI models](#memory-for-ai-models)). Auto white balance / Neutralize (`app/auto_wb.rs`, `calibraw-auto-wb`) samples the open RAW into a `256 × 256` as-shot linear sRGB grid and runs a CPU-only ConvNeXt-Nano dual-stream network (`~52 ms` warm, `~216 ms` cold), leaving the photo untouched when already balanced or uncertain, moving global Temperature and Tint part of the way to neutral for one illuminant, or also installing a `32 × 32` spatial residual map (`LocalWhiteBalanceMap`) for mixed lighting. A result an edit newly needs, such as scene depth for its first depth effect, comes from the photo's cache or is requested at once, or when the running job ends (`AiState::wanted`); scene depth joins the history step that needed it (`EditHistory::resolve_scene_depth`). The lens-correction task prepares the source again: after a lens edit, or when the edit's hot pixel removal differs from the installed source's, which the app checks every frame, so an undo, paste or card switch prepares it too. A removal that failed is not retried until the edit asks for the other. The task also fits the highlight model of the prepared source. Installing it renders nothing on the UI thread: a constrained device uploads the pixels into the fitted graph and leaves the render to the dispatch, others hand the new graph's first render to the fitted worker where it can be slow (`replace_fitted_graph`) | shared `AtomicBool`; the worker stops at its next safe point. While ONNX Runtime loads or runs a model, or another job holds the model slot, a `calibraw-ai-stop` thread or a polling wait watches the flag (`calibraw_ai::job_stop`) and has the runtime end the run (`RunOptions::terminate`) | results are applied only if `document_id` equals the current `document_generation`; an automatic geometry estimate also needs the flips and skews it was made for (and, for straightening, the perspective correction) | error dialog or notice; slot cleared |
 | People mask from the analysis | `AiState::people_composes`, one per people component; a newer change of the component replaces its entry. Runs no model, so it never takes the foreground slot | none; the replaced receiver is dropped and its result discarded | `forget_people` and history restores clear the entries; a result is applied only while its component still has the person and parts it had when it started | error dialog |
 | Remove / retouch | one receiver in `InpaintState` | `AtomicBool` | `reset_for_document` sets the flag and drops the receiver, so late results are discarded | notice; the pending stroke is kept only when the user must re-consent to a download |
 | Export / batch export | one `ExportTask`; batch items run sequentially, after a `calibraw-batch-edits-check` thread has read the saved edits of all its photos (`BatchEditsCheck`). Where some cannot be read, a dialog asks whether to export those without them or to cancel; a photo whose edits become unreadable later fails. The tiles' RAW-stage scene and creative input kept between passes (`export/raw_stage_store.rs`), where staged on storage, are each written one tile behind on a `calibraw-export-scene-write` thread and read one tile ahead on a `calibraw-export-scene-read` thread, which the export joins before it uploads that tile and before the staged file is removed. A `calibraw-export-mask-raster` thread (`export/mask_ahead.rs`) rasterizes the tiles' masks from before the pipeline is created, keeps them packed for the later passes within a share of the memory allowance, and is joined when the export returns. Output rows are resized, sharpened and colour-encoded on a `calibraw-export-encode` thread (an sRGB export with geometry is finished on the GPU and only repacked there) and a single JPEG is compressed on a `calibraw-export-jpeg` thread (`export/handoff.rs`): each takes its work in order through a bounded queue and is joined before the export returns; the first to fail stops the others | `AtomicBool`; partial files are removed and never reported as success | export works on an immutable snapshot of the edit | notice; temporary output removed |
 | Edit replay (`services/replay/`) | shares the `ExportTask` slot. The worker thread composes and encodes the frames while a `calibraw-replay-stills` thread renders the stages' pictures ahead of it through a bounded queue, with one waiting. The pictures come from one GPU graph of the photo that runs only the stages each step reaches (`affected_stage`, `affected_look_stage`). The photo is reduced as far as the tightest crop allows, or kept whole where a reduced copy could not hold the detail (`proxy_detail_edge`), within `worker_graph_budget_bytes`; where that leaves less than a pixel per video pixel, or that render fails, from tiled exports into memory (`render_export_still`). A Showcase (`showcase.rs`) renders only the photo without its masks and the finished edit, then draws the masks and encodes on the worker alone | the export's `AtomicBool`, checked before every picture and run of frames, and by the tiled export between tiles. A failed encoder sets it too, which stops the picture being rendered. The worker joins the thread before it returns | works on an immutable snapshot of the edit | error dialog; temporary output removed |
+| Merge (`ui/library/merge.rs`) | one `raw-merge` thread in `LibraryState::merge`, refused while a file action or batch export runs; starts from the merge dialog, after the AI consent dialog where AI denoise needs a download. It opens the photos one at a time, in file name order; only HDR merge and Panorama, which read each more than once, keep all open. A media-library photo is open as a copy in the app's cache, deleted when it closes | `AtomicBool`, checked with every progress message: between photos, steps and tiles, before each pair of photos whose seam a panorama searches, and before the result is saved | independent of the open document; saves a new file, and opens it in Develop when the user chose Merge and open | error dialog titled after the merge, also when the worker stops without a result; a photo that cannot be aligned to the reference (the first of a long exposure, the middle one of a burst) is left out of a long exposure or burst denoise, whose status says how many, and ends the other merges |
 | Edit In (`app/edit_in.rs`) | the open photo's render is a single export, a library photo's a one-item batch, so it shares the `ExportTask` slot; the editor starts once the file is saved (`ExportState::edit_in`, `LibraryBatchExportState::edit_in`). A started editor is waited on by a `calibraw-edit-in-reaper` thread; the Flatpak chooser is asked on a `calibraw-edit-in-portal` thread. At start-up a `calibraw-edit-in-cleanup` thread deletes app-cache Edit In files unchanged for seven days | the export's; a cancelled or failed render opens nothing | as the export | error dialog; the rendered file stays in the Edit In folder |
 | Compare reference photo (`app/compare.rs`) | one receiver in `CompareState`; choosing another photo replaces it. A `calibraw-reference-preview` thread renders the photo's saved edits at 2048 px (`load_reference_preview`), or reads its camera preview | none; the replaced receiver is dropped and its result discarded | none; the reference stays while other photos open | error dialog; the reference keeps its filmstrip thumbnail, or the canvas shows the error without one |
 | Text font / Image picture / Camera match image (`app/effect_graphics.rs`) | one request in `EffectGraphicsState`: its picker, then one receiver reading the file (an image is decoded, and reduced for Camera match; a font is copied into `fonts/` beside the settings and registered) | another request is refused while one is open | the file goes to the instance that asked while the document and edit revision still match; a Camera match image starts a fit while the document still matches | error dialog |
+| Reduced image (`ReducedImage`, `ui/components/graphic_thumbnail.rs`) | one receiver per picture: a card's thumbnail in egui's memory, and the crop dialog's in the open `ImageCropDialog` | none; the dropped receiver discards the result | a thumbnail is made again for another image or crop; the dialog closes when another photo opens or its instance no longer holds the image | a card shows no thumbnail; for the dialog an error dialog, and it closes |
 | Preset import (`app/presets/import.rs`) | one receiver in `PresetState`: the picked files are read, saved in the preset folder and that folder read again. On Android `StagedFileImporter` first copies them into the app's cache, which the worker empties | none; "Import presets" is off while an import runs, and a pick that arrives meanwhile stays queued with the platform until it ends | none; presets belong to the app. Presets saved, renamed or deleted meanwhile (`PresetState::revision`) make the UI read the folder again instead of taking the worker's list | error dialog naming each file that failed; the others are imported |
 | LUT import (`app/luts/import.rs`) | one receiver in `LutState`: the picked `.cube` files are read, checked and copied into the LUT store, or into the folder of the linked LUT folder the card shows; the UI thread then lists them. On Android `StagedFileImporter` first copies them into the app's cache, which the worker empties | none; Import… is off while an import runs, and a pick that arrives meanwhile stays queued with the platform until it ends | none for the import; the first LUT is applied only to a photo that is open when it ends | error dialog naming each file that failed and how many were left out; the others are imported |
 | Linked LUT folder scan (`app/luts/folder.rs`) | one receiver in `LinkedLutFolder`, at start-up, on Refresh and after an import into it; lists names, sizes and dates and opens no file. The LUTs of the last scan show from its saved index meanwhile; a refresh during a scan scans again after it | the folder's `closed` flag, set when another folder is linked or none, checked between folders; bounded by the limits in `calibraw_core::luts` | the flag also keeps an abandoned scan from saving its index | shown under Settings › LUT folder; the LUTs found last stay listed |
@@ -478,9 +513,10 @@ about 33 ms each (`PREVIEW_CHUNK_TARGET`), an export's for 100 ms.
 | Sidecar save | One write in flight. Pending requests carry the full history of their latest revision. | Writes run to completion. Reopening the same target waits on the load worker, which checks cancellation. | Generation and revision identify the document and save. A stale completion cannot mark a new document saved. | Failure shows a dialog. An unreadable sidecar can be backed up and replaced on request. Conflicting edits or histories are kept in a copy. Skipped snapshots and lost history steps are reported. |
 | Snapshot read (`app/edit_history/snapshots.rs`) | one receiver in `SnapshotState`: the snapshot under the pointer, or the one being restored, is decoded and compared with the current state of the history, whose equal parts it shares. The one read last is kept | none; another one wanted meanwhile is read after it | dropped as the photo closes; a result counts only while its snapshot has not been updated or deleted | error dialog for a restore; a hover shows no preview |
 | Mask export (`app/processing_export/mask_export.rs`) | one `ExportTask` of kind `Masks` on a `calibraw-mask-export` thread, from a snapshot of the open photo's source, geometry and applied masks; on Android the files are then published like carousel slides (`SlidePublish`) | the task's `AtomicBool`, checked between strips | none; the snapshot is exported whatever opens next | staged files are discarded; error notice |
-| Photo import (`ui/library/folders/local.rs`; on Android `StorageManager.importDocuments`) | one `calibraw-library-drop-import` thread copies the chosen or dropped photos and folders. A photo brings the files beside it that belong to it (`raw_companion_paths`, and the XMP sidecar named after its stem), or chosen ones of that name kept elsewhere; all take one new name where the photo's is taken or edits of another photo of that name are there, so an import never replaces edits. Android and the Flatpak file chooser grant the chosen files only, so there a sidecar is chosen together with its photo and matched by name | none; other library file actions are refused while one runs | the destination folder is checked again before the copy, and the library refreshes when it ends | a photo whose sidecar cannot be copied is not imported; the status line, on Android an error dialog, names it and any sidecar chosen without its photo |
+| Photo import (`ui/library/folders/local.rs`; on Android `StorageManager.importDocuments`) | one `calibraw-library-drop-import` thread copies the chosen or dropped photos and folders. A photo brings the files beside it that belong to it (`raw_companion_paths`, and the XMP sidecar named after its stem), or chosen ones of that name kept elsewhere; all take one new name where the photo's is taken or edits of another photo of that name are there, so an import never replaces edits. Android and the Flatpak file chooser grant the chosen files only, so there a sidecar is chosen together with its photo and matched by name | `FileAction`: the toolbar indicator's Cancel, checked between photos and while one is copied; on Android the import dialog's (`cancel_photo_imports`), which several photos show. The photo being copied is taken back and those copied before stay; other library file actions are refused while one runs | the destination folder is checked again before the copy, and the library refreshes when it ends | a photo whose sidecar cannot be copied is not imported; the status line, on Android an error dialog, names it and any sidecar chosen without its photo |
+| Library file actions: paste, duplicate, and creating, renaming, moving or deleting a folder (`ui/library/clipboard.rs`, `ui/library/folders/files.rs`) | one thread per action (`FileAction`); another one is refused while it runs. A folder dragged onto another one moves only once a dialog confirms it | the toolbar indicator's Cancel, on Android that of the dialog that holds the app meanwhile, both shown after 0.4 s; checked between files and, for folder photos, while one is copied: the photo or folder being copied is taken back, a deletion keeps what is left; creating and moving a folder is one step | independent of the open document; pinned folders follow a folder that moved, also when the library shows another folder by then (`PinnedFolders::follow`) | status line |
 | Edit file export and import (`app/edit_package.rs`) | export: the open photo's edit is captured on the UI thread, a library photo's read by the media-library job; the package is built and written atomically on a worker, on Android to the cache and then copied to the picked document by `DocumentSaver`. Import: the file is read and its fonts installed on a worker, its LUT added to the library, then the edit is restored as a reset is (same photo) or pasted with every group (another photo) | none; one export, one import at a time | the target photo is checked again before the edit is applied | error dialog; missing resources are named in a notice |
-| Library jobs (`LibraryJob`, `app/library_adjustments.rs`) | one job waits for earlier sidecar and rating saves, then works on a worker: reads or updates the selected photos' edits (on desktop, on the UI thread), creates virtual copies, renames or deletes media-library photos, creates a folder, unlinks a folder, or clears the thumbnail cache. The UI captures the open edit and applies a transfer to the open photo last; the open photo's unsaved edits are saved before a virtual copy is made of it; an open photo that is renamed, deleted or unlinked closes first | none; a modal holds conflicting input while the job runs | the open photo is checked again on completion | each failed photo is reported alongside the successful count |
+| Library jobs (`LibraryJob`, `app/library_adjustments.rs`) | one job waits for earlier sidecar and rating saves, then works on a worker: reads or updates the selected photos' edits (for a single folder photo at once, on the UI thread), creates virtual copies, renames several photos after a template (`ui/library/batch_rename.rs`) or one media-library photo, deletes photos, creates a folder, unlinks a folder, or clears the thumbnail cache. The UI captures the open edit and applies a transfer to the open photo last; the open photo's unsaved edits are saved before a virtual copy is made of it; an open photo that is renamed, deleted or unlinked closes first, and one to rename or delete that is still opening stops opening | a modal holds conflicting input while the job runs; with several photos its Cancel stops the job before the next one (`JobSteps`), and a batch edit that renames first then leaves the edits as they are | the open photo is checked again on completion | each failed photo is reported alongside the successful count |
 | Histogram and clipping display | first use starts a worker to build each tool's compute pipeline. The UI polls for it and the clipping composites share one program across sizes | none | the device resources belong to the editor, independent of the selected photo | a disconnected compiler is logged |
 | Developed-thumbnail refresh (`app/sidecar_persistence/developed_thumbnail.rs`) | after each save of the open photo, a `calibraw-developed-thumbnail-check` thread checks the cached developed thumbnail against the sidecar, which on Android reads it through the storage provider, so never on the UI thread; a stale or missing one queues a render from the preview once it is current, read back on a `calibraw-developed-thumbnail` thread | a newer save replaces the check slot, dropping the older result | a check is applied only while its document is open; the render starts only while the job's revision is the saved one | a failed check queues the render; a failed render is logged |
 | Heap purge (Android, Linux glibc) | one `calibraw-heap-purge` thread in `calibraw_core::system_memory`; requests made while a purge is queued or running are served by one more | none; a purge takes up to a few hundred milliseconds | none; it only returns pages the allocator already freed | a thread that cannot start leaves memory with the allocator; an Android without `M_PURGE` changes nothing |
@@ -490,6 +526,9 @@ about 33 ms each (`PREVIEW_CHUNK_TARGET`), an export's for 100 ms.
 | Linked folder AI results | one thread per finished AI job, polled through `AndroidState::companion_publishes` | none | copies to the photo the job finished for | error dialog; the result stays usable until the photo closes |
 | Library thumbnails | shared work queue for a worker pool | `AtomicU64` generation; workers exit when it changes | generation bump on folder change | each item's result, success or error, is sent with its generation; older generations are ignored |
 | Edited thumbnails (`ui/library/thumbnails/developed.rs`) | `calibraw-edited-thumbnail` threads, started once every thumbnail of the folder has loaded: one where memory is constrained, elsewhere up to `MAX_RENDERED_THUMBNAIL_WORKERS` within the worker setting. Each renders the saved edits of one photo whose thumbnail does not show them (`ThumbnailEdits::Rendering`) at the thumbnail's size, without lens correction, on the editor's device with the shared preview programs (`app/saved_edits.rs`), and keeps the result as its developed thumbnail. The progress bar under the library's title in its header counts them once the previews are done | `AtomicBool`, checked before decoding and before rendering; set by a rescan and when the library gives way to another tab | the result is shown only while its generation is current and the tile still waits for it; a sidecar that changed while it rendered sends the photo back to the queue | the tile shows the error on hover; failures are collected and shown in one error dialog once no photo is waiting |
+| Focus crops (`ui/library/focus/`) | up to `MAX_FOCUS_WORKERS` `calibraw-focus-crop` threads within the thumbnail worker setting, one where memory is constrained, started when Focus crops, Quick preview or the Possibly soft filter is first used. The library says each frame which photos it wants (`WantedWorkers::want`): the tiles in view, those around them, then, once the previews have loaded and Quick preview reads nothing, the rest of the folder. Each reads a photo's camera picture and focus point, measures its sharpness and stores the crop and scores in the thumbnail cache (`calibraw_core::focus_cache`) | none; a photo no longer wanted is not started, and opening Develop wants none | a result is used while the photo still has the size and date it was asked for with; another folder's photos are ignored | the tile shows the error on hover and a rescan tries again; a panic of a decoder is that photo's error |
+| Quick preview photos (`ui/library/focus/view.rs`) | `calibraw-quick-preview` threads, `PICTURE_WORKERS` or one where memory is constrained, from when the view is drawn until it closes or Develop opens. They read the photo shown and those before and after it, within a share of the memory, with the EXIF that its details show, and trace their sharp edges. One `calibraw-quick-preview-stand-in` thread reads the small preview of a RAW that holds one, which stands in for the photo shown and the next until they are read; otherwise their thumbnails do, which the view asks for as the grid does. The photo at 100% is uploaded in squares, `TILES_PER_FRAME` a frame | as Focus crops; opening Develop ends the threads and frees the pictures, one still being read as soon as it is | pictures of photos no longer near the one shown are dropped | the view shows the error in the photo's place |
+| Focus overlay (`app/focus_overlay.rs`) | one receiver in `FocusOverlayState`: `source_focus` measures the open photo's samples and traces its sharp edges once the overlay is first shown for it | none; under a second on a desktop | a result of another `document_generation` is not shown, and the open photo is measured after it | logged; the overlay shows nothing |
 
 Job channels are unbounded `std::sync::mpsc` channels: each job sends a
 bounded number of progress events and one result, drained each frame by
@@ -498,6 +537,8 @@ disconnected worker so the app never waits on a dead job. The library
 thumbnail pool is the exception: its request and result channels are bounded
 (`MAX_PENDING_THUMBNAILS`, `MAX_PENDING_THUMBNAIL_RESULTS`), so a large folder
 applies back-pressure to the scanner and workers instead of growing memory.
+The focus workers' results are bounded too: each waits in its worker until the
+ones before it were received.
 GPU readbacks wait on one-slot channels.
 
 ### Memory for AI models
@@ -548,7 +589,7 @@ stays allocated while anything in it does.
 | AI run times (`STORE`) | `calibraw_ai::run_times` | AI jobs when one ends; the quality ratings | each quality's model times on this device and their file, written while held; a leaf lock |
 | quality-rating snapshot | `calibraw_ai::suitability` | the UI thread rating qualities | the forecast placement and RAM the ratings read, kept two seconds; reads the acceleration settings and the loaded runtime's providers while held, never loads a runtime or a session |
 | AI settings (`RwLock`) | `calibraw_ai::config` | the UI thread writes at startup and on Settings changes; AI jobs read | runtime source and model root; never held across a load or download |
-| effect inputs (`EffectInputs`) | each `RawGpuPipeline` | threads encoding that pipeline | allocates the image-light map, haze map, contour grid or scene emission textures, and the scene bake and its light bake (`calibraw_gpu::pipeline::gpu::scene`, shared by `Arc` with views of part of the image), the first time an effect reads them, the LUT texture when a LUT is uploaded, and the graphics atlas when Text or Image slots are uploaded, and rebinds the passes that read them; encoding holds it only to clone a bind group, never while waiting on the GPU |
+| effect inputs (`EffectInputs`) | each `RawGpuPipeline` | threads encoding that pipeline | allocates the image-light map, haze map, broad light map, contour grid or scene emission textures, and the scene bake and its light bake (`calibraw_gpu::pipeline::gpu::scene`, shared by `Arc` with views of part of the image), the first time an effect reads them, the LUT texture when a LUT is uploaded, and the graphics atlas when Text or Image slots are uploaded, and rebinds the passes that read them; encoding holds it only to clone a bind group, never while waiting on the GPU |
 | camera look bakes | each fitted `CameraLook`, shared by its clones | the UI thread, document loads, exports and thumbnail workers | the baked table (`OnceLock`) and the last composition with a creative LUT; a leaf lock, never held while a table is computed |
 | highlight model cache (`RwLock`) | each full source's `LoadedRaw::highlight_model_cache`, shared by `Arc` with its crops, proxies and tiles | the highlight-fit worker, preview dispatch, preview and detail rebuilds, exports and edited-thumbnail renders | the last sensor statistics and fitted models by black point, clip, AI input and white balance; a leaf lock, never held while measuring or fitting |
 | LUT cache | `calibraw_core::luts::LutStore`, shared by its clones | the UI thread, document loads, batch export and thumbnail workers | the recently parsed LUTs; a leaf lock, never held while a file is read or parsed |
@@ -562,7 +603,7 @@ stays allocated while anything in it does.
 | per-entry lens-correction slot | `DecodedRaw` | document loads and the prefetch worker | held while correcting, so one correction per selection runs at a time |
 | per-entry recoloured-copy slot | `DecodedRaw` | document loads and the prefetch worker | held while another camera profile is applied to the decode (reading its DCP); never held with the lens-correction slot |
 | XMP review settings (`RwLock`) | `calibraw_core::sidecar::xmp_review` | the UI thread writes at startup and on Settings changes, after waiting for queued rating saves; every sidecar read and save of a desktop or Android library photo reads it | how a photo combines the review in its CalibRaw sidecar with its XMP (`XmpFiles`: by path on desktop, through `StorageManager` on Android), so the library, Develop, pasting, resetting and the rating saver agree; a plain value, never held across a file read |
-| serialized-read gate (HDD mode) | `calibraw_core::serialized_reads` | thumbnail, display-metadata and RAW loads, only while HDD mode is on | one photo file read at a time; decoding stays outside; a leaf lock, re-entered inline on the holding thread |
+| serialized-read gate (HDD mode) | `calibraw_core::serialized_reads` | thumbnail, display-metadata and RAW loads, only while HDD mode is on: chosen in Settings, or by default while the library folder is on a hard drive, which its scan asks (`platform::is_on_hard_drive`) | one photo file read at a time; decoding stays outside; a leaf lock, re-entered inline on the holding thread |
 | `TextureRetirement` | `PreviewState` | any thread dropping a `PreviewPipeline`; drained by the UI thread | short pushes and one drain per frame |
 | `XMP_SAVES` | `calibraw_ffi::android::xmp` | the rating saver and the edit save of library photos | one XMP sidecar read, changed and written back at a time, as a basename sidecar is shared by photos that differ only in extension; a leaf lock held across the storage calls, which do not call back into native code |
 | `SESSION` (Android) | `platform/android/background.rs` | the thread opening a window; the one on which the app exits | the running app, which outlives its activity while a task runs; held until an exiting app has saved, so that a window opened meanwhile starts a new app after it |
@@ -642,11 +683,22 @@ The pinned `vendor/winit` patch exits on Destroy and releases the loop-creation
 guard before `android_main` returns, so NativeActivity's synchronous destruction
 handshake finishes and a replacement Activity can create its own loop.
 
+A panic on the thread that draws or on `calibraw-background` flushes the
+diagnostics and aborts the process (`AbortOnPanic`); android-activity alone would
+close the activity and leave the process running. A panic in a frame of the app
+aborts before the session state is unlocked, so the other thread never goes on
+with an app that stopped halfway. The next start reports the panic.
+
 A lost render device ends the old process after the application runs its exit
 persistence work and flushes diagnostics, without painting or tearing down the
 lost swapchain. On Android the independent `GpuLossRestartActivity` owns the
 notice and its optional restart; the native event thread never waits for a
-dialog, because Java lifecycle callbacks wait for that thread to poll.
+dialog, because Java lifecycle callbacks wait for that thread to poll. While the
+activity is paused and a task runs, the next frame of `calibraw-background` runs
+this recovery; without a task, the first frame after the activity resumes does.
+wgpu's `Device::poll` panics on a lost device, which would abort the process
+before that frame, so the app polls through `calibraw_gpu::poll_device`, which
+returns the loss as an error.
 
 `eframe::App::on_exit` empties the warm AI feature set (models unload once
 their job releases them), stops Discord presence, persists performance settings
@@ -855,6 +907,15 @@ alone, in as many passes as the longest streak needs, and keep them in the map
 texture's second set of layers, so they are shared and exported with it. A level or
 pyramid that no slot reads is not built.
 
+Surface (`mask_effects/surface.wgsl`) measures detail on the input of the scene effects
+pass, as Texture and Clarity do, and changes that pass's output before the blurs run. Its
+cascade keeps edges, so it is not the detail pyramid of those two, but it uses the
+pyramid's textures once they are done with them, and its levels carry the sums of the
+detail split so far, so the pass that applies it reads one level. Its Glow is wider than
+an export halo, so it reads a small map of the whole photo that is built with the tone
+stage like the haze map (`FullImageMap::BroadLight`): a histogram of the light in each
+cell, from which the mean in and around the cell is taken for each brightness.
+
 Export geometry (`geometry_resample.rs`, `geometry_resample.wgsl`) resamples the
 rendered photo through crop, turns, flips, rotation, perspective and the lens map
 on the GPU, from a source held in CPU memory. A first pass finds the source
@@ -903,7 +964,9 @@ production `ShaderManager` composes.
     shows the Keyboard settings, and its layout for shortcut labels) and the
     system clipboard that text fields copy and paste through, as egui-winit
     keeps egui's clipboard inside the app there (`app/text_clipboard.rs`),
-    and the game controller input the `vendor/winit` patch hands over;
+    the game controller input the `vendor/winit` patch hands over, and the
+    on-screen keyboard (`set_soft_keyboard`), which Java's `SoftKeyboard`
+    shows for an input view of its own; `vendor/winit` leaves it alone;
     `platform/desktop/` holds the
     window entry point, the Flatpak portal, Discord IPC, on macOS the menu
     bar (`macos_menu`, whose Settings… reaches the app through
@@ -931,6 +994,19 @@ production `ShaderManager` composes.
     `trash`, `show_fatal_message`, camera-profile search folders.
   - `platform::fake::FakePlatform` (tests) takes any `PlatformCaps` and
     scripted media-library contents and records the services called.
+- The focus point of a photo is the one its camera recorded: in the maker note,
+  where most makes state it, each in its own layout, or in the standard EXIF
+  subject position (`exif_metadata/focus_point.rs` in `calibraw-core`). It is
+  never estimated; a photo that records none shows its middle at 100% and no
+  box. What is sharp is measured from the pixels, alike for every camera:
+  `SharpnessMap` (`pipeline/focus/`) scores small cells, and `SharpEdges` traces
+  the edges that stand out of the noise in the sharp ones. The library measures the
+  camera's picture, before edits (`FocusPicture`), Develop the photo's samples
+  (`source_focus`). Frames of a burst with the same exposure are compared at
+  their focus points (`ui/library/focus/bursts.rs`). The result marks and
+  filters photos; it changes no rating or flag and is saved in no sidecar.
+  `ui/focus_marks.rs` draws the outlines and box in both places; the Focus overlay
+  is painted over the preview and reaches no render or export.
 - Library storage lives in `ui/library/folders/` (folders on disk) and
   `ui/library/media_library/` (the Android library); `ui/library/sources.rs`
   dispatches on `PlatformCaps::storage`.

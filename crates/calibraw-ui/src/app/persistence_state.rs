@@ -119,6 +119,8 @@ pub(crate) struct PersistenceState {
     /// review in CalibRaw's sidecar alone, and the older one in XMP, which
     /// wins, would return when it is opened again.
     pub(crate) review_xmp_unsaved: Option<u64>,
+    /// Text was typed since the last press ([`CalibRawApp::typing`]).
+    pub(crate) typed: bool,
     pub(crate) sidecar_autosave_deadline: Option<SidecarAutosaveDeadline>,
     pub(crate) developed_thumbnail_check: Option<DevelopedThumbnailCheck>,
     pub(crate) developed_thumbnail_pending: Option<DevelopedThumbnailJob>,

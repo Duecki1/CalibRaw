@@ -167,7 +167,8 @@ pub(super) fn pack_camera_params(
         view_transform_mode: ViewTransformMode::select(raw, &color.camera_profile, exposure)
             .shader_value(),
         scene_rendering: scene_rendering_value(exposure.scene_rendering),
-        padding_1: 0,
+        // Set by the edit's camera look.
+        corner_exposure_ev: 0.0,
         highlight_options: [
             highlight_method,
             highlight_cells[0] as f32,
@@ -243,6 +244,8 @@ pub(super) fn pack_camera_params(
         film_gains,
         capture_sharpening,
         capture_clip,
+        // Populated when the pipeline uploads `params.local_white_balance`.
+        local_wb_map: [0; 4],
     };
     (camera, highlight_model)
 }
@@ -351,6 +354,7 @@ pub(super) fn pack_scene_tone_params(ctx: &GpuParamContext<'_>) -> SceneToneUnif
         &exposure.tone_curve_red,
         &exposure.tone_curve_green,
         &exposure.tone_curve_blue,
+        &exposure.parametric_curve.point_curve(),
     ]
     .map(pack_local_point_curve);
     let mut point_colors = [PackedPointColor::zeroed(); MAX_POINT_COLORS];

@@ -407,7 +407,8 @@ impl CalibRawApp {
             self.preview_profile_color(&prepared.preview_raw),
         )
         .with_vignette_geometry(self.develop.geometry)
-        .with_look_lut(self.preview_look().as_ref());
+        .with_look_lut(self.preview_look().as_ref())
+        .with_local_white_balance(self.preview_local_white_balance().as_ref());
         if !self.edit_programs_ready(&params, &prepared.preview_raw) {
             self.preview.fitted_rebuild = Some(PreviewRebuild::Prepared(prepared));
             return;
@@ -435,6 +436,7 @@ impl CalibRawApp {
         self.keep_installed_source(prepared.quality);
         self.develop.target_exposure = self.preview_exposure();
         self.develop.target_look = self.preview_look();
+        self.develop.target_local_white_balance = self.preview_local_white_balance();
         self.preview.pending_stage = None;
         self.preview.detail_pending_stage = None;
         self.preview.navigation_pending_stage = None;

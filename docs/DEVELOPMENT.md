@@ -335,7 +335,7 @@ inputs only, adds its case to `scene_emission_slot_at` and `scene_emission_prese
 (`scene_emission.wgsl`) and to `GpuParams::needs_scene_emission`, and keeps its mask in
 the full-image atlas (`MaskEffect::reads_full_image_mask`); Fog, Smoke and the
 surfaces then receive its light. Effects with passes of their
-own (the blurs, Glow, the legacy Light Rays, the light bake) also need
+own (the blurs, Surface, Glow, the legacy Light Rays, the light bake) also need
 those passes and their `GpuParams::needs_*` checks, and read their slots by lane name
 too (`mask_effect_params`).
 
@@ -400,7 +400,9 @@ exports in sRGB. Supported formats are `png`, `jpg`, `tif` and `dng`. Append
 `-binned` to the input name to exercise preview reduction to a 144-pixel
 long edge. A `thumbnail-<format>-<stem>/default.json` case uses an empty
 object and compares the library loader's 144-pixel sRGB thumbnail
-directly, before JPEG caching. A `masks-<input>` case exports the masks of
+directly, before JPEG caching. A `merge-<merge>` case develops the master the
+Library's merge makes of a short photo sequence in `data/formats/merge/`
+(`merged_input` describes each). A `masks-<input>` case exports the masks of
 its edit as the mask export writes them, one 16-bit greyscale golden per mask
 (`<name>-mask-<NN>.png`). Export cases render on the
 machine's GPU, or wgpu's software adapter without one (lavapipe in CI). GPUs
@@ -414,7 +416,8 @@ Lightroom XMP preset, XMP rating, flag and color label (`data/formats/review/`:
 sidecars of other apps and images with an embedded packet) and edit file (`data/formats/edit/`:
 `.calibraw-edit` packages, a bare `.calibraw` sidecar and that of a virtual
 copy) in `data/formats/` the way the app does, writes it again and compares the
-result with `<name>.expected.json`. Sidecar and preset JSON inputs may carry
+result with `<name>.expected.json`. The photos in `data/formats/focus/`, one per
+way a make records its focus point and one per reason to refuse it, are read only. Sidecar and preset JSON inputs may carry
 `"$base": "<stem>"` to patch a permanent sibling fixture (`"$delete"` drops a
 key from the base object); fixtures loaded directly by other tests (such as
 `ui_review_tests.rs`) stay standalone. Canonical default layouts are pinned
@@ -546,7 +549,7 @@ canvases, mask cards, and colour controls in their existing components.
   and Retouch strokes, mask shapes, colour sampling, effect handles; not
   Crop), whatever floats over the photo fades until it ends: in the overlay
   layout the top bar, sheet, bottom bars, Compare, brush rail, histogram, AI
-  update card and status chip, and in every layout the mask list or side
+  update button and status chip, and in every layout the mask list or side
   strip. Docked panels stay. Only opacity changes, so the photo cannot move
   under the finger, and a stroke goes on where a surface was. A new surface
   over the photo calls `canvas_gesture::fade_surface`, and a new tool claims
@@ -652,7 +655,7 @@ canvases, mask cards, and colour controls in their existing components.
   and never waits for the flight. On Android Develop shows from the tap on,
   while the platform still hands the file over
   (`CalibRawApp::photo_is_opening`). A photo Develop switches to (filmstrip,
-  previous and next photo keys, Portrait's swipe) fades in at its place from
+  previous and next photo keys, a swipe) fades in at its place from
   the backdrop instead (`photo_flight::switch`), and its render fades in under
   its thumbnail the same way.
 - While a photo opens, also in place of another, Develop's panels and
@@ -691,8 +694,15 @@ canvases, mask cards, and colour controls in their existing components.
   Game controllers press these keys (`app::gamepad`), following the
   fallbacks Android gives controller buttons: A is Enter, B Escape, X
   Backspace, Y Space, and Start and Select open the focused control's menu.
-- Work that may run while the app stays usable (exports, Edit Replays, HDR
-  merges, focus stacks, panoramas) reports through the toolbar task indicator
+- Android's on-screen keyboard follows the focus (`ui::soft_keyboard`) and
+  opens for any editable egui text field. Add a `NumberField` with
+  `add_number_field`, which opens the number layout. A view with a text field
+  ends above the keyboard (`above_keyboard`; docked panels and dialogs already
+  do) and keeps its widget ids when that changes its height: a field whose id
+  changes loses the focus, which closes the keyboard. Leave no widget or panel
+  out for want of room before a field that egui numbers; give it no height.
+- Work that may run while the app stays usable (exports, Edit Replays and the
+  Library's merges) reports through the toolbar task indicator
   (`ui/background_tasks.rs`), not a dialog. Work that edits the open document,
   such as AI masks and denoise, keeps its blocking progress dialog.
   Where long tasks run in a service (Android), exports and merges show that
@@ -713,6 +723,10 @@ canvases, mask cards, and colour controls in their existing components.
   true on every device it shows on, giving a wording per device where taps,
   clicks or the place of a control differ. It names a feature by its label
   in the app and adds its translations in the same change.
+- A merge is a `MergeKind` (`ui/library/merge.rs`): its name, icon, help, file
+  suffix, error title and which options its dialog offers. The dialog keeps the
+  choices of each kind apart, so an option one kind does not offer cannot be left
+  on by another.
 - Every local-AI model run passes the one AI consent dialog
   (`app/ai/consent.rs`), which asks before a model or the ONNX Runtime is
   downloaded. Work outside the editor, such as a Library merge's AI denoise,
@@ -747,8 +761,8 @@ canvases, mask cards, and colour controls in their existing components.
   navigation as sideways chips (`moduwu_design::rail_chip`), with Add pinned
   beside the scrolling tabs. Each tab, an added effect's included, keeps its
   own scroll position, as each tool does in every layout
-  (`Sidebar::content_scroll_id`, `sidebar/tab_scroll.rs`). Only Compare and
-  the drawing-tool rail float over the photo in Masks. The rail
+  (`Sidebar::content_scroll_id`, `sidebar/tab_scroll.rs`). Only Compare,
+  the AI update button and the drawing-tool rail float over the photo in Masks. The rail
   (`sidebar/masks/quick_controls.rs`) is one
   unlabelled 48 pt column at the photo's lower left, as in Lightroom and
   Procreate Pocket: one toggle for Brush/Eraser (or the refinement brush's
@@ -805,9 +819,11 @@ canvases, mask cards, and colour controls in their existing components.
   the sheet. Sideways phones keep context choices, the mask selector included,
   at the top of the side sheet. Keep drawing controls inside `Sidebar::photo_overlay_region`,
   which leaves out the floating histogram and Compare. The top bar holds Back,
-  Undo, Redo, Export and ⋯; actions without a place of their own (Info, rating,
-  zoom, the tool's resets, save status, Settings) go in the ⋯ menu, not in
-  the sheet or a bar. A one-finger swipe across the photo at fit, or across
+  Undo, Redo, the format of a JPEG or PNG, Export and ⋯; actions without a
+  place of their own (Info, rating, zoom, the tool's resets, save status,
+  Settings) go in the ⋯ menu, not in
+  the sheet or a bar. A one-finger swipe across the photo at fit, also with the
+  tools beside it on a touch screen, or across
   the tool bar, opens the previous or next photo in the library's order, as
   ← and → do (`ui/swipe.rs`, `SwipeRule::Pager`); also while a photo opens, so photos can
   be swiped through quickly. On the photo it counts only where the drag would
@@ -838,6 +854,9 @@ canvases, mask cards, and colour controls in their existing components.
   notify, and Android's permission prompt follows it as setup closes. Someone
   who finished setup before sees it once by itself. Update its list when
   another kind of long task gets a progress dialog.
+  On both pages the accepting button takes Next's place in the footer,
+  rightmost in a centred dialog and right above Back on a bottom sheet, so that
+  tapping on through setup never declines; "Not now" sits beside or above it.
 - Reserve the accent for selection, the primary action and slider fill. Each
   screen has at most one primary button. Use flat sections in panels and
   reserve cards for selectable items and dialogs.
@@ -877,7 +896,7 @@ because it must leave holes in its scrim. A dialog that opens over it stacks
 above it, and the tutorial waits underneath. Its buttons, the arrow keys and
 a swipe across the screen turn the page (`ui/guide/paging.rs`), and on a
 desktop a click anywhere goes to the next one, or closes the last; the
-swipe (`ui/swipe.rs`, `SwipeRule::Distance`, which Portrait's photo swipe
+swipe (`ui/swipe.rs`, `SwipeRule::Distance`, which Develop's photo swipe
 shares) turns it as the finger lifts, and for patent reasons given there its
 cards neither follow the finger nor bounce at the ends. On narrow windows the
 buttons sit in a card under the page dots, with a Swipe hint on touch. The bar
@@ -967,27 +986,53 @@ then run `target/debug/calibraw-wb-diagnostics RAW [--dcp PROFILE]
 `calibraw-camera-match` fits the Camera match look of every RAW in the given
 folders against its embedded preview, as the editor does, and prints the
 held-out CIEDE2000 (mean and 90th percentile) after each model stage, the
-alignment, fitted red and blue gains in EV, the largest CIELAB chroma the
+alignment, the exposure the look gives the photo and its `corners` in EV,
+fitted red and blue gains in EV, the largest CIELAB chroma the
 accepted look gives a grey (`greys`), folded cells of the baked tables and the
 guard's verdict. The errors judge only the colours a photo holds, so `greys`
 is what shows a look that tints neutrals the photo lacks. The `selected`
 column scores the accepted look or the canonical render on rejection. `fit by`
 names the approach that led to the verdict: `area` first, then `colour` and
-`curve` when the guard refused a look for spoiling a group of colours. `worst
+`curve` when the guard refused a look for spoiling a group of colours.
+`contrast` is the group whose colour contrast the look raises most, as a
+multiple of the larger of the preview's and the canonical render's. `worst
 colour` is the group served worst, with its share of the compared pixels and
 the rise of its hue error in degrees and of its mean CIEDE2000 over the
 canonical render. With
-`RUST_LOG=calibraw_core=debug` every refused approach is logged. `--dump DIRECTORY` writes the camera
+`RUST_LOG=calibraw_core=debug` every refused approach and every corner exposure
+tried is logged. `--dump DIRECTORY` writes the camera
 preview, the canonical render and that selected render. It neither reads
 nor writes sidecars. Run it in release with
 `cargo run --release -p calibraw-cli --bin calibraw-camera-match -- FOLDER`.
-The guard's thresholds in `pipeline/camera_look/fit.rs` and
-`colour_groups.rs` were set from its numbers; measure again before changing them.
+The guard's thresholds in `pipeline/camera_look/fit.rs`, `colour_groups.rs`
+and `colour_contrast.rs` were set from its numbers; measure again before changing them.
+
+`calibraw-merge` runs the Library's merges without the app and prints their
+progress, time and diagnostics: `cargo run --release -p calibraw-cli --bin
+calibraw-merge -- --kind hdr --output merged.tif PHOTO...`; `--help` lists the
+kinds and options. Merges are deterministic on one GPU, so equal checksums
+before and after a change show that it left a merge alone.
 
 The workspace crates are application-internal and explicitly set
 `publish = false`; their package manifests intentionally retain repository
 assets and build-time native contracts rather than pretending to be isolated
 crates.
+
+### App icon
+
+`packaging/icons/render_icon.py` draws the icon in Blender, in a light and a dark version, and its
+header says how to run it and what it writes. Then `cargo xtask icons` makes the Windows and Linux
+icons and the store icon, which iOS uses too, from the rendered tiles.
+
+- macOS 26 and later choose the light, dark or tinted version by the system's icon style; the tinted
+  one uses the dark artwork, whose ring is light. Older macOS shows the light version.
+- Everything else uses the dark version. Do not make Android's icon follow the system theme with
+  `-night` resources: the launcher caches the icon, and on a Pixel 7 Pro with Android 17 it kept the
+  version that matched the theme when the app was installed or updated.
+- Icons up to 32 px come from `CalibRawIconSmall.png`, which has heavier strokes.
+- Drawn by hand, so update them when the mark changes: `packaging/icons/calibraw.svg` (Flatpak),
+  `drawable/ic_launcher_monochrome.xml` (Android themed icons) and `drawable/ic_notification.xml`.
+  The last has no ring, as in one colour ring and sword look like a "task done" tick.
 
 ## RAW open and export performance
 

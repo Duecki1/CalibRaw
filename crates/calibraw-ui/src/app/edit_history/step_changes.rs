@@ -357,6 +357,48 @@ impl Changes {
         {
             self.push(P::ToneCurve, keys(&["Tone curve"]), Change::Changed);
         }
+        sliders(
+            self,
+            P::ToneCurve,
+            &["Parametric curve"],
+            &[
+                (
+                    "Highlights",
+                    |e| e.parametric_curve.amounts[3],
+                    Format::signed(0),
+                ),
+                (
+                    "Lights",
+                    |e| e.parametric_curve.amounts[2],
+                    Format::signed(0),
+                ),
+                (
+                    "Darks",
+                    |e| e.parametric_curve.amounts[1],
+                    Format::signed(0),
+                ),
+                (
+                    "Shadows",
+                    |e| e.parametric_curve.amounts[0],
+                    Format::signed(0),
+                ),
+                (
+                    "Highlights split",
+                    |e| e.parametric_curve.splits[2],
+                    Format::plain(0),
+                ),
+                (
+                    "Midtones split",
+                    |e| e.parametric_curve.splits[1],
+                    Format::plain(0),
+                ),
+                (
+                    "Shadows split",
+                    |e| e.parametric_curve.splits[0],
+                    Format::plain(0),
+                ),
+            ],
+        );
 
         self.switch(
             P::Color,
@@ -615,6 +657,23 @@ impl Changes {
                 );
             }
             _ => {}
+        }
+        if previous.local_white_balance != next.local_white_balance {
+            let label = |map: &Option<Arc<crate::pipeline::LocalWhiteBalanceMap>>| {
+                if map.is_some() {
+                    Label::Key("Auto (mixed lighting)")
+                } else {
+                    Label::Key("None")
+                }
+            };
+            self.push(
+                EditPart::of_group(AdjustmentGroup::Color),
+                keys(&["White balance"]),
+                Change::Values(
+                    label(&previous.local_white_balance),
+                    label(&next.local_white_balance),
+                ),
+            );
         }
         let camera = EditPart::CameraMatch;
         match (

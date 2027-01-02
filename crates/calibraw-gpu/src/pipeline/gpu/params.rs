@@ -8,11 +8,13 @@ use super::styled_glow::{
     styled_glow_splits_spread, styled_glow_streaks_of, StyledGlowStreaks,
 };
 use super::*;
+use crate::pipeline::camera_look::{CameraBalance, SceneOffsets};
 use crate::pipeline::effect_lanes::{
-    glow, light_rays, light_shafts, neon, options, pixelate, relight, styled_glow,
+    glow, light_rays, light_shafts, neon, options, pixelate, relight, styled_glow, surface,
 };
 use crate::pipeline::{
-    CaptureDeconvolution, EffectOption, EffectPass, Lane, SceneNeeds, SceneRendering, ToneGuide,
+    CaptureDeconvolution, EffectOption, EffectPass, Lane, LensVignetting, SceneNeeds,
+    SceneRendering, ToneGuide,
 };
 
 #[repr(C)]
@@ -31,8 +33,9 @@ pub(super) struct CameraUniforms {
     pub(super) view_transform_mode: u32,
     /// [`scene_rendering_value`].
     pub(super) scene_rendering: u32,
-    /// Pads the scalars to the 16-byte alignment of `highlight_options`.
-    pub(super) padding_1: u32,
+    /// [`SceneOffsets::corner_ev`] of the edit's camera look
+    /// (`corner_share_at` in scene_source.wgsl).
+    pub(super) corner_exposure_ev: f32,
     /// [`HighlightReconstructionMethod::shader_value`], then the cells across and down the
     /// highlight model the pipeline uploaded (0 without one), then 1 when the source is a
     /// binned view with clipped photosites, whose clipping texture the pipeline uploaded.
@@ -96,6 +99,9 @@ pub(super) struct CameraUniforms {
     /// deconvolution's mask, then where clipping is read (`CAPTURE_CLIP_*`),
     /// then 0.
     pub(super) capture_clip: [f32; 4],
+    /// Local mixed-light white-balance residual grid in `profile_data`:
+    /// `[width, height, offset_words, 0]`. Zero width or height disables it.
+    pub(super) local_wb_map: [u32; 4],
 }
 
 /// `capture_clip[1]`: where capture_deconvolution.wgsl reads clipping.
@@ -337,9 +343,9 @@ pub(super) struct SceneToneUniforms {
     /// `sigmoid_power`; [`ViewTransformMode::DisplayRetone`] inverts it.
     pub(super) reference_sigmoid_curve: [f32; 4],
     pub(super) reference_sigmoid_power: [f32; 4],
-    /// Global point curves (master, red, green, blue), each packed by
+    /// Global point curves (master, red, green, blue, parametric), each packed by
     /// [`pack_local_point_curve`]: eight point pairs, then `[count, identity, 0, 0]`.
-    pub(super) tone_curves: [[[f32; 4]; LOCAL_POINT_CURVE_BLOCKS]; 4],
+    pub(super) tone_curves: [[[f32; 4]; LOCAL_POINT_CURVE_BLOCKS]; 5],
     pub(super) hsl_hue_0: [f32; 4],
     pub(super) hsl_hue_1: [f32; 4],
     pub(super) hsl_saturation_0: [f32; 4],
@@ -412,7 +418,7 @@ pub(super) struct EffectsUniforms {
 
 const _: () =
     assert!(std::mem::size_of::<EffectsUniforms>() == EFFECTS_UNIFORMS_SIZE_BYTES as usize);
-const _: () = assert!(GPU_STAGE_UNIFORM_SIZE_BYTES == 2_480);
+const _: () = assert!(GPU_STAGE_UNIFORM_SIZE_BYTES == 2_640);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -580,6 +586,9 @@ pub struct GpuParams {
     /// The camera profile `camera` describes, whose tables the pipeline
     /// uploads with the parameters.
     pub(super) profile_color: Arc<ProfileColor>,
+    /// Optional spatial mixed-light white-balance residual grid uploaded into
+    /// the tail of `profile_buffer`.
+    pub(super) local_white_balance: Option<Arc<calibraw_core::pipeline::LocalWhiteBalanceMap>>,
     /// The highlight model `camera.highlight_options` describes, uploaded with
     /// the parameters.
     pub(super) highlight_model: Option<Arc<HighlightModel>>,
@@ -591,6 +600,8 @@ pub struct GpuParams {
     /// The frame Glow shapes' rotations are turned into
     /// (`with_vignette_geometry`); the identity until it is called.
     glow_shape_frame: GlowShapeFrame,
+    /// [`LoadedRaw::lens_vignetting`] of the photo rendered.
+    lens_vignetting: LensVignetting,
 }
 
 /// How the output's geometry turns, and whether it mirrors, the source frame
@@ -959,28 +970,47 @@ impl GpuParams {
             render_tier: RenderTier::default(),
             look_lut: None,
             profile_color: Arc::clone(profile_color),
+            local_white_balance: None,
+            lens_vignetting: raw.lens_vignetting(),
         }
     }
 
-    /// Adds `ev` to the camera profile's default exposure, the scene
-    /// exposure a camera look offsets (`scene_source.wgsl`). An offset of 0
-    /// leaves the parameters unchanged.
-    pub fn with_profile_exposure_offset(mut self, ev: f32) -> Self {
-        if ev != 0.0 && ev.is_finite() {
-            let default_ev = f32::from_bits(self.camera.profile_flags[2]);
-            self.camera.profile_flags[2] = (default_ev + ev).to_bits();
-        }
+    /// Applies a spatial mixed-light white-balance residual grid in
+    /// `scene_source.wgsl` before camera characterization.
+    pub fn with_local_white_balance(
+        mut self,
+        map: Option<&Arc<calibraw_core::pipeline::LocalWhiteBalanceMap>>,
+    ) -> Self {
+        self.local_white_balance = map.cloned();
         self
+    }
+
+    /// Applies a camera look's scene offsets where the camera profile's
+    /// default exposure applies (`scene_source.wgsl`): the exposure adds to
+    /// it, the corner exposure is taken as it is, whatever the edit's lens
+    /// correction does, and the balance scales the camera's red and blue. [`SceneOffsets::NONE`] leaves the parameters
+    /// unchanged.
+    pub fn with_scene_offsets(mut self, offsets: SceneOffsets) -> Self {
+        let SceneOffsets {
+            exposure_ev,
+            corner_ev,
+            balance,
+        } = offsets;
+        if exposure_ev != 0.0 && exposure_ev.is_finite() {
+            let default_ev = f32::from_bits(self.camera.profile_flags[2]);
+            self.camera.profile_flags[2] = (default_ev + exposure_ev).to_bits();
+        }
+        if corner_ev.is_finite() {
+            self.camera.corner_exposure_ev = corner_ev;
+        }
+        self.with_camera_balance(balance)
     }
 
     /// Apply relative gains to demosaiced linear camera RGB, just before
     /// conversion to working RGB. The same columns also carry the user's
     /// sensor gains on LinearRaw rasters. Sensor clipping and noise statistics
     /// continue to use their original white balance.
-    pub fn with_camera_balance(
-        mut self,
-        balance: crate::pipeline::camera_look::CameraBalance,
-    ) -> Self {
+    fn with_camera_balance(mut self, balance: CameraBalance) -> Self {
         if !balance.is_neutral() {
             let [red, blue] = balance.red_blue_ev().map(f32::exp2);
             for row in [
@@ -996,15 +1026,18 @@ impl GpuParams {
     }
 
     /// Applies `look`'s LUT at its amount after tone mapping (look_lut.wgsl)
-    /// and its scene exposure offset, a camera look's, where the profile's
-    /// default exposure applies ([`Self::with_profile_exposure_offset`]).
+    /// and its scene offsets, a camera look's ([`Self::with_scene_offsets`]).
+    /// A lens profile that corrects the photo's vignetting replaces the look's
+    /// corner exposure, so the corners are not brightened twice.
     /// `None`, or an amount of 0 without an offset, leaves the image as
     /// without a LUT.
     pub fn with_look_lut(mut self, look: Option<&ResolvedLook>) -> Self {
         if let Some(look) = look {
-            self = self
-                .with_profile_exposure_offset(look.exposure_ev)
-                .with_camera_balance(look.balance);
+            let mut offsets = look.scene;
+            if self.lens_vignetting == LensVignetting::Profile {
+                offsets.corner_ev = 0.0;
+            }
+            self = self.with_scene_offsets(offsets);
         }
         let look = look.filter(|look| look.amount > 0.0);
         self.look_lut = look.map(|look| Arc::clone(&look.lut));
@@ -1284,10 +1317,12 @@ impl GpuParams {
             .any(|mask| mask.applies(MaskEffect::Adjustment))
     }
 
-    /// Whether the scene effects pass (`apply_scene_effects_node`) changes
-    /// the image: global Saturation, Vibrance, Texture or Clarity, an
-    /// adjustment slot with one of them, or an effect that runs in it (Neon).
-    /// Mirrors what its shader skips; without any it copies its input.
+    /// Whether the scene effects pass (`apply_scene_effects_node`) runs: where
+    /// it changes the image, with global Saturation, Vibrance, Texture or
+    /// Clarity, an adjustment slot with one of them, or an effect that runs in
+    /// it (Neon), which mirrors what its shader skips; and where it copies its
+    /// input for Surface, whose cascade measures the first work texture and
+    /// which changes the image in the second.
     pub(super) fn needs_scene_effects_pass(&self) -> bool {
         let [global_texture, global_clarity, ..] = self.effects.presence;
         let set = |value: f32| value != 0.0;
@@ -1295,6 +1330,9 @@ impl GpuParams {
             || set(self.scene_tone.vibrance)
             || set(global_texture)
             || set(global_clarity)
+            || self
+                .surface_levels()
+                .is_some_and(|levels| levels > 0 || self.needs_local_tone_pass())
             || self.mask_slots().iter().any(|mask| {
                 if mask.runs_in(EffectPass::SceneEffects) {
                     return true;
@@ -1307,6 +1345,39 @@ impl GpuParams {
                         .iter()
                         .any(|value| value.abs() > 1e-7)
             })
+    }
+
+    /// How many levels of Surface's cascade (surface.wgsl) run, `None` without
+    /// the effect: none for Glow alone, and in a reduced preview only those up
+    /// to the widest base. Otherwise odd, so the last level lands in the output
+    /// scratch, which `apply_surface_node` then reads.
+    pub(super) fn surface_levels(&self) -> Option<usize> {
+        let mut slots = self
+            .mask_slots()
+            .iter()
+            .filter(|mask| mask.runs_in(EffectPass::Surface))
+            .peekable();
+        slots.peek()?;
+        if !slots.any(|mask| {
+            [surface::SHINE, surface::PORES, surface::BLOTCHES]
+                .iter()
+                .any(|&lane| mask.lane(lane) != 0.0)
+        }) {
+            return Some(0);
+        }
+        // `resolution_scale` in common.wgsl.
+        let short_edge = self.camera.full_width.min(self.camera.full_height).max(1) as f32;
+        let source_edge = match self.camera.source_short_edge {
+            0 => short_edge,
+            edge => edge as f32,
+        };
+        let scale = (source_edge / 1080.0).clamp(0.55, MAX_RESOLUTION_SCALE as f32) * short_edge
+            / source_edge;
+        let sigma = SURFACE_WIDEST_SIGMA * scale;
+        // The level count whose variance (`detail_level_variance`) is sigma²,
+        // with a margin for the shader's rounding.
+        let levels = 0.5 * (3.0 * sigma * sigma + 1.0).log2() + 1e-3;
+        Some((levels.ceil() as usize | 1).min(DETAIL_PYRAMID_LEVELS))
     }
 
     /// Whether the creative pass (`apply_creative_effects`) changes the image:
@@ -1596,6 +1667,13 @@ impl GpuParams {
         self.mask_slots().iter().any(neon_lights_scene)
     }
 
+    /// Whether a Surface slot changes the broad light.
+    fn needs_broad_light(&self) -> bool {
+        self.mask_slots()
+            .iter()
+            .any(|mask| mask.applies(MaskEffect::Surface) && mask.lane(surface::GLOW) != 0.0)
+    }
+
     /// Whether an effect reads `map`, which the tone stage, or the export tone
     /// prepass, must then build.
     pub(super) fn needs_full_image_map(&self, map: FullImageMap) -> bool {
@@ -1603,6 +1681,7 @@ impl GpuParams {
             FullImageMap::ImageLights => self.needs_image_lights(),
             FullImageMap::Haze => self.needs_haze(),
             FullImageMap::Contours => self.needs_contours(),
+            FullImageMap::BroadLight => self.needs_broad_light(),
         }
     }
 

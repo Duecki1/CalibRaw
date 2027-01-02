@@ -857,13 +857,17 @@ impl Sidebar {
             Some(_) => mask_effects::PhotoTiles::HIDDEN,
         };
         let height = crate::ui::layout::add_row_height(ui.ctx());
-        let row = crate::ui::layout::pinned_panel_row(ui, "develop-add-effect", height, |ui| {
-            let components = match mask_index {
-                None => &app.masks.stack.global_effects,
-                Some(index) => &app.masks.stack.masks[index].effect_components,
-            };
-            mask_effects::add_effect_button(ui, components, photo_tiles)
-        });
+        let Some(row) =
+            crate::ui::layout::pinned_panel_row(ui, "develop-add-effect", height, |ui| {
+                let components = match mask_index {
+                    None => &app.masks.stack.global_effects,
+                    Some(index) => &app.masks.stack.masks[index].effect_components,
+                };
+                mask_effects::add_effect_button(ui, components, photo_tiles)
+            })
+        else {
+            return;
+        };
         if mask_index.is_none() {
             anchors::mark(ui, Anchor::AddEffect, row.response.rect);
         }
@@ -1010,14 +1014,25 @@ impl Sidebar {
     ) -> bool {
         let mut picking = app.develop_ui.area_picker == Some(AreaPicker::WhiteBalance);
         let loading = photo_contents::loading(app);
+        let auto_wb_available = !loading && app.auto_wb_available();
+        let local_white_balance_active = app.develop.local_white_balance.is_some();
         let changes = Self::show_color(
             ui,
             &mut app.develop.exposure,
             raw,
             loading,
             &mut picking,
+            auto_wb_available,
+            local_white_balance_active,
             foldable,
         );
+        if changes.clear_local_white_balance && app.develop.local_white_balance.is_some() {
+            app.install_local_white_balance(None);
+        }
+        if changes.auto_wb {
+            picking = false;
+            app.request_auto_wb();
+        }
         if changes.show_mix {
             // The white balance is picked on the card this leaves.
             picking = false;
@@ -1027,7 +1042,7 @@ impl Sidebar {
         }
         app.develop_ui
             .set_area_picker(AreaPicker::WhiteBalance, picking);
-        changes.exposure
+        changes.exposure || (changes.clear_local_white_balance && local_white_balance_active)
     }
 
     /// Whether a photo is open or opening and there is a LUT to show or a

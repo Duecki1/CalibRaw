@@ -1,6 +1,56 @@
 use super::super::*;
 use crate::i18n::{tr, tr_fmt};
 
+/// Copies `source_paths` into `folder` until `steps` are cancelled, as
+/// [`LibraryState::start_raw_import`] says.
+fn run_raw_import(
+    source_paths: Vec<PathBuf>,
+    root_folder: &Path,
+    folder: &Path,
+    steps: &JobSteps,
+) -> RawImportResult {
+    let mut result = RawImportResult::default();
+    if let Err(error) = canonical_library_directory(root_folder, folder, true) {
+        result.failures.push(error);
+        return result;
+    }
+
+    let (companions, source_paths): (Vec<_>, Vec<_>) = source_paths
+        .into_iter()
+        .partition(|path| crate::sidecar::is_raw_companion_name(path) && path.is_file());
+    let mut companions = PickedCompanions::new(companions);
+    let mut seen_sources = HashSet::new();
+    let mut undone = source_paths.len();
+
+    for source in steps.each(source_paths) {
+        let source_key = fs::canonicalize(&source).unwrap_or_else(|_| source.clone());
+        if !seen_sources.insert(source_key) {
+            result.ignored += 1;
+        } else if source.is_dir() {
+            match import_folder_into_library(&source, folder, steps) {
+                Ok(destination) => result.imported_folders.push(destination),
+                Err(_) if steps.cancelled() => continue,
+                Err(error) => result.failures.push(error),
+            }
+        } else if !source.is_file() || !is_supported_image_path(&source) {
+            result.ignored += 1;
+        } else {
+            match import_raw_into_folder(&source, folder, &mut companions, steps) {
+                Ok(RawImportOutcome::Imported(destination)) => result.imported.push(destination),
+                Ok(RawImportOutcome::AlreadyPresent) => result.already_present += 1,
+                Err(_) if steps.cancelled() => continue,
+                Err(error) => result.failures.push(error),
+            }
+        }
+        undone -= 1;
+    }
+    result.cancelled = undone > 0;
+    if !result.cancelled {
+        result.without_photo = companions.without_photo();
+    }
+    result
+}
+
 impl LibraryState {
     pub(crate) fn folder(&self) -> Option<&Path> {
         self.folder.as_deref()
@@ -37,26 +87,26 @@ impl LibraryState {
             | LibraryFolderOperation::Move { root, .. }
             | LibraryFolderOperation::Delete { root, .. } => root.clone(),
         };
-        let (sender, receiver) = mpsc::channel();
-        self.folder_operation_receiver = Some(receiver);
-        self.status = status;
-        let repaint = context.clone();
-        let spawn = std::thread::Builder::new()
-            .name("calibraw-library-folder-operation".to_owned())
-            .spawn(move || {
-                let result = run_folder_operation(operation);
-                let _ = sender.send(LibraryFolderOperationCompletion {
-                    root: operation_root,
-                    result,
-                });
-                repaint.request_repaint();
-            });
-        if let Err(error) = spawn {
-            self.folder_operation_receiver = None;
-            self.report(tr_fmt(
+        let action = FileAction::start(
+            context,
+            "calibraw-library-folder-operation",
+            folder_operation_title(&operation),
+            status.clone(),
+            1,
+            move |steps| LibraryFolderOperationCompletion {
+                root: operation_root,
+                result: run_folder_operation(operation, steps),
+            },
+        );
+        match action {
+            Ok(action) => {
+                self.folder_operation = Some(action);
+                self.status = status;
+            }
+            Err(error) => self.report(tr_fmt(
                 "Could not start folder operation: {error}",
                 &[("error", &error)],
-            ));
+            )),
         }
     }
 
@@ -254,80 +304,27 @@ impl LibraryState {
         status: String,
         context: &egui::Context,
     ) {
-        let (sender, receiver) = mpsc::channel();
-        self.raw_import_receiver = Some(receiver);
-        self.status = status;
-        let repaint = context.clone();
-        let spawn = std::thread::Builder::new()
-            .name("calibraw-library-drop-import".to_owned())
-            .spawn(move || {
-                let mut imported = Vec::new();
-                let mut imported_folders = Vec::new();
-                let mut already_present = 0usize;
-                let mut ignored = 0usize;
-                let mut failures = Vec::new();
-                let mut seen_sources = HashSet::new();
-
-                if let Err(error) = canonical_library_directory(&root_folder, &folder, true) {
-                    let _ = sender.send(RawImportResult {
-                        imported,
-                        imported_folders,
-                        already_present,
-                        ignored,
-                        without_photo: 0,
-                        failures: vec![error],
-                    });
-                    repaint.request_repaint();
-                    return;
-                }
-
-                let (companions, source_paths): (Vec<_>, Vec<_>) =
-                    source_paths.into_iter().partition(|path| {
-                        crate::sidecar::is_raw_companion_name(path) && path.is_file()
-                    });
-                let mut companions = PickedCompanions::new(companions);
-
-                for source in source_paths {
-                    let source_key = fs::canonicalize(&source).unwrap_or_else(|_| source.clone());
-                    if !seen_sources.insert(source_key) {
-                        ignored += 1;
-                        continue;
-                    }
-                    if source.is_dir() {
-                        match import_folder_into_library(&source, &folder) {
-                            Ok(destination) => imported_folders.push(destination),
-                            Err(error) => failures.push(error),
-                        }
-                        continue;
-                    }
-                    if !source.is_file() || !is_supported_image_path(&source) {
-                        ignored += 1;
-                        continue;
-                    }
-
-                    match import_raw_into_folder(&source, &folder, &mut companions) {
-                        Ok(RawImportOutcome::Imported(destination)) => imported.push(destination),
-                        Ok(RawImportOutcome::AlreadyPresent) => already_present += 1,
-                        Err(error) => failures.push(error),
-                    }
-                }
-
-                let _ = sender.send(RawImportResult {
-                    imported,
-                    imported_folders,
-                    already_present,
-                    ignored,
-                    without_photo: companions.without_photo(),
-                    failures,
-                });
-                repaint.request_repaint();
-            });
-        if let Err(error) = spawn {
-            self.raw_import_receiver = None;
-            self.report(tr_fmt(
+        let items = source_paths
+            .iter()
+            .filter(|path| !crate::sidecar::is_raw_companion_name(path))
+            .count();
+        let action = FileAction::start(
+            context,
+            "calibraw-library-drop-import",
+            tr("Importing photos"),
+            status.clone(),
+            items,
+            move |steps| run_raw_import(source_paths, &root_folder, &folder, steps),
+        );
+        match action {
+            Ok(action) => {
+                self.raw_import = Some(action);
+                self.status = status;
+            }
+            Err(error) => self.report(tr_fmt(
                 "Could not start RAW import: {error}",
                 &[("error", &error)],
-            ));
+            )),
         }
     }
 
@@ -360,24 +357,50 @@ impl LibraryState {
             self.folder_clipboard = None;
             self.folder_name_dialog = None;
             self.folder_delete_confirmation = None;
+            self.folder_move_confirmation = None;
         }
         self.root_folder = Some(root.clone());
         self.location = Some(folder.display().to_string());
         self.folder = Some(folder.clone());
         self.folder_tree = Some(LibraryFolderNode::empty(root.clone()));
         self.expanded_folders.clear();
-        let mut ancestor = Some(folder.as_path());
-        while let Some(path) = ancestor.filter(|path| path.starts_with(&root)) {
+        self.expand_to(&root, &folder);
+        if folder_changed {
+            self.reset_folder_contents();
+        }
+        self.refresh(context);
+    }
+
+    /// Expands `folder` and the folders of the tree of `root` it is in.
+    fn expand_to(&mut self, root: &Path, folder: &Path) {
+        let mut ancestor = Some(folder);
+        while let Some(path) = ancestor.filter(|path| path.starts_with(root)) {
             self.expanded_folders.insert(path.to_path_buf());
             if path == root {
                 break;
             }
             ancestor = path.parent();
         }
-        if folder_changed {
-            self.reset_folder_contents();
+    }
+
+    /// Shows `folder` in the tree open now where it has it, and opens the tree
+    /// of `root` otherwise. Returns whether another folder is now shown.
+    pub(crate) fn show_folder_below(
+        &mut self,
+        root: PathBuf,
+        folder: PathBuf,
+        context: &egui::Context,
+    ) -> bool {
+        match self.root_folder.clone() {
+            Some(open) if folder.starts_with(&open) => {
+                self.expand_to(&open, &folder);
+                self.select_folder(folder, context)
+            }
+            _ => {
+                self.open_folder_at(root, folder, context);
+                true
+            }
         }
-        self.refresh(context);
     }
 
     pub(crate) fn select_folder(&mut self, folder: PathBuf, context: &egui::Context) -> bool {

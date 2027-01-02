@@ -106,6 +106,8 @@ pub(crate) enum EffectHandleEdit {
     Feather(f32),
     /// A Text block's font size or an Image's size.
     Size(f32),
+    /// Where a Text block's lines wrap, in font sizes; 0 ends the wrapping.
+    Width(f32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -270,7 +272,7 @@ fn apply_edit(
     use effect_params::{
         graphic, image, light_shafts, radial_blur, relight, text, tilt_shift, vignette,
     };
-    use EffectHandleEdit::{Angle, Depth, Feather, FocusWidth, Position, Select, Size};
+    use EffectHandleEdit::{Angle, Depth, Feather, FocusWidth, Position, Select, Size, Width};
     let place =
         |slot: &mut [f32; 2], specs: [effect_params::FloatParamSpec; 2], position: [f32; 2]| {
             *slot = [specs[0].clamp(position[0]), specs[1].clamp(position[1])];
@@ -336,6 +338,11 @@ fn apply_edit(
         (MaskEffect::Text, Size(size)) => {
             if let Some(block) = settings.text.blocks.get_mut(instance) {
                 block.size = text::SIZE.clamp(size);
+            }
+        }
+        (MaskEffect::Text, Width(width)) => {
+            if let Some(block) = settings.text.blocks.get_mut(instance) {
+                block.width = text::WIDTH.clamp(width);
             }
         }
         (MaskEffect::Text, Angle(angle)) => {

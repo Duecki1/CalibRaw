@@ -260,12 +260,13 @@ impl CalibRawApp {
         self.egui_ctx.request_repaint();
     }
 
-    pub(crate) fn set_hdd_mode(&mut self, enabled: bool) {
-        if self.preferences.hdd_mode == enabled {
-            return;
-        }
-        self.preferences.hdd_mode = enabled;
-        calibraw_core::serialized_reads::set_enabled(enabled);
+    pub(crate) fn set_automatic_hdd_mode(&mut self, automatic: bool) {
+        self.library.set_automatic_hdd_mode(automatic);
+        self.persist_performance_settings();
+    }
+
+    pub(crate) fn set_manual_hdd_mode(&mut self, enabled: bool) {
+        self.library.set_manual_hdd_mode(enabled);
         self.persist_performance_settings();
     }
 
@@ -565,6 +566,11 @@ impl CalibRawApp {
         }
     }
 
+    /// Shows the library's active photo in Quick preview.
+    pub(crate) fn open_quick_preview(&mut self) {
+        self.library.open_quick_preview(&self.egui_ctx);
+    }
+
     pub(crate) fn set_library_sort_order(
         &mut self,
         sort_order: crate::ui::library::LibrarySortOrder,
@@ -697,6 +703,14 @@ impl CalibRawApp {
         }
     }
 
+    /// Shows the pinned `folder`, in the tree open now where it has it and in
+    /// that of `root` otherwise.
+    pub(crate) fn show_pinned_library_folder(&mut self, root: PathBuf, folder: PathBuf) {
+        if self.library.show_folder_below(root, folder, &self.egui_ctx) {
+            self.persist_performance_settings();
+        }
+    }
+
     pub(crate) fn set_mask_list_placement(
         &mut self,
         placement: crate::performance_settings::MaskListPlacement,
@@ -773,6 +787,7 @@ impl CalibRawApp {
             library_square_thumbnails: self.library.view().square_thumbnails,
             always_show_thumbnail_details: self.preferences.always_show_thumbnail_details,
             library_include_subfolders: self.library.view().include_subfolders,
+            library_focus_crops: self.library.view().focus_crops,
             library_sort_order: self.library.sort_order(),
             library_stack_raw_companions: self.library.stacks_raw_companions(),
             preview_quality: self.preview.quality,
@@ -848,7 +863,8 @@ impl CalibRawApp {
             onnx_runtime_mode: self.ai.runtime_mode,
             graphics_backend: self.preferences.graphics_backend,
             discord_rich_presence: self.preferences.discord_rich_presence,
-            hdd_mode: self.preferences.hdd_mode,
+            hdd_mode_automatic: self.library.hdd_mode().automatic,
+            hdd_mode: self.library.hdd_mode().manual,
             xmp_review_sync: self.preferences.xmp_review.sync,
             xmp_sidecar_name: self.preferences.xmp_review.sidecar_name,
             xmp_label_names: self.preferences.xmp_review.label_names.clone(),
@@ -882,6 +898,7 @@ impl CalibRawApp {
                 .root_folder()
                 .map(|folder| folder.to_path_buf()),
             last_library_selected_folder: self.library.folder().map(|folder| folder.to_path_buf()),
+            pinned_library_folders: self.library.pinned_folders().to_vec(),
             library_folder_sidebar_open: self.library.folder_sidebar_open(),
             develop_filmstrip_open: self.develop_ui.filmstrip_open,
             develop_side_panel_open: self.develop_ui.side_panel_open,

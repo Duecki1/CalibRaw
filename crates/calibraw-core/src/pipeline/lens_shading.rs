@@ -20,6 +20,19 @@ use std::sync::Arc;
 pub struct LensShadingMap {
     /// Row-major from the top-left node.
     gains: Arc<[[f32; 4]]>,
+    vignetting: LensVignetting,
+}
+
+/// What the edit's lens correction did to a photo's vignetting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LensVignetting {
+    /// Nothing: the photo has at most the shading it was decoded with.
+    #[default]
+    Uncorrected,
+    /// The user's own stops, which add to what a camera look gives the corners.
+    Manual,
+    /// A lens profile corrects all of it, in place of a camera look.
+    Profile,
 }
 
 impl LensShadingMap {
@@ -40,14 +53,18 @@ impl LensShadingMap {
             .iter()
             .flatten()
             .all(|value| value.is_finite() && *value >= 0.0)
-            .then_some(Self { gains })
+            .then_some(Self {
+                gains,
+                vignetting: LensVignetting::Uncorrected,
+            })
     }
 
-    /// This correction applied after `earlier`, the shading the photo already
-    /// carries (a DNG's own GainMap): their gains multiply node by node.
-    pub fn after(self, earlier: Option<&Self>) -> Self {
+    /// This lens correction, made as `vignetting` says, applied after
+    /// `earlier`, the shading the photo already carries (a DNG's own GainMap):
+    /// their gains multiply node by node.
+    pub fn after(self, earlier: Option<&Self>, vignetting: LensVignetting) -> Self {
         let Some(earlier) = earlier else {
-            return self;
+            return Self { vignetting, ..self };
         };
         let gains = self
             .gains
@@ -57,11 +74,40 @@ impl LensShadingMap {
                 std::array::from_fn(|channel| later[channel] * earlier[channel])
             })
             .collect();
-        Self { gains }
+        Self { gains, vignetting }
+    }
+
+    /// The lens correction that is part of the gains.
+    pub fn vignetting(&self) -> LensVignetting {
+        self.vignetting
     }
 
     /// The node gains, row-major from the top-left node.
     pub fn gains(&self) -> &[[f32; 4]] {
         &self.gains
+    }
+
+    /// Bilinearly interpolated RGB shading gains `[R, 0.5*(G1 + G2), B]` at
+    /// normalized image position `(u, v) in [0, 1]`, matching
+    /// `highlights.wgsl::lens_shading_gains`.
+    pub fn sample_rgb(&self, u: f32, v: f32) -> [f32; 3] {
+        let edge = Self::EDGE as usize;
+        let last = (edge - 1) as f32;
+        let gx = u.clamp(0.0, 1.0) * last;
+        let gy = v.clamp(0.0, 1.0) * last;
+        let x0 = (gx.floor() as usize).min(edge - 2);
+        let y0 = (gy.floor() as usize).min(edge - 2);
+        let fx = (gx - x0 as f32).clamp(0.0, 1.0);
+        let fy = (gy - y0 as f32).clamp(0.0, 1.0);
+        let a = self.gains[y0 * edge + x0];
+        let b = self.gains[y0 * edge + x0 + 1];
+        let c = self.gains[(y0 + 1) * edge + x0];
+        let d = self.gains[(y0 + 1) * edge + x0 + 1];
+        let mix = |i: usize| {
+            let top = a[i] * (1.0 - fx) + b[i] * fx;
+            let bot = c[i] * (1.0 - fx) + d[i] * fx;
+            top * (1.0 - fy) + bot * fy
+        };
+        [mix(0), 0.5 * (mix(1) + mix(3)), mix(2)]
     }
 }

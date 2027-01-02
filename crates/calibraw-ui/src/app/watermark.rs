@@ -292,7 +292,7 @@ impl WatermarkState {
             Some(raw) => CaptureDetail::fill(&self.text.text, raw),
             None => self.text.text.clone(),
         };
-        let layout = text_layout(&text, &self.text.font, WatermarkContent::TEXT_ALIGN);
+        let layout = text_layout(&text, &self.text.font, WatermarkContent::TEXT_ALIGN, 0.0);
         let em_size = layout.size_em();
         if em_size.iter().any(|edge| *edge <= 0.0) {
             self.text_preview = None;

@@ -288,6 +288,7 @@ pub fn reset_desktop_adjustments(
     let ReplacedSidecar {
         metadata,
         snapshots,
+        ..
     } = load_replaced_sidecar(photo).map_err(|error| error.to_string())?;
     let review = metadata.review;
     let editing_time_ms = editing_time_override_ms.unwrap_or(metadata.editing_time_ms);

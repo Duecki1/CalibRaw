@@ -2,30 +2,35 @@ use super::*;
 use crate::i18n::tr;
 
 mod grid_anchor;
+mod hdd_mode;
 mod reviews;
 mod scan;
 mod selection;
 
 pub(super) use grid_anchor::{GridAnchor, GridPass};
+pub(crate) use hdd_mode::HddMode;
 pub(crate) use reviews::ReviewSave;
 pub(super) use reviews::ReviewWriter;
 pub(super) use selection::LibrarySelection;
 
 /// Library settings restored from the persisted performance settings.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct LibraryPreferences {
     /// The manual worker limit, used while `automatic_thumbnail_workers` is off.
     pub(crate) thumbnail_workers: usize,
     pub(crate) automatic_thumbnail_workers: bool,
+    /// Folder storage only.
+    pub(crate) hdd_mode: HddMode,
     pub(crate) view: LibraryView,
     pub(crate) sort_order: LibrarySortOrder,
     pub(crate) stack_raw_companions: bool,
+    pub(crate) pinned_folders: Vec<crate::performance_settings::PinnedFolder>,
 }
 
 impl LibraryPreferences {
     /// Clamps the manual worker limit and applies the active worker count to
     /// the shared rendered-thumbnail limit.
-    fn thumbnail_workers(self) -> usize {
+    fn thumbnail_workers(&self) -> usize {
         let thumbnail_workers = self
             .thumbnail_workers
             .clamp(1, maximum_thumbnail_worker_count());
@@ -58,6 +63,7 @@ impl LibraryState {
         preferences: LibraryPreferences,
         folder_sidebar_open: bool,
     ) -> Self {
+        preferences.hdd_mode.apply();
         Self::with_preferences(
             preferences,
             None,
@@ -149,14 +155,16 @@ impl LibraryState {
         platform: Arc<dyn Platform>,
         media: MediaLibraryState,
     ) -> Self {
+        let thumbnail_workers = preferences.thumbnail_workers();
         let LibraryPreferences {
             view,
             sort_order,
             stack_raw_companions,
             automatic_thumbnail_workers,
+            hdd_mode,
+            pinned_folders,
             ..
         } = preferences;
-        let thumbnail_workers = preferences.thumbnail_workers();
         Self {
             location,
             folder: None,
@@ -164,6 +172,7 @@ impl LibraryState {
             folder_tree: None,
             expanded_folders: HashSet::new(),
             folder_sidebar_open,
+            pinned: PinnedFolders::new(pinned_folders),
             platform,
             media,
             entries: Vec::new(),
@@ -175,6 +184,7 @@ impl LibraryState {
             decode_gate: Arc::new(RwLock::new(())),
             thumbnail_progress: ThumbnailBackgroundProgress::default(),
             developed: DevelopedRenders::default(),
+            focus: LibraryFocus::default(),
             saved_edits_gpu: None,
             scanning: false,
             catalog_ready: false,
@@ -183,6 +193,7 @@ impl LibraryState {
             usage_clock: 0,
             thumbnail_workers,
             automatic_thumbnail_workers,
+            hdd_mode,
             sort_order,
             view,
             search_query: String::new(),
@@ -195,21 +206,24 @@ impl LibraryState {
             image_clipboard: None,
             adjustment_clipboard: None,
             chosen_copy_selection: None,
-            asset_transfer_receiver: None,
+            asset_transfer: None,
             merge: None,
             merge_dialog: None,
-            merge_choices: merge::MergeChoices::default(),
-            raw_import_receiver: None,
-            folder_operation_receiver: None,
+            merge_choices: HashMap::new(),
+            raw_import: None,
+            folder_operation: None,
             folder_clipboard: None,
             folder_name_dialog: None,
             folder_delete_confirmation: None,
+            folder_move_confirmation: None,
             delete_confirmation: None,
             permanent_delete_confirmation: None,
             raw_name_dialog: None,
+            select_by_list: None,
             export_dialog: None,
             adjustment_copy_dialog: None,
             adjustment_paste_dialog: None,
+            batch_edit_dialog: None,
             ai_mask_refresh_prompt: None,
         }
     }
@@ -261,44 +275,61 @@ impl LibraryState {
         });
     }
 
-    /// Whether a dialog asks which adjustments to copy, or how to paste them.
+    /// Opens the dialog that chooses what to change on `assets`, with the
+    /// choices in `edit`.
+    pub(crate) fn open_batch_edit_dialog(
+        &mut self,
+        assets: Vec<LibraryAsset>,
+        edit: crate::sidecar::BatchEdit,
+    ) {
+        self.batch_edit_dialog = Some(LibraryBatchEditDialog {
+            assets,
+            edit,
+            rename: None,
+        });
+    }
+
+    /// Whether a dialog asks which adjustments to copy, how to paste them, or
+    /// what to change on the selected photos.
     pub(crate) fn asks_about_adjustments(&self) -> bool {
-        self.adjustment_copy_dialog.is_some() || self.adjustment_paste_dialog.is_some()
+        self.adjustment_copy_dialog.is_some()
+            || self.adjustment_paste_dialog.is_some()
+            || self.batch_edit_dialog.is_some()
     }
 
-    pub(crate) fn asset_transfer_in_progress(&self) -> bool {
-        self.asset_transfer_receiver.is_some()
-    }
-
-    pub(crate) fn dismiss_adjustment_dialog(&mut self) -> bool {
+    /// Closes the dialog Android's Back closes before it leaves the
+    /// selection.
+    pub(crate) fn dismiss_selection_dialog(&mut self) -> bool {
         self.adjustment_copy_dialog.take().is_some()
             || self.adjustment_paste_dialog.take().is_some()
+            || self.select_by_list.take().is_some()
+            || self.batch_edit_dialog.take().is_some()
+            || self
+                .merge_dialog
+                .take_if(|dialog| !dialog.awaits_consent())
+                .is_some()
     }
 
     pub(crate) fn transient_dialog_open(&self) -> bool {
         let common = self.delete_confirmation.is_some()
             || self.permanent_delete_confirmation.is_some()
             || self.raw_name_dialog.is_some()
+            || self.select_by_list.is_some()
             || self.export_dialog.is_some()
-            || self.adjustment_copy_dialog.is_some()
-            || self.adjustment_paste_dialog.is_some()
+            || self.asks_about_adjustments()
             || self.ai_mask_refresh_prompt.is_some()
             || self.merge_dialog.is_some();
         common
             || self.folder_name_dialog.is_some()
             || self.folder_delete_confirmation.is_some()
+            || self.folder_move_confirmation.is_some()
             || self.media.folder_name_dialog.is_some()
             || self.media.link_dialog
             || self.media.unlink_dialog.is_some()
     }
 
     pub(crate) fn local_mutation_in_progress(&self) -> bool {
-        if self.asset_transfer_in_progress() {
-            return true;
-        }
-        self.raw_import_receiver.is_some()
-            || self.folder_operation_receiver.is_some()
-            || self.merge.is_some()
+        self.file_action_running() || self.merge.is_some()
     }
 
     pub(crate) fn search_query_mut(&mut self) -> &mut String {
@@ -321,7 +352,9 @@ impl LibraryState {
             .enumerate()
             .filter_map(|(index, entry)| {
                 (library_filename_matches(&entry.asset.display_name, &terms)
-                    && self.photo_filter.matches(&entry.asset.metadata)
+                    && self
+                        .photo_filter
+                        .matches(&entry.asset.metadata, entry.focus.verdict())
                     && !self.hides_raw_companion(&entry.asset.id))
                 .then_some(index)
             })
@@ -416,6 +449,37 @@ impl LibraryState {
         self.stack_raw_companions && self.raw_companions.is_companion(asset)
     }
 
+    /// The JPEGs hidden behind the RAWs among `assets`.
+    pub(super) fn hidden_companions_of(&self, assets: &[LibraryAsset]) -> Vec<LibraryAsset> {
+        let photos: HashSet<_> = assets.iter().map(pair_key).collect();
+        self.entries
+            .iter()
+            .map(|entry| &entry.asset)
+            .filter(|asset| {
+                self.hides_raw_companion(&asset.id) && photos.contains(&pair_key(asset))
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// The names ([`pair_key`]) of the photos other than `files`, each with the
+    /// file name of one that has it.
+    pub(super) fn names_of_others(
+        &self,
+        files: &[LibraryAsset],
+    ) -> HashMap<(String, String), String> {
+        let files: HashSet<_> = files
+            .iter()
+            .map(|asset| LibraryAssetId::from(&asset.locator.with_copy(None)))
+            .collect();
+        self.entries
+            .iter()
+            .map(|entry| &entry.asset)
+            .filter(|asset| !files.contains(&LibraryAssetId::from(&asset.locator.with_copy(None))))
+            .map(|asset| (pair_key(asset), asset.locator.file_name().into_owned()))
+            .collect()
+    }
+
     /// Rendered formats stacked under the RAW `asset`, for its hover details.
     pub(super) fn stacked_formats(
         &self,
@@ -456,12 +520,14 @@ impl LibraryState {
         self.saved_edits_gpu.as_ref()
     }
 
-    /// The previews loading, or after them the saved edits rendering.
+    /// The previews loading, or after them the saved edits rendering, or
+    /// after those the photos being read for their focus.
     pub(crate) fn thumbnail_background_progress(&self) -> Option<ThumbnailProgress> {
         let paused = self.decoding_paused.load(Ordering::Acquire);
         self.thumbnail_progress
             .snapshot(paused)
             .or_else(|| self.developed_render_progress(paused))
+            .or_else(|| self.focus_progress(paused))
     }
 
     pub(crate) fn view(&self) -> LibraryView {
@@ -500,6 +566,7 @@ impl LibraryState {
         self.entries.clear();
         self.entry_indices.clear();
         self.reset_selection();
+        self.close_quick_preview();
         self.catalog_ready = false;
     }
 
@@ -629,6 +696,7 @@ impl LibraryState {
         self.decoding_paused.store(true, Ordering::Release);
         // Its photo renders again when the library is shown.
         self.developed.cancel();
+        self.pause_focus_work();
         if self.platform.caps().constrained_memory() {
             self.evict_textures_to_limit(ANDROID_DEVELOP_TEXTURE_CACHE_LIMIT);
         }
@@ -659,6 +727,7 @@ impl LibraryState {
             entry.edits = ThumbnailEdits::Unedited;
             entry.last_used = 0;
         }
+        self.forget_focus();
     }
 
     pub(super) fn resume_thumbnail_decoding(&self) {

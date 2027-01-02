@@ -189,17 +189,11 @@ pub(super) fn temperature_tint_uv(kelvin: f64, tint: f64) -> [f64; 2] {
     ]
 }
 
-/// Temperature (K) and tint of a CIE 1960 uv white, the exact inverse of
-/// [`temperature_tint_uv`].
-///
-/// Within each interval of the table, the white lies on the isotherm through
-/// the locus point at weight w when the offset from that point is parallel
-/// to the interpolated direction. Both are linear in w, so their cross
-/// product is a quadratic in w. Of the solutions inside an interval, the one
-/// nearest the locus is the white's own isotherm; whites beyond either end
-/// of the table use the extended first or last interval. Robertson's method
-/// ([`xyz_to_cct`]) only approximates this inverse.
-pub(super) fn uv_temperature_tint(uv: [f64; 2]) -> Option<(f64, f64)> {
+/// Reciprocal temperature (mired) and tint of a CIE 1960 uv white, the exact
+/// inverse of [`temperature_tint_uv`]. Allows `mired <= 0` (bluer than
+/// infinite Kelvin) so callers interpolating in mired can clamp to the hot
+/// illuminant endpoint without creating a hole in `[0, 1]`.
+pub(super) fn uv_mired_tint(uv: [f64; 2]) -> Option<(f64, f64)> {
     const WEIGHT_TOLERANCE: f64 = 1e-9;
     let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];
     let last = ROBERTSON_ISOTHERMS.len() - 2;
@@ -243,12 +237,27 @@ pub(super) fn uv_temperature_tint(uv: [f64; 2]) -> Option<(f64, f64)> {
                 / length;
             let mired = low_mired + weight * (high_mired - low_mired);
             let tint = -distance * TINT_PER_UV;
-            if mired > 0.0 && best.is_none_or(|(_, best_tint)| tint.abs() < best_tint.abs()) {
-                best = Some((1.0e6 / mired, tint));
+            if best.is_none_or(|(_, best_tint)| tint.abs() < best_tint.abs()) {
+                best = Some((mired, tint));
             }
         }
     }
-    best.filter(|(kelvin, tint)| kelvin.is_finite() && tint.is_finite())
+    best.filter(|(mired, tint)| mired.is_finite() && tint.is_finite())
+}
+
+/// Temperature (K) and tint of a CIE 1960 uv white, the exact inverse of
+/// [`temperature_tint_uv`].
+///
+/// Within each interval of the table, the white lies on the isotherm through
+/// the locus point at weight w when the offset from that point is parallel
+/// to the interpolated direction. Both are linear in w, so their cross
+/// product is a quadratic in w. Of the solutions inside an interval, the one
+/// nearest the locus is the white's own isotherm; whites beyond either end
+/// of the table use the extended first or last interval. Robertson's method
+/// ([`xyz_to_cct`]) only approximates this inverse.
+pub(super) fn uv_temperature_tint(uv: [f64; 2]) -> Option<(f64, f64)> {
+    let (mired, tint) = uv_mired_tint(uv)?;
+    (mired > 0.0).then_some((1.0e6 / mired, tint))
 }
 
 /// Real roots of `a x^2 + b x + c`, computed without cancellation.

@@ -7,6 +7,7 @@ use crate::sidecar::{
     VirtualCopy,
 };
 use calibraw_core::display_metadata_cache::{FileStamp, XmpSidecarStamps};
+use calibraw_core::focus_cache::FocusCrop;
 use calibraw_core::luts::{DiskLutFolder, LutFolderSource};
 use calibraw_core::pipeline::RawDisplayMetadata;
 use std::fs::File;
@@ -16,6 +17,15 @@ use std::time::Duration;
 /// How long a touch is held to become a long press where the platform has
 /// no setting of its own: Android's default Touch & hold delay.
 pub(super) const DEFAULT_LONG_PRESS: Duration = Duration::from_millis(400);
+
+/// What the on-screen keyboard shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SoftKeyboard {
+    #[default]
+    Hidden,
+    Text,
+    Number,
+}
 
 /// How Edit In reaches other editors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -400,9 +410,10 @@ pub(crate) trait Platform: Send + Sync {
     fn keyboard_inset_points(&self, _pixels_per_point: f32) -> f32 {
         0.0
     }
-    /// Shows the on-screen keyboard's number layout instead of its text
-    /// layout while `numeric`.
-    fn set_numeric_keyboard(&self, _numeric: bool) -> Result<(), String> {
+    /// Shows the on-screen keyboard with a layout, or hides it, where the
+    /// window backend leaves that to the app (Android). Asking for the layout
+    /// on screen brings back a keyboard the user closed.
+    fn set_soft_keyboard(&self, _keyboard: SoftKeyboard) -> Result<(), String> {
         Ok(())
     }
     fn set_light_system_bars(&self, _light: bool) -> Result<(), String> {
@@ -553,6 +564,9 @@ pub(crate) trait Platform: Send + Sync {
     fn take_import_progress(&self) -> Option<ImportProgress> {
         None
     }
+    /// Ends the running multi-photo imports, whose results follow as they do
+    /// for a finished one. Only sets a flag.
+    fn cancel_photo_imports(&self) {}
     fn take_camera_profile_folder_result(&self) -> Option<CameraProfileFolderResult> {
         None
     }
@@ -766,7 +780,7 @@ pub(crate) trait Platform: Send + Sync {
     fn create_library_folder(&self, _parent_path: &str, _name: &str) -> Result<String, String> {
         Err(unavailable("the media library"))
     }
-    /// Copies a library photo to a readable local file.
+    /// Copies a library photo to a readable local file, which the caller deletes.
     fn materialize_library_document(
         &self,
         _raw_uri: &str,
@@ -1121,6 +1135,27 @@ pub(crate) trait Platform: Send + Sync {
         _destination_uri: &str,
     ) -> Result<(), String> {
         Err(unavailable("media-library thumbnails"))
+    }
+    /// The focus crop stored for this version of a media-library photo, by its
+    /// size and modification time; `None` when there is none, as where the
+    /// platform stores none.
+    fn load_focus_crop(
+        &self,
+        _uri: &str,
+        _bytes: u64,
+        _modified_seconds: u64,
+    ) -> Result<Option<FocusCrop>, String> {
+        Ok(None)
+    }
+    /// Stores a photo's focus crop in the library thumbnail cache.
+    fn save_focus_crop(
+        &self,
+        _uri: &str,
+        _bytes: u64,
+        _modified_seconds: u64,
+        _crop: &FocusCrop,
+    ) -> Result<(), String> {
+        Ok(())
     }
     /// Clears the app's library thumbnail cache.
     fn clear_thumbnail_cache(&self) -> Result<(), String> {

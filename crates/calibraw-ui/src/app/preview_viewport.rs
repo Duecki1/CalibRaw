@@ -54,7 +54,13 @@ impl CalibRawApp {
         let exposed = unobscured.unwrap_or_else(|| ui.available_rect_before_wrap());
         crate::ui::preview::remember_exposed_canvas(ui.ctx(), exposed);
         if !self.full_screen() {
-            crate::ui::sidebar::Sidebar::show_histogram_overlay(ui.ctx(), self, exposed);
+            use crate::ui::sidebar::Sidebar;
+            let area = if unobscured.is_none() {
+                Sidebar::docked_photo_area(ui.ctx(), exposed)
+            } else {
+                exposed.shrink(8.0)
+            };
+            Sidebar::show_histogram_overlay(ui.ctx(), self, area);
         }
         let photo = photo.or(unobscured.map(PhotoArea::clear));
         let compare = self
@@ -121,7 +127,8 @@ impl CalibRawApp {
         }
         let [clipping_base, clipping_detail] = self.preview_clipping_textures(frame);
         let full_resolution = self
-            .full_resolution_texture()
+            .full_resolution_picture()
+            .map(egui::TextureHandle::id)
             .filter(|_| clipping_base.is_none());
         // While a control is dragged the reduced preview is shown in the
         // fitted one's place; the layout keeps the fitted size.
@@ -216,6 +223,12 @@ impl CalibRawApp {
 
         let detail = PreviewDetailImage::of(self, clipping_detail);
         Preview::paint_preview_image(ui, &viewport, texture_id, detail.as_ref());
+        for layer in self.advance_original_fade(ui.ctx()) {
+            Preview::paint_fade_layer(ui, &viewport, layer);
+        }
+        if let Some(marks) = self.focus_marks() {
+            Preview::paint_focus_marks(ui, &viewport, marks);
+        }
         let Some(compare) = compare else {
             Preview::show_preview_tools(ui, self, frame, &viewport);
             viewport.reveal(ui, self.preview_backdrop_color());

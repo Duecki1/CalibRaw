@@ -44,9 +44,12 @@ pub const PRESET_SUFFIX: &str = ".calibraw-preset";
 /// of both share; schemas 13 and 15 changed sidecars alone.
 /// Schema 16 adds the scale of Depth Range masks
 /// (`migrations::depth_range_scale`).
+/// Schema 19 adds the parametric curve, Text's width, Image's crop and their
+/// blend modes; schemas 17 and 18 changed sidecars alone.
+/// Schema 20 adds the Surface effect.
 /// Presets use the oldest schema that holds them
 /// (`migrations::older_readers`).
-pub const PRESET_SCHEMA_VERSION: u32 = 16;
+pub const PRESET_SCHEMA_VERSION: u32 = 20;
 pub const DEFAULT_PRESET_GROUP: &str = "User Presets";
 pub const MAX_PRESET_NAME_CHARS: usize = 64;
 /// Largest preset read or written, including any embedded overlay images.
@@ -272,13 +275,13 @@ impl Preset {
         Some(preset)
     }
 
-    // A quick preview shows the part of a preset that renders without reloading
+    // A hover preview shows the part of a preset that renders without reloading
     // the photo or running AI models: the adjustment groups, plus masks and
     // effects placed by hand. Camera profile, lens correction, geometry, RAW
     // processing, AI denoise, AI masks and the LUT only take effect when the
     // preset is applied.
 
-    /// Applies the preset's adjustment groups to `exposure` for a quick preview.
+    /// Applies the preset's adjustment groups to `exposure` for a hover preview.
     pub fn preview_adjustments_on(&self, exposure: &mut ExposureParams) {
         let ai_denoise_enabled = exposure.ai_denoise_enabled;
         for group in self.selection.adjustment_groups.iter() {
@@ -288,7 +291,7 @@ impl Preset {
     }
 
     /// Applies the preset's hand-placed masks and global effects to `masks` for
-    /// a quick preview, as [`Self::apply_to`] would. Masks with any AI
+    /// a hover preview, as [`Self::apply_to`] would. Masks with any AI
     /// component are left out. The photo keeps its own global effects when the
     /// preset's need a scene depth this photo does not have yet.
     pub fn preview_masks_on(&self, masks: &mut MaskStack) {
@@ -377,6 +380,10 @@ impl Preset {
             | migrations::older_readers::V13_SCHEMA_VERSION
             | migrations::older_readers::V14_SCHEMA_VERSION
             | migrations::older_readers::V15_SCHEMA_VERSION
+            | migrations::older_readers::V16_SCHEMA_VERSION
+            | migrations::older_readers::V17_SCHEMA_VERSION
+            | migrations::older_readers::V18_SCHEMA_VERSION
+            | migrations::older_readers::V19_SCHEMA_VERSION
             | PRESET_SCHEMA_VERSION => {
                 serde_json::from_slice::<PresetDocument>(bytes).map_err(|error| {
                     PresetError::Invalid(format!("invalid preset JSON: {error}"))

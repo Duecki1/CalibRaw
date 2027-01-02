@@ -5,6 +5,7 @@
 //!
 //! - `MASK_EFFECT_<NAME>_ID` for every effect;
 //! - `<NAME>_<LANE>_LANE` for every lane an effect packs, and `<OPTION>_OPTION`;
+//! - `BLEND_<MODE>_ID` for every blend mode of Text and Image;
 //! - `is_creative_slot_effect(id)` and `apply_creative_slot_effect(id, pos, rgb,
 //!   params)`, which calls `apply_<name>(pos, rgb, params)` of each effect that
 //!   runs in [`EffectPass::Creative`] and that the program's effect set holds
@@ -13,7 +14,7 @@
 //! `<NAME>` is [`MaskEffect::shader_name`] in upper case.
 
 use super::effect_programs::effect_def;
-use crate::pipeline::{effect_lanes::options, EffectPass, MaskEffect};
+use crate::pipeline::{effect_lanes::options, graphics::BlendMode, EffectPass, MaskEffect};
 
 /// The registry's WGSL.
 pub(super) fn registry_wgsl() -> String {
@@ -38,6 +39,14 @@ pub(super) fn registry_wgsl() -> String {
     }
     for (name, index) in options::ALL {
         wgsl.push_str(&format!("const {name}_OPTION: u32 = {index}u;\n"));
+    }
+
+    for mode in BlendMode::GROUPS.into_iter().flatten() {
+        let name = format!("{mode:?}").to_uppercase();
+        wgsl.push_str(&format!(
+            "const BLEND_{name}_ID: u32 = {}u;\n",
+            mode.shader_id()
+        ));
     }
 
     let creative: Vec<MaskEffect> = effects()

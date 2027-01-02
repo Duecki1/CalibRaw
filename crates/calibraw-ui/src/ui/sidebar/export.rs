@@ -1,6 +1,8 @@
 use super::*;
 use crate::app::ExportFileSize;
 use crate::i18n::{tr, tr_fmt};
+use crate::ui::photo_details::pixel_size;
+use crate::ui::soft_keyboard::add_number_field;
 
 pub(super) fn enforce_export_bit_depth(
     format: ExportFormat,
@@ -27,14 +29,10 @@ fn export_pixels_field(ui: &mut Ui, mode_label: &str, pixels: &mut u32) {
             egui::vec2(width, height),
             egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
             |ui| {
-                let response = ui
-                    .add(
-                        moduwu_design::NumberField::new(
-                            pixels,
-                            1..=crate::pipeline::MAX_EXPORT_EDGE,
-                        )
-                        .suffix(" px"),
-                    )
+                let field =
+                    moduwu_design::NumberField::new(pixels, 1..=crate::pipeline::MAX_EXPORT_EDGE)
+                        .suffix(" px");
+                let response = add_number_field(ui, field)
                     .on_hover_text(tr("Target size in pixels; the aspect ratio is preserved."));
                 let value = f64::from(*pixels);
                 response.widget_info(|| {
@@ -126,11 +124,6 @@ pub(super) fn export_group<R>(
     body: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
     group(ui, title, help, switch, None, body)
-}
-
-/// An image's width and height, as the Export and Crop panels show them.
-pub(super) fn pixel_size(width: u32, height: u32) -> String {
-    format!("{width} × {height} px")
 }
 
 /// A value at the end of a section's title row, such as a size, in the

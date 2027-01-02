@@ -1,0 +1,14 @@
+{
+  "$base": "at-start",
+  "edit_fingerprint": "$delete",
+  "edits": {
+    "exposure": {
+      "parametric_curve": {
+        "amounts": [-35.0,20.0,0.0,60.0],
+        "splits": [20.0,50.0,80.0]
+      }
+    }
+  },
+  "schema_version": 19,
+  "start_fingerprint": "$delete"
+}

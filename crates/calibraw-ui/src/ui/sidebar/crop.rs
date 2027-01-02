@@ -2,6 +2,8 @@ use super::*;
 use crate::app::{AutoGeometry, CropOverlay, CropTool, ShortcutAction};
 use crate::i18n::tr;
 use crate::pipeline::{CropAspectRatio, GeometryTransform, PerspectiveCorrection};
+use crate::ui::photo_details::pixel_size;
+use crate::ui::soft_keyboard::add_number_field;
 use egui_phosphor::bold;
 use moduwu_design::MenuItem;
 
@@ -312,7 +314,7 @@ impl Sidebar {
     fn show_aspect_heading(ui: &mut Ui, app: &CalibRawApp) {
         let size = app.source_dimensions().map(|(width, height)| {
             let (width, height) = app.develop.geometry.crop_pixel_dimensions(width, height);
-            super::export::pixel_size(width, height)
+            pixel_size(width, height)
         });
         let height = moduwu_design::section_heading_height(moduwu_design::Metrics::of(ui.ctx()));
         ui.allocate_ui_with_layout(
@@ -449,13 +451,15 @@ impl Sidebar {
         {
             let terms = 1..=CropAspectRatio::MAX_TERM;
             ui.horizontal(|ui| {
-                ui.add(
+                add_number_field(
+                    ui,
                     moduwu_design::NumberField::new(&mut width, terms.clone())
                         .commit_on_finish(true)
                         .id_salt("crop-custom-aspect-width"),
                 );
                 ui.label("×");
-                ui.add(
+                add_number_field(
+                    ui,
                     moduwu_design::NumberField::new(&mut height, terms)
                         .commit_on_finish(true)
                         .id_salt("crop-custom-aspect-height"),

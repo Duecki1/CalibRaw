@@ -13,12 +13,13 @@ use super::providers::{cpu_provider, offered_providers, with_gpu_provider};
 use super::quirks::{self, WebGpuCpuNodes};
 use super::status::publish_status;
 use crate::config::{constrained_cpu_sessions, MemoryClass, CAPABILITIES};
+use crate::job_stop;
 use crate::registry::AiModel;
 use crate::run_times::{self, RunDevice};
 use anyhow::{Context, Result};
 use ort::session::{
     builder::{GraphOptimizationLevel, SessionBuilder},
-    Session,
+    RunOptions, Session, SessionInputs, SessionOutputs,
 };
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -318,10 +319,21 @@ fn configure_cpu_builder(
     Ok(builder)
 }
 
+/// Loads the model at `source`, giving up soon after the job is cancelled.
+/// ONNX Runtime asks its load cancellation flag between the steps of a load
+/// and before each weight it copies (`IsLoadCancellationFlagSet` in
+/// `inference_session.cc` and `session_state_utils.cc`).
 fn commit_model(builder: &mut SessionBuilder, source: &Path) -> Result<Session> {
-    builder
-        .commit_from_file(source)
-        .with_context(|| format!("load ONNX model from {}", source.display()))
+    job_stop::ensure_running()?;
+    let canceler = builder.canceler();
+    let loaded = job_stop::stoppable(
+        || {
+            let _ = canceler.cancel();
+        },
+        || builder.commit_from_file(source),
+    );
+    job_stop::ensure_running()?;
+    loaded.with_context(|| format!("load ONNX model from {}", source.display()))
 }
 
 fn build_cpu_session_builder(options: &SessionOptions) -> Result<SessionBuilder> {
@@ -348,6 +360,8 @@ fn create_cpu_session_inner(
             {
                 Ok(session) => return Ok(session),
                 Err(error) => {
+                    // A cancelled load says nothing about the file.
+                    job_stop::ensure_running()?;
                     log::warn!(
                         "AI {}: cached ORT model {} failed to load ({error:#}); rebuilding from ONNX",
                         options.model_name,
@@ -368,6 +382,7 @@ fn create_cpu_session_inner(
                         return Ok(session);
                     }
                     Err(error) => {
+                        job_stop::ensure_running()?;
                         log::warn!(
                             "AI {}: saving ORT cache for {} failed ({error:#}); retrying plain ONNX load",
                             options.model_name,
@@ -394,6 +409,49 @@ fn create_accelerated_session(
     let builder = configure_common_builder(builder)?;
     let mut builder = with_gpu_provider(builder, offer, buffers, options, super::editor_gpu())?;
     commit_model(&mut builder, source)
+}
+
+/// A session during one `FallbackSession::run_with_fallback`, whose runs end
+/// soon after the job is cancelled.
+pub(crate) struct StoppableRuns<'a> {
+    session: &'a mut Session,
+    options: &'a RunOptions,
+}
+
+impl StoppableRuns<'_> {
+    /// `Session::run`, failing when the job is cancelled meanwhile.
+    pub(crate) fn run<'i, 'v: 'i, const N: usize>(
+        &mut self,
+        inputs: impl Into<SessionInputs<'i, 'v, N>>,
+    ) -> ort::Result<SessionOutputs<'_>> {
+        self.session.run_with_options(inputs, self.options)
+    }
+}
+
+/// Runs `run` on `session`, ending its inference soon after the job is
+/// cancelled. ONNX Runtime asks the terminate flag before each node of the
+/// graph and then ends the run on its providers as usual (`RunSince` in
+/// `stream_execution_context.cc`, `InferenceSession::RunImpl`), so the session
+/// stays usable.
+fn run_stoppable<T>(
+    session: &mut Session,
+    accelerated: bool,
+    run: impl FnOnce(&mut StoppableRuns<'_>, bool) -> Result<T>,
+) -> Result<T> {
+    job_stop::ensure_running()?;
+    let options = RunOptions::new().context("create ONNX Runtime run options")?;
+    job_stop::stoppable(
+        || {
+            let _ = options.terminate();
+        },
+        || {
+            let mut runs = StoppableRuns {
+                session,
+                options: &options,
+            };
+            run(&mut runs, accelerated)
+        },
+    )
 }
 
 pub(crate) struct FallbackSession {
@@ -556,20 +614,23 @@ impl FallbackSession {
     /// Runs `run` on this session, and on a CPU session in its place when
     /// its GPU provider fails. Notes how long a run took for the job's run
     /// times (`run_times`), except a run that had to move to the CPU, whose
-    /// time includes the failed attempt and the new session.
+    /// time includes the failed attempt and the new session. Fails soon after
+    /// the job is cancelled, without moving the session.
     pub(crate) fn run_with_fallback<T, F>(&mut self, operation: &str, mut run: F) -> Result<T>
     where
-        F: FnMut(&mut Session, bool) -> Result<T>,
+        F: FnMut(&mut StoppableRuns<'_>, bool) -> Result<T>,
     {
         let started = Instant::now();
         let Placement::Gpu { provider, .. } = self.placement else {
             let _ftz = ScopedDenormalAsZero::enter();
-            let value = run(&mut self.session, false)?;
+            let value = run_stoppable(&mut self.session, false, &mut run);
             drop(_ftz);
+            job_stop::ensure_running()?;
+            let value = value?;
             run_times::note_run(self.model, RunDevice::Cpu, started.elapsed());
             return Ok(value);
         };
-        let result = run(&mut self.session, true);
+        let result = run_stoppable(&mut self.session, true, &mut run);
         let failure = match GpuFailure::check(operation, result, self.logged_gpu_errors.since()) {
             Ok(value) => {
                 out_of_memory::forget(&self.source);
@@ -591,6 +652,8 @@ impl FallbackSession {
             }
             RunFailure::RerunOnCpu(reason) => reason,
         };
+        // A run the job's cancellation ended did not fail.
+        job_stop::ensure_running()?;
         if reason == CpuReason::OutOfMemory {
             out_of_memory::record(&self.source, self.gpu_free_before);
         }
@@ -613,7 +676,7 @@ impl FallbackSession {
 
         log::info!("{model_name} now uses CPU fallback after {failed} runtime failure");
         let _ftz = ScopedDenormalAsZero::enter();
-        run(&mut self.session, false).with_context(|| {
+        run_stoppable(&mut self.session, false, &mut run).with_context(|| {
             format!("{operation} failed on {failed} ({gpu_error:#}) and again on CPU fallback")
         })
     }
@@ -651,6 +714,7 @@ pub(crate) fn create_session_with_fallback(
                 });
             }
             Err(failure) => {
+                job_stop::ensure_running()?;
                 let name = provider.name();
                 let error = failure.error();
                 setup_failures.push(format!("{name}: {error:#}"));

@@ -19,8 +19,9 @@ use std::path::{Path, PathBuf};
 // Version 6 moved the Preview quality tiers of memory-constrained devices;
 // version 7 moved the Calibration card above Lens Corrections; version 8 saved
 // the watermark's offset from its anchor in place of its margin; version 9
-// added the text watermark, the default kind. See `sanitized`.
-const SETTINGS_VERSION: u32 = 9;
+// added the text watermark, the default kind; version 10 added automatic HDD
+// mode. See `sanitized`.
+const SETTINGS_VERSION: u32 = 10;
 const DEFAULT_PRESET_AMOUNT: f32 = 1.0;
 /// The desktop decoded-RAW cache default before version 2 raised it, so that
 /// Develop can prefetch both neighbours of the open photo.
@@ -45,6 +46,54 @@ const DEVELOP_CARD_ORDER_BEFORE_V7: [crate::app::DevelopCard; 11] = [
     crate::app::DevelopCard::Calibration,
 ];
 const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
+
+/// A folder pinned to the top of the library's folder list.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PinnedFolder {
+    /// A folder on the file system, and the top-level folder open when it was
+    /// pinned, whose tree shows it.
+    Local { root: PathBuf, path: PathBuf },
+    /// The folder `path` of the linked folder with the key `root`, or of the
+    /// media library for an empty key. An empty path is a linked folder itself.
+    Media { root: String, path: String },
+}
+
+impl PinnedFolder {
+    /// `path` below `root`, unless a settings file, which is text, cannot hold it.
+    pub(crate) fn local(root: &Path, path: &Path) -> Option<Self> {
+        let folder = Self::Local {
+            root: root.to_path_buf(),
+            path: path.to_path_buf(),
+        };
+        folder.bytes().is_some().then_some(folder)
+    }
+
+    /// `None` for the top of the media library, which always leads the list.
+    pub(crate) fn media(root: &str, path: &str) -> Option<Self> {
+        (!root.is_empty() || !path.is_empty()).then(|| Self::Media {
+            root: root.to_owned(),
+            path: path.to_owned(),
+        })
+    }
+
+    /// Whether both are the same folder, whichever top-level folder a local one
+    /// was pinned under.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Local { path, .. }, Self::Local { path: other, .. }) => path == other,
+            _ => self == other,
+        }
+    }
+
+    /// The length of its paths; `None` where one is not text.
+    pub(crate) fn bytes(&self) -> Option<usize> {
+        match self {
+            Self::Local { root, path } => Some(root.to_str()?.len() + path.to_str()?.len()),
+            Self::Media { root, path } => Some(root.len() + path.len()),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -126,6 +175,8 @@ pub(crate) struct PerformanceSettings {
     pub always_show_thumbnail_details: bool,
     /// Show the photos of the selected folder's subfolders with its own.
     pub library_include_subfolders: bool,
+    /// Show the library's photos at 100% where the camera focused.
+    pub library_focus_crops: bool,
     pub library_sort_order: crate::ui::library::LibrarySortOrder,
     /// Show RAW+JPEG pairs once, as the RAW.
     pub library_stack_raw_companions: bool,
@@ -297,8 +348,10 @@ pub(crate) struct PerformanceSettings {
     pub graphics_backend: crate::graphics_backend::GraphicsBackend,
     /// Where Discord can be reached.
     pub discord_rich_presence: bool,
-    /// Serialize photo file reads for libraries on rotational disks; folder
-    /// storage only.
+    /// Serialize photo file reads while the library's folder is on a hard
+    /// drive; folder storage only.
+    pub hdd_mode_automatic: bool,
+    /// Serialize them always, used while `hdd_mode_automatic` is off.
     pub hdd_mode: bool,
     /// How ratings use XMP files; folder storage only.
     #[serde(deserialize_with = "lenient")]
@@ -352,6 +405,10 @@ pub(crate) struct PerformanceSettings {
     pub last_library_folder: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_library_selected_folder: Option<PathBuf>,
+    /// The folders pinned to the top of the library's folder list. Missing in
+    /// files written before folders could be pinned, which have none.
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient")]
+    pub(crate) pinned_library_folders: Vec<PinnedFolder>,
     /// Desktop window layout.
     pub library_folder_sidebar_open: bool,
     pub develop_filmstrip_open: bool,
@@ -843,6 +900,7 @@ impl PerformanceSettings {
             library_square_thumbnails: false,
             always_show_thumbnail_details: false,
             library_include_subfolders: false,
+            library_focus_crops: false,
             library_sort_order: crate::ui::library::LibrarySortOrder::default(),
             library_stack_raw_companions: true,
             preview_quality: crate::app::PreviewQuality::default(),
@@ -912,6 +970,7 @@ impl PerformanceSettings {
             onnx_runtime_mode: crate::app::OnnxRuntimeMode::default(),
             graphics_backend: crate::graphics_backend::GraphicsBackend::default(),
             discord_rich_presence: false,
+            hdd_mode_automatic: true,
             hdd_mode: false,
             xmp_review_sync: crate::sidecar::xmp_review::XmpReviewSync::default(),
             xmp_sidecar_name: crate::sidecar::xmp_review::XmpSidecarName::default(),
@@ -937,6 +996,7 @@ impl PerformanceSettings {
             last_android_library_root: String::new(),
             last_library_folder: None,
             last_library_selected_folder: None,
+            pinned_library_folders: Vec::new(),
             library_folder_sidebar_open: true,
             develop_filmstrip_open: true,
             develop_side_panel_open: caps.is_desktop(),
@@ -1031,6 +1091,12 @@ impl PerformanceSettings {
         // migration: remove in v2.0.0. Listed in `calibraw_core`'s `migrations`.
         if self.version < 9 {
             self.export_watermark.kind = crate::app::WatermarkKind::Image;
+        }
+        // Version 10: HDD mode follows the folder's drive by default. Whoever
+        // had turned it on keeps it on.
+        // migration: remove in v2.0.0. Listed in `calibraw_core`'s `migrations`.
+        if self.version < 10 && self.hdd_mode {
+            self.hdd_mode_automatic = false;
         }
         self.version = SETTINGS_VERSION;
         // Setup offers the default until the user has chosen; earlier builds

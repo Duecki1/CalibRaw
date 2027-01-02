@@ -16,6 +16,7 @@ use crate::sidecar::{
     VirtualCopy,
 };
 use calibraw_core::display_metadata_cache::XmpSidecarStamps;
+use calibraw_core::focus_cache::FocusCrop;
 use calibraw_core::luts::LutFolderSource;
 use calibraw_core::pipeline::RawDisplayMetadata;
 use calibraw_ffi::AndroidApp;
@@ -26,7 +27,7 @@ use std::sync::Arc;
 
 mod background;
 mod lut_folder;
-use background::Session;
+use background::{AbortOnPanic, Session};
 use lut_folder::AndroidLutFolder;
 
 /// The Android activity's entry point, called by `android-activity`.
@@ -36,6 +37,9 @@ use lut_folder::AndroidLutFolder;
     reason = "found by its symbol name, which `no_mangle` exports"
 )]
 pub fn android_main(android_app: AndroidApp) {
+    // For a panic outside the app's own frames, such as in eframe or `on_exit`.
+    // First, so that it drops last.
+    let _abort_on_panic = AbortOnPanic;
     let _ = calibraw_core::diagnostics::install_logger(
         android_logger::AndroidLogger::new(
             android_logger::Config::default()
@@ -268,8 +272,13 @@ impl Platform for AndroidPlatform {
         calibraw_ffi::keyboard_inset_points(pixels_per_point)
     }
 
-    fn set_numeric_keyboard(&self, numeric: bool) -> Result<(), String> {
-        calibraw_ffi::set_numeric_keyboard(&self.app, numeric)
+    fn set_soft_keyboard(&self, keyboard: super::SoftKeyboard) -> Result<(), String> {
+        let keyboard = match keyboard {
+            super::SoftKeyboard::Hidden => calibraw_ffi::SoftKeyboard::Hidden,
+            super::SoftKeyboard::Text => calibraw_ffi::SoftKeyboard::Text,
+            super::SoftKeyboard::Number => calibraw_ffi::SoftKeyboard::Number,
+        };
+        calibraw_ffi::set_soft_keyboard(&self.app, keyboard)
     }
 
     fn set_light_system_bars(&self, light: bool) -> Result<(), String> {
@@ -415,6 +424,12 @@ impl Platform for AndroidPlatform {
             completed: progress.completed,
             total: progress.total,
         })
+    }
+
+    fn cancel_photo_imports(&self) {
+        if let Err(error) = calibraw_ffi::cancel_photo_imports(&self.app) {
+            log::warn!("could not cancel the photo import: {error}");
+        }
     }
 
     fn take_camera_profile_folder_result(&self) -> Option<CameraProfileFolderResult> {
@@ -955,6 +970,25 @@ impl Platform for AndroidPlatform {
         destination_uri: &str,
     ) -> Result<(), String> {
         calibraw_ffi::copy_library_developed_thumbnail_cache(&self.app, source, destination_uri)
+    }
+
+    fn load_focus_crop(
+        &self,
+        uri: &str,
+        bytes: u64,
+        modified_seconds: u64,
+    ) -> Result<Option<FocusCrop>, String> {
+        calibraw_ffi::load_library_focus_crop(&self.app, uri, bytes, modified_seconds)
+    }
+
+    fn save_focus_crop(
+        &self,
+        uri: &str,
+        bytes: u64,
+        modified_seconds: u64,
+        crop: &FocusCrop,
+    ) -> Result<(), String> {
+        calibraw_ffi::save_library_focus_crop(&self.app, uri, bytes, modified_seconds, crop)
     }
 
     fn clear_thumbnail_cache(&self) -> Result<(), String> {

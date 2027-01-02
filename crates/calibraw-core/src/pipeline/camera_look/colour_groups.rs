@@ -15,9 +15,9 @@ const NEUTRAL_CHROMA: f32 = 12.0;
 /// Hue sectors of equal width, the first centred on the CIELAB a* axis.
 const HUE_SECTORS: usize = 8;
 const SECTOR_DEGREES: f32 = 360.0 / HUE_SECTORS as f32;
-const GROUPS: usize = HUE_SECTORS + 1;
+pub(super) const GROUPS: usize = HUE_SECTORS + 1;
 const NEUTRAL_GROUP: usize = HUE_SECTORS;
-const GROUP_LABELS: [&str; GROUPS] = [
+pub(super) const GROUP_LABELS: [&str; GROUPS] = [
     "red", "orange", "yellow", "green", "teal", "cyan", "blue", "magenta", "neutral",
 ];
 
@@ -163,7 +163,7 @@ pub(super) fn worst_colour_group(
 
 /// Whether a group of `samples` out of `total` compared pixels is large enough
 /// to judge.
-fn can_be_judged(samples: usize, total: usize) -> bool {
+pub(super) fn can_be_judged(samples: usize, total: usize) -> bool {
     samples >= MIN_GROUP_SAMPLES && samples as f32 >= MIN_GROUP_SHARE * total as f32
 }
 
@@ -177,7 +177,8 @@ pub(super) fn has_neutrals(colours: impl IntoIterator<Item = [f32; 3]>) -> bool 
     can_be_judged(neutrals, total)
 }
 
-fn group_index(lab: [f32; 3]) -> usize {
+/// The group a CIELAB colour belongs to, an index into [`GROUP_LABELS`].
+pub(super) fn group_index(lab: [f32; 3]) -> usize {
     if lab[1].hypot(lab[2]) < NEUTRAL_CHROMA {
         return NEUTRAL_GROUP;
     }

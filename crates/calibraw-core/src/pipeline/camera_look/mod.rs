@@ -4,9 +4,10 @@
 //!
 //! The look applies these corrections in order.
 //!
-//! 1. optional relative red and blue gains in camera RGB and a scene
-//!    exposure offset in EV before tone mapping, added to the profile's
-//!    default exposure;
+//! 1. before tone mapping ([`SceneOffsets`]): optional relative red and blue
+//!    gains in camera RGB, a scene exposure offset in EV, added to the
+//!    profile's default exposure, and the exposure the camera's vignetting
+//!    correction gave the corners;
 //! 2. a monotone tone curve on the sRGB-encoded display values the tone
 //!    mapper produces, the same curve on each channel;
 //! 3. a 3×3 matrix on the curve's result in linear sRGB;
@@ -21,6 +22,7 @@
 
 mod bake;
 mod camera_match;
+mod colour_contrast;
 mod colour_groups;
 mod delta_e;
 mod fit;
@@ -31,6 +33,7 @@ mod solve;
 use bake::BakeCache;
 pub use bake::{BakeCheck, BAKED_LUT_SIZE};
 pub use camera_match::CameraMatch;
+pub use colour_contrast::ColourContrast;
 pub use colour_groups::ColourGroupChange;
 pub use delta_e::{ciede2000, linear_srgb_to_lab};
 pub use fit::{
@@ -53,6 +56,8 @@ pub const RESIDUAL_GRID_SIZE: usize = 9;
 const RESIDUAL_GRID_POINTS: usize = RESIDUAL_GRID_SIZE * RESIDUAL_GRID_SIZE * RESIDUAL_GRID_SIZE;
 /// Largest exposure offset a look may carry, in EV.
 pub const MAX_LOOK_EXPOSURE_EV: f32 = 3.0;
+/// Largest exposure the corners may gain or lose against the centre, in EV.
+pub const MAX_CORNER_EV: f32 = 2.0;
 /// Largest residual a lattice point may carry, in sRGB-encoded units.
 pub const MAX_RESIDUAL: f32 = 0.25;
 /// Residuals are stored as signed 16-bit steps of this size, which spans
@@ -102,13 +107,43 @@ impl From<CameraBalance> for [f32; 2] {
     }
 }
 
+/// What a look changes in the scene before tone mapping.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SceneOffsets {
+    /// Added to the camera profile's default exposure, in EV.
+    pub exposure_ev: f32,
+    /// Exposure the corners of the whole photo gain over its centre, in EV.
+    /// It grows with the square of the distance from the centre, as the
+    /// vignetting of a manual lens correction does
+    /// ([`crate::pipeline::ManualLensModel::vignetting_stops`]).
+    pub corner_ev: f32,
+    pub balance: CameraBalance,
+}
+
+impl SceneOffsets {
+    pub const NONE: Self = Self {
+        exposure_ev: 0.0,
+        corner_ev: 0.0,
+        balance: CameraBalance::NEUTRAL,
+    };
+
+    fn scaled(self, amount: f32) -> Self {
+        Self {
+            exposure_ev: self.exposure_ev * amount,
+            corner_ev: self.corner_ev * amount,
+            balance: self.balance.scaled(amount),
+        }
+    }
+}
+
 /// The camera's look as fitted for one photo, with the amount the edit
 /// applies it at.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(try_from = "CameraLookFile", into = "CameraLookFile")]
 pub struct CameraLook {
-    exposure_ev: f32,
-    balance: CameraBalance,
+    /// At full amount. `corner_ev` is never negative: a look brightens the
+    /// corners as the camera did, or leaves them.
+    scene: SceneOffsets,
     curve: LookCurve,
     /// Row-major, linear sRGB in and out.
     matrix: Matrix3,
@@ -121,8 +156,7 @@ pub struct CameraLook {
 
 impl PartialEq for CameraLook {
     fn eq(&self, other: &Self) -> bool {
-        self.exposure_ev == other.exposure_ev
-            && self.balance == other.balance
+        self.scene == other.scene
             && self.curve == other.curve
             && self.matrix == other.matrix
             && self.residual == other.residual
@@ -134,14 +168,19 @@ impl CameraLook {
     pub const DEFAULT_AMOUNT: f32 = 1.0;
 
     pub(crate) fn new(
-        exposure_ev: f32,
+        scene: SceneOffsets,
         curve: LookCurve,
         matrix: Matrix3,
         residual: Option<ResidualGrid>,
     ) -> Self {
         Self {
-            balance: CameraBalance::NEUTRAL,
-            exposure_ev: exposure_ev.clamp(-MAX_LOOK_EXPOSURE_EV, MAX_LOOK_EXPOSURE_EV),
+            scene: SceneOffsets {
+                exposure_ev: scene
+                    .exposure_ev
+                    .clamp(-MAX_LOOK_EXPOSURE_EV, MAX_LOOK_EXPOSURE_EV),
+                corner_ev: scene.corner_ev.clamp(0.0, MAX_CORNER_EV),
+                balance: scene.balance,
+            },
             curve,
             matrix,
             residual,
@@ -150,20 +189,15 @@ impl CameraLook {
         }
     }
 
-    /// The fitted red and blue gains at full amount.
-    pub fn balance(&self) -> CameraBalance {
-        self.balance
+    /// The fitted scene offsets, at full amount.
+    pub fn scene(&self) -> SceneOffsets {
+        self.scene
     }
 
-    /// The scene exposure offset in EV at full amount.
-    pub fn exposure_ev(&self) -> f32 {
-        self.exposure_ev
-    }
-
-    /// The exposure offset the edit applies: the fitted one scaled by the
+    /// The scene offsets the edit applies: the fitted ones scaled by the
     /// amount.
-    pub fn applied_exposure_ev(&self) -> f32 {
-        self.exposure_ev * self.amount
+    pub fn applied_scene(&self) -> SceneOffsets {
+        self.scene.scaled(self.amount)
     }
 
     /// How much of the look is applied, 0–1.
@@ -348,6 +382,9 @@ struct CameraLookFile {
     exposure_ev: f32,
     #[serde(default, skip_serializing_if = "CameraBalance::is_neutral")]
     balance: CameraBalance,
+    /// The exposure the corners gain, in EV.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    corner_ev: f32,
     curve: Vec<f32>,
     matrix: Matrix3,
     /// Base64 of little-endian `i16` steps of `RESIDUAL_STEP`, three per
@@ -355,6 +392,10 @@ struct CameraLookFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     residual: Option<String>,
     amount: f32,
+}
+
+fn is_zero(value: &f32) -> bool {
+    *value == 0.0
 }
 
 #[derive(Debug)]
@@ -380,7 +421,10 @@ impl TryFrom<CameraLookFile> for CameraLook {
     type Error = CameraLookFileError;
 
     fn try_from(file: CameraLookFile) -> Result<Self, Self::Error> {
-        if !file.exposure_ev.is_finite() || !file.amount.is_finite() {
+        if [file.exposure_ev, file.corner_ev, file.amount]
+            .iter()
+            .any(|value| !value.is_finite())
+        {
             return Err(CameraLookFileError::Value);
         }
         let knots: [f32; LOOK_CURVE_KNOTS] = file
@@ -398,8 +442,12 @@ impl TryFrom<CameraLookFile> for CameraLook {
             .as_deref()
             .map(ResidualGrid::decode)
             .transpose()?;
-        let mut look = Self::new(file.exposure_ev, curve, file.matrix, residual);
-        look.balance = file.balance;
+        let scene = SceneOffsets {
+            exposure_ev: file.exposure_ev,
+            corner_ev: file.corner_ev,
+            balance: file.balance,
+        };
+        let mut look = Self::new(scene, curve, file.matrix, residual);
         look.set_amount(file.amount);
         Ok(look)
     }
@@ -408,8 +456,9 @@ impl TryFrom<CameraLookFile> for CameraLook {
 impl From<CameraLook> for CameraLookFile {
     fn from(look: CameraLook) -> Self {
         Self {
-            exposure_ev: look.exposure_ev,
-            balance: look.balance,
+            exposure_ev: look.scene.exposure_ev,
+            balance: look.scene.balance,
+            corner_ev: look.scene.corner_ev,
             curve: look.curve.knots().to_vec(),
             matrix: look.matrix,
             residual: look.residual.as_ref().map(ResidualGrid::encode),

@@ -162,11 +162,14 @@ impl LibraryState {
 
     /// Selects every photo the grid shows.
     pub(in crate::ui::library) fn select_all(&mut self) {
-        let visible = self.visible_entry_indices();
-        let photos = self.visible_ids(&visible, 0..=visible.len().saturating_sub(1));
-        let anchor = visible
-            .first()
-            .map(|index| self.entries[*index].asset.id.clone());
+        self.select_entries(&self.visible_entry_indices());
+    }
+
+    /// Selects the photos at the entry `indices` and no others.
+    pub(in crate::ui::library) fn select_entries(&mut self, indices: &[usize]) {
+        let id = |index: &usize| self.entries[*index].asset.id.clone();
+        let photos = indices.iter().map(id).collect();
+        let anchor = indices.first().map(id);
         let selecting = self.selection.selecting_mut();
         selecting.photos = photos;
         selecting.anchor = anchor;

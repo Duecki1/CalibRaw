@@ -1,6 +1,7 @@
 //! The loaded model sessions, one unit of models at a time (`LoadUnit`), and
 //! which features may keep theirs loaded between jobs.
 
+use crate::job_stop;
 use crate::placement::{
     ai_acceleration_enabled, create_session_with_fallback, provider_generation, FallbackSession,
     GpuJobRecord, SessionOptions,
@@ -255,12 +256,6 @@ fn warm_features() -> AiFeatureSet {
     AiFeatureSet(WARM_FEATURES.load(Ordering::Acquire))
 }
 
-fn lock_runtime() -> MutexGuard<'static, RuntimeSlot<FallbackSession>> {
-    runtime()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 fn try_reconcile<S>(
     runtime: &Mutex<RuntimeSlot<S>>,
     warm: AiFeatureSet,
@@ -435,7 +430,7 @@ pub(crate) fn acquire_model_session(
     options: SessionOptions,
     retention: ModelRetention,
 ) -> Result<ModelSessionGuard> {
-    let mut runtime = lock_runtime();
+    let mut runtime = job_stop::lock(runtime())?;
     let gpu_job = ensure_session(&mut runtime, model, source, options, retention)?.record_gpu_job();
     Ok(ModelSessionGuard {
         runtime: Some(runtime),

@@ -14,6 +14,7 @@ mod display_raster;
 mod exif_metadata;
 pub use exif_metadata::{load_focal_length_35mm, ExifIfd, PreservedExifField};
 pub mod film_negative;
+pub mod focus;
 pub mod focus_stack;
 pub mod geometry;
 pub mod graphics;
@@ -21,12 +22,15 @@ pub mod hdr;
 mod lens_correction;
 mod lens_shading;
 pub mod lensfun;
+pub mod local_white_balance;
 mod mask_region;
 pub mod masks;
 mod mosaic_resample;
 pub mod noise;
 mod output_color;
 pub mod panorama;
+mod parametric_curve;
+pub use parametric_curve::ParametricCurve;
 pub mod point_color;
 pub mod processing;
 mod pyramid;
@@ -38,11 +42,12 @@ pub use scene_depth::{DepthSelectionMap, DisparityMap, SceneCamera, SceneDepth};
 mod scene_normals;
 mod scratch_pool;
 mod sensor_defects;
-pub use sensor_defects::remove_hot_pixels;
+pub use sensor_defects::{remove_hot_pixels, HotPixelSurvey, RecurringHotPixels};
 pub mod sigmoid;
 mod source_corrections;
 pub use source_corrections::SourceCorrections;
 pub mod source_format;
+pub mod stack;
 mod tiff_loader;
 pub(crate) use tiff_loader::is_tiff_path;
 pub use tiff_loader::EXPORT_SOFTWARE;
@@ -81,9 +86,13 @@ pub use lens_correction::{
     apply_lens_correction, EmbeddedLensWarp, FramePlacement, LensCorrection, ManualLensCorrection,
     ManualLensModel, WarpPlane,
 };
-pub use lens_shading::LensShadingMap;
+pub use lens_shading::{LensShadingMap, LensVignetting};
 pub use lensfun::{
     apply_lensfun_correction, lensfun_catalog, LensfunCatalog, LensfunCorrections, LensfunLens,
+};
+pub use local_white_balance::{
+    LocalWhiteBalanceMap, LOCAL_WHITE_BALANCE_MAX_EDGE, LOCAL_WHITE_BALANCE_MAX_LOG_CHROMA,
+    LOCAL_WHITE_BALANCE_MAX_WORDS,
 };
 pub use mask_region::{mask_region_texture_extent, mask_source_region_uv};
 pub use masks::{
@@ -106,10 +115,10 @@ pub use masks::{
     PixelateEffectSettings, RadialBlurEffectSettings, RadialBlurMode, ReachGroup, RefineArea,
     RefineItem, RelightEffectSettings, RelightLight, SceneNeed, SceneNeeds, SceneNormalEncoding,
     SceneNormals, SharpenEffectSettings, SmokeEffectSettings, StarPoints, StyledGlowEffectSettings,
-    SubjectRefinement, TextBlock, TextEffectSettings, TiltShiftEffectSettings,
-    VignetteEffectSettings, DEFAULT_COLOR_TOLERANCE, LUMINANCE_FEATHER_MAX,
-    LUMINANCE_FEATHER_WIDTH, MAX_EFFECT_COMPONENTS, MAX_EFFECT_INSTANCES, MAX_LOCAL_MASKS,
-    MAX_MASK_COMPONENTS, MAX_MASK_PEOPLE, MAX_PATH_POINTS, OPTION_COUNT,
+    SubjectRefinement, SurfaceEffectSettings, TextBlock, TextEffectSettings,
+    TiltShiftEffectSettings, VignetteEffectSettings, DEFAULT_COLOR_TOLERANCE,
+    LUMINANCE_FEATHER_MAX, LUMINANCE_FEATHER_WIDTH, MAX_EFFECT_COMPONENTS, MAX_EFFECT_INSTANCES,
+    MAX_LOCAL_MASKS, MAX_MASK_COMPONENTS, MAX_MASK_PEOPLE, MAX_PATH_POINTS, OPTION_COUNT,
 };
 pub use noise::{AdaptiveDetailDefaults, DenoiseQuality, NoiseProfile};
 pub use output_color::{
@@ -126,20 +135,20 @@ pub use processing::{
     CA_WINDOW_RADIUS, CHROMATIC_ABERRATION_SUPPORT, COLOR_DENOISE_SCALE_REACH, COLOR_MIXER_SUPPORT,
     DETAIL_CLARITY_SUPPORT, DETAIL_TEXTURE_SUPPORT, EXPORT_TILE_HALO, GLOW_SUPPORT,
     HAZE_BOX_SUPPORT, HAZE_GUIDE_SUPPORT, MASK_DENOISE_LEVEL_REACH, MASK_DENOISE_SUPPORT,
-    MAX_RESOLUTION_SCALE, MIN_EXPORT_TILE_HALO, TONE_GUIDE_CELL_SIZE, TONE_GUIDE_RADIUS_CELLS,
-    TONE_GUIDE_SUPPORT,
+    MAX_RESOLUTION_SCALE, MIN_EXPORT_TILE_HALO, SURFACE_SUPPORT, TONE_GUIDE_CELL_SIZE,
+    TONE_GUIDE_RADIUS_CELLS, TONE_GUIDE_SUPPORT,
 };
 pub use raw_loader::{
     decodes_as_raster, is_supported_raw_path, is_unsupported_raw_error,
     load_raw_display_dimensions, load_raw_display_metadata, load_raw_embedded_thumbnail,
     load_raw_file, load_raw_file_with_dcp, load_raw_file_with_profile_config,
-    load_raw_file_with_profile_selection, load_raw_thumbnail,
+    load_raw_file_with_profile_selection, load_raw_small_preview, load_raw_thumbnail,
     load_raw_thumbnail_with_display_metadata, reflect_index, refused_format, AiDenoisedImage,
     BinnedClipping, BinnedSensor, CameraColorModel, CameraProfileCandidate, CameraProfileChoice,
-    CameraProfileMode, CameraWhiteBalanceModel, CfaKind, CompactPixelMap, DngColorEndpoint,
-    HighlightModel, LinearSampleFormat, LoadedRaw, PixelLayout, ProfileColor, ProfileColorSource,
-    RasterClipping, RawDisplayMetadata, RawThumbnail, RefusedFormat, SensorSamples,
-    SensorSaturation, WhiteBalanceRanges, SUPPORTED_RAW_EXTENSIONS,
+    CameraProfileMode, CameraWhiteBalanceModel, CaptureMetadata, CfaKind, CompactPixelMap,
+    DngColorEndpoint, HighlightModel, LinearSampleFormat, LoadedRaw, PixelLayout, ProfileColor,
+    ProfileColorSource, RasterClipping, RawDisplayMetadata, RawThumbnail, RefusedFormat,
+    SensorSamples, SensorSaturation, WhiteBalanceRanges, SUPPORTED_RAW_EXTENSIONS,
 };
 pub use raw_loader::{
     invalidate_dcp_profile_index, prewarm_dcp_profile_index, profiles_share_style,

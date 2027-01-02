@@ -75,7 +75,6 @@ pub(crate) struct PreferencesState {
     pub(crate) edit_replay_detail: crate::services::replay::ReplayDetail,
     pub(crate) edit_in: crate::edit_in::EditInSettings,
     pub(crate) discord_rich_presence: bool,
-    pub(crate) hdd_mode: bool,
     /// Applied to `calibraw_core` where the platform has folders, and off
     /// elsewhere.
     pub(crate) xmp_review: crate::sidecar::xmp_review::XmpReviewSettings,
@@ -222,8 +221,8 @@ pub(crate) struct UiState {
     /// it is asked once more, as a minimized window takes focus only once
     /// it has been restored.
     pub(in crate::app) focus_after_open_request: bool,
-    /// The platform was last asked for the soft keyboard's number layout.
-    pub(in crate::app) numeric_keyboard: bool,
+    /// What the on-screen keyboard is shown for.
+    pub(in crate::app) soft_keyboard: crate::ui::soft_keyboard::SoftKeyboardFocus,
     /// The confirmation of the last rating or flag key, while it shows.
     pub(crate) review_feedback: Option<crate::ui::library::ReviewFeedback>,
     /// The recent frames the performance statistics strip averages.
@@ -333,6 +332,26 @@ pub(crate) struct AndroidState {
     pub(crate) photo_import: Option<PhotoImportStatus>,
 }
 
+impl AndroidState {
+    /// Whether the running multi-photo import is ending because Cancel was chosen.
+    pub(crate) fn photo_import_cancelled(&self) -> bool {
+        matches!(
+            self.photo_import,
+            Some(PhotoImportStatus::Copying {
+                cancelling: true,
+                ..
+            })
+        )
+    }
+
+    pub(crate) fn cancel_photo_import(&mut self, platform: &dyn crate::platform::Platform) {
+        if let Some(PhotoImportStatus::Copying { cancelling, .. }) = &mut self.photo_import {
+            *cancelling = true;
+            platform.cancel_photo_imports();
+        }
+    }
+}
+
 /// An interactive open of a media-library photo, while the platform opens it.
 pub(crate) struct LibraryOpen {
     pub(crate) requested: LibraryPhoto,
@@ -343,7 +362,11 @@ pub(crate) struct LibraryOpen {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PhotoImportStatus {
     /// The platform is copying the picked photos into the library.
-    Copying(crate::platform::ImportProgress),
+    Copying {
+        progress: crate::platform::ImportProgress,
+        /// Cancel was chosen and the copy is ending.
+        cancelling: bool,
+    },
     /// The copy finished; the library is rescanning to show the photos.
     Loading,
 }

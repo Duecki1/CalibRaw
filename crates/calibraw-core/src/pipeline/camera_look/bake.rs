@@ -66,13 +66,12 @@ impl CameraLook {
     /// linear light, and the creative LUT reads the camera look's result.
     /// The composed table is cached for the last creative LUT and amounts.
     pub fn resolved(&self, creative: Option<&ResolvedLook>) -> ResolvedLook {
-        let exposure_ev = self.applied_exposure_ev();
+        let scene = self.applied_scene();
         let Some(creative) = creative.filter(|creative| creative.amount > 0.0) else {
             return ResolvedLook {
                 lut: self.baked(),
                 amount: self.amount,
-                exposure_ev,
-                balance: self.balance.scaled(self.amount),
+                scene,
             };
         };
         let creative_amount = creative.amount.min(1.0);
@@ -106,8 +105,7 @@ impl CameraLook {
         ResolvedLook {
             lut: table,
             amount: 1.0,
-            exposure_ev,
-            balance: self.balance.scaled(self.amount),
+            scene,
         }
     }
 

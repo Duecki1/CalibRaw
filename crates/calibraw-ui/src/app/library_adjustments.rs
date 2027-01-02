@@ -1,10 +1,10 @@
 use super::*;
 use crate::i18n::{tr, tr_fmt};
 use crate::photo_label::{photo_label, photo_name};
-use crate::pipeline::{AdjustmentGroup, FilmSettlement, FilmSource, WhiteBalance};
-use crate::sidecar::{LensEditState, LensSource, PhotoFile, SidecarTarget};
+use crate::pipeline::{AdjustmentGroup, FilmSettlement, FilmSource, PixelLayout, WhiteBalance};
+use crate::sidecar::{BatchEdit, LensEditState, LensSource, PhotoFile, SidecarTarget};
 use crate::ui::library::{LibraryAsset, LibraryAssetId};
-use crate::ui::progress_dialog::TaskDone;
+use crate::ui::progress_dialog::{ProgressCancel, ProgressDialog, TaskDone};
 
 /// Settings to apply to one or more photos.
 #[derive(Clone, Copy)]
@@ -22,6 +22,8 @@ pub(crate) enum EditTransfer<'a> {
     /// How the photos are read: as they are, or as film negatives to
     /// estimate ([`FilmSource::NegativeToEstimate`]).
     Film(FilmSource),
+    /// The changes chosen with Batch edit.
+    Batch(&'a BatchEdit),
 }
 
 impl EditTransfer<'_> {
@@ -43,6 +45,7 @@ impl EditTransfer<'_> {
                 raw_processing: true,
                 ..EditSelection::default()
             },
+            Self::Batch(edit) => edit.selection(),
         }
     }
 
@@ -89,6 +92,7 @@ impl EditTransfer<'_> {
                 }
                 destination.exposure.film = film;
             }
+            Self::Batch(edit) => edit.apply_to(destination, photo.has_sensor_data()),
         }
         let exposure = &mut destination.exposure;
         let settlement = match photo {
@@ -116,6 +120,9 @@ impl EditTransfer<'_> {
         };
         if self.selection().camera_match && !camera_match_applies {
             destination.camera_match = crate::pipeline::camera_look::CameraMatch::Off;
+        }
+        if destination.exposure.film.negative().is_some() {
+            destination.local_white_balance = None;
         }
         // Fading last leaves the other categories as the full transfer set
         // them. A closed photo has no `raw`, so its faded custom white
@@ -159,12 +166,31 @@ enum TransferDestination<'a> {
     },
 }
 
+impl TransferDestination<'_> {
+    /// Whether the photo has undemosaiced pixels, as far as is known of one
+    /// that is not open.
+    fn has_sensor_data(self) -> bool {
+        match self {
+            Self::Open(raw) => raw.pixel_layout() == PixelLayout::Mosaic,
+            Self::Closed { raster } => !raster,
+        }
+    }
+}
+
 /// Where an edit transfer started. Changing the camera profile reopens the
 /// photo; a Library action keeps the Library on screen while that happens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EditTransferOrigin {
     Library,
     Develop,
+}
+
+/// A Library photo with AI results to regenerate.
+#[derive(Clone, Debug)]
+pub(crate) struct AiRefreshPhoto {
+    pub(crate) asset: LibraryAsset,
+    /// Its AI masks or scene depth are among them, not its AI denoise alone.
+    pub(crate) masks_needed: bool,
 }
 
 /// The result of applying an [`EditTransfer`] to several Library photos.
@@ -174,8 +200,10 @@ pub(crate) struct LibraryEditTransferOutcome {
     pub(crate) saved: Vec<(LibraryAssetId, bool)>,
     /// Photos whose new edit has AI masks that must be regenerated, or AI
     /// denoise without a result.
-    pub(crate) ai_refresh: Vec<crate::ui::library::LibraryAsset>,
+    pub(crate) ai_refresh: Vec<AiRefreshPhoto>,
     pub(crate) failures: Vec<String>,
+    /// The person stopped it, perhaps after the last photo.
+    pub(crate) cancelled: bool,
 }
 
 impl CalibRawApp {
@@ -235,6 +263,7 @@ impl CalibRawApp {
         let look_lut_changed =
             (selection.lut || replacing) && merged.look_lut != self.develop.look_lut;
         let camera_match_changed = merged.camera_match != self.develop.camera_match;
+        let local_wb_changed = merged.local_white_balance != self.develop.local_white_balance;
         let pipeline_adjustments_changed =
             adjustments_changed || geometry_changed || camera_profile_category_changed;
         let masks_changed = selection.includes_masks() || replacing;
@@ -283,6 +312,10 @@ impl CalibRawApp {
         }
         if camera_match_changed {
             self.install_camera_match(merged.camera_match.clone());
+            self.note_edit_changed();
+        }
+        if local_wb_changed {
+            self.install_local_white_balance(merged.local_white_balance.clone());
             self.note_edit_changed();
         }
         if pipeline_adjustments_changed {
@@ -399,6 +432,11 @@ impl CalibRawApp {
             platform: Arc::clone(&self.platform),
             camera_match: self.camera_match_enabled(),
             automatic_lens: self.preferences.automatic_lens_correction,
+            last_camera_profile: self.preferences.last_camera_profile.clone(),
+            new_photo_preset: self
+                .new_photo_preset()
+                .cloned()
+                .map(|preset| (preset, self.preset_amount())),
             open,
         }
     }
@@ -414,6 +452,10 @@ pub(crate) struct LibraryEditReader {
     platform: Arc<dyn Platform>,
     camera_match: bool,
     automatic_lens: AutomaticLensCorrection,
+    /// The camera profile a first open asks for, in its saved form.
+    last_camera_profile: Option<PathBuf>,
+    /// The preset a first open applies, at its amount.
+    new_photo_preset: Option<(crate::presets::Preset, PresetAmount)>,
     open: Option<OpenEdit>,
 }
 
@@ -450,23 +492,24 @@ impl LibraryEditReader {
         &mut self,
         assets: Vec<LibraryAsset>,
         transfer: EditTransfer<'_>,
+        steps: &JobSteps,
     ) -> LibraryEditTransferOutcome {
         let mut outcome = LibraryEditTransferOutcome::default();
-        for asset in assets {
+        for asset in steps.each(assets) {
             let saved = (|| {
-                let mut edits = self.read(&asset)?;
-                let first_open = FirstOpenDefaults::awaited_by(&edits, self.automatic_lens);
+                let edits = self.read(&asset)?;
                 let raster = library_asset_is_raster(&asset);
-                transfer.apply(&mut edits, TransferDestination::Closed { raster });
-                // Without edits the photo would still open as if for the
-                // first time.
-                if crate::sidecar::edit_state_has_adjustments(&edits) {
-                    first_open.leave_to_open(&mut edits, transfer.selection());
-                }
-                let refresh = edits.ai_masks_need_update
-                    || (edits.exposure.ai_denoise_enabled
-                        && !raster
-                        && library_asset_ai_denoise_missing(&*self.platform, &asset));
+                let changed = self.transfer_to_closed(transfer, &edits, raster);
+                let result = changed.as_ref().unwrap_or(&edits);
+                let denoise_missing = result.exposure.ai_denoise_enabled
+                    && !raster
+                    && library_asset_ai_denoise_missing(&*self.platform, &asset);
+                let masks_stale = result.ai_masks_need_update;
+                let refresh = (masks_stale || denoise_missing)
+                    .then(|| masks_stale || result.masks.scene_depth_missing());
+                let Some(edits) = changed else {
+                    return Ok((refresh, None));
+                };
                 let saved = match &asset.locator {
                     SidecarTarget::Desktop(photo) => {
                         let saved = crate::sidecar::save_desktop(photo, edits)
@@ -479,14 +522,19 @@ impl LibraryEditReader {
                         .save_sidecar(photo, edits)
                         .map_err(|error| error.to_string())?,
                 };
-                Ok::<_, String>((refresh, saved.edited))
+                Ok::<_, String>((refresh, Some(saved.edited)))
             })();
             match saved {
                 Ok((refresh, edited)) => {
                     outcome.completed += 1;
-                    outcome.saved.push((asset.id.clone(), edited));
-                    if refresh {
-                        outcome.ai_refresh.push(asset);
+                    if let Some(edited) = edited {
+                        outcome.saved.push((asset.id.clone(), edited));
+                    }
+                    if let Some(masks_needed) = refresh {
+                        outcome.ai_refresh.push(AiRefreshPhoto {
+                            asset,
+                            masks_needed,
+                        });
                     }
                 }
                 Err(error) => outcome
@@ -494,7 +542,64 @@ impl LibraryEditReader {
                     .push(format!("{}: {error}", photo_name(&asset.locator))),
             }
         }
+        outcome.cancelled = steps.cancelled();
         outcome
+    }
+
+    /// `edits`, the edit of a photo that is not open, as `transfer` leaves it,
+    /// or `None` when a batch edit changes nothing there. A batch edit goes on
+    /// top of the photo's first-open defaults; what a paste, preset or film
+    /// choice leaves is filled with them.
+    fn transfer_to_closed(
+        &self,
+        transfer: EditTransfer<'_>,
+        edits: &SidecarEditState,
+        raster: bool,
+    ) -> Option<SidecarEditState> {
+        let photo = TransferDestination::Closed { raster };
+        if let EditTransfer::Batch(edit) = transfer {
+            let opened = self.as_first_opened(edits.clone(), photo);
+            let mut changed = opened.clone();
+            transfer.apply(&mut changed, photo);
+            // A chosen lens correction is kept even where the photo would open
+            // with it: the setting for new photos may change until then.
+            let lens_chosen = edit.lens.is_some() && changed.lens != edits.lens;
+            return (lens_chosen || changed != opened).then_some(changed);
+        }
+        let first_open = FirstOpenDefaults::awaited_by(edits, self.automatic_lens);
+        let mut changed = edits.clone();
+        transfer.apply(&mut changed, photo);
+        // Without edits the photo would still open as if for the first time.
+        if crate::sidecar::edit_state_has_adjustments(&changed) {
+            first_open.leave_to_open(&mut changed, transfer.selection());
+        }
+        Some(changed)
+    }
+
+    /// `edits` with what the photo's first open adds. What depends on its file
+    /// stays marked for that open ([`FirstOpenDefaults`]).
+    fn as_first_opened(
+        &self,
+        mut edits: SidecarEditState,
+        photo: TransferDestination<'_>,
+    ) -> SidecarEditState {
+        let unopened = !crate::sidecar::edit_state_has_adjustments(&edits);
+        FirstOpenDefaults::awaited_by(&edits, self.automatic_lens)
+            .leave_to_open(&mut edits, EditSelection::default());
+        if !unopened {
+            return edits;
+        }
+        // Only a RAW has camera profiles.
+        if photo.has_sensor_data() {
+            edits.camera_profile = self.last_camera_profile.clone();
+        }
+        if let Some((preset, amount)) = &self.new_photo_preset {
+            let amount = *amount;
+            EditTransfer::Preset { preset, amount }.apply(&mut edits, photo);
+        }
+        // Neither profile was chosen for this photo.
+        edits.camera_profile_unchecked = edits.camera_profile.is_some();
+        edits
     }
 }
 
@@ -632,7 +737,7 @@ impl CalibRawApp {
 
     pub(crate) fn start_library_ai_mask_refresh(
         &mut self,
-        photos: Vec<SidecarTarget>,
+        photos: &[AiRefreshPhoto],
         frame: &eframe::Frame,
     ) {
         if photos.is_empty() {
@@ -646,9 +751,10 @@ impl CalibRawApp {
             return;
         }
         let pending = photos
-            .into_iter()
+            .iter()
             .map(|photo| LibraryAiMaskRefreshJob {
-                photo,
+                photo: photo.asset.locator.clone(),
+                masks_needed: photo.masks_needed,
                 mask_targets: 0,
                 denoise: false,
             })
@@ -663,6 +769,7 @@ impl CalibRawApp {
             mask_total: 0,
             mask_completed: 0,
             failures: Vec::new(),
+            denoise_left_out: false,
             cancel_requested: false,
         });
         self.start_next_library_ai_mask_refresh(frame);
@@ -779,6 +886,7 @@ impl CalibRawApp {
         let mask_targets = self.masks.stack.content_dependencies().ai_run_count();
         let denoise = self.open_photo_ai_denoise_missing();
         if let Some(state) = self.ai.library_mask_refresh.as_mut() {
+            let denoise = denoise && !state.denoise_left_out;
             let previous_runs = state
                 .current
                 .as_ref()
@@ -924,9 +1032,16 @@ impl CalibRawApp {
                 {
                     return;
                 }
-                // A failed or declined run turns AI denoise off.
+                // A failed run turns AI denoise off; a declined one leaves it
+                // without its result.
                 if !self.develop.exposure.ai_denoise_enabled || self.open_photo_ai_denoise_missing()
                 {
+                    // The download was declined or failed, and the next photo
+                    // would ask for it again.
+                    if self.ai_download_needed(calibraw_ai::AiFeature::Denoise) {
+                        self.leave_denoise_out_of_library_refresh(frame);
+                        return;
+                    }
                     let reason = tr("AI denoise was not applied").to_owned();
                     if let Some(state) = self.ai.library_mask_refresh.as_mut() {
                         state.failures.push(format!("{label}: {reason}"));
@@ -961,6 +1076,33 @@ impl CalibRawApp {
         }
     }
 
+    /// Goes on with the AI masks alone. This photo and those left keep AI
+    /// denoise without its result until they are shown in Develop, and those
+    /// that wait for nothing else are not opened now.
+    fn leave_denoise_out_of_library_refresh(&mut self, frame: &eframe::Frame) {
+        // The failed download turned it off here alone.
+        if !self.develop.exposure.ai_denoise_enabled {
+            self.develop.exposure.ai_denoise_enabled = true;
+            self.develop.target_exposure.ai_denoise_enabled =
+                self.preview_exposure().ai_denoise_enabled;
+            self.note_edit_changed();
+        }
+        let Some(state) = self.ai.library_mask_refresh.as_mut() else {
+            return;
+        };
+        state.denoise_left_out = true;
+        state.pending.retain(|job| job.masks_needed);
+        if let Some(job) = state.current.as_mut().filter(|job| job.masks_needed) {
+            state.mask_total = state.mask_total.saturating_sub(usize::from(job.denoise));
+            job.denoise = false;
+            self.save_library_ai_refresh();
+            return;
+        }
+        let dropped_runs = state.current.take().map_or(0, |job| job.ai_runs());
+        state.mask_total = state.mask_total.saturating_sub(dropped_runs);
+        self.start_next_library_ai_mask_refresh(frame);
+    }
+
     fn save_library_ai_refresh(&mut self) {
         self.commit_edit_history_now();
         self.queue_explicit_sidecar_save();
@@ -974,15 +1116,23 @@ impl CalibRawApp {
             return;
         };
         let cancelled = state.cancel_requested;
+        let failed = !state.failures.is_empty();
         let succeeded = state.completed.saturating_sub(state.failures.len());
+        let mut missing = state.failures;
+        if state.denoise_left_out {
+            missing.push(tr("AI denoise was not applied").to_owned());
+        }
         self.ui.active_tab = AppTab::Library;
+        // The photo left open is not loaded again when it is shown in Develop,
+        // which then asks for the result it lacks.
+        self.ai.denoise_resume_pending |= self.open_photo_ai_denoise_missing();
         self.library.refresh(&self.egui_ctx);
         let summary = if cancelled {
             tr_fmt(
                 "AI refresh cancelled after {completed}/{total} images.",
                 &[("completed", &state.completed), ("total", &state.total)],
             )
-        } else if state.failures.is_empty() {
+        } else if missing.is_empty() {
             if succeeded == 1 {
                 tr_fmt(
                     "Regenerated AI results for {count} image.",
@@ -1000,15 +1150,15 @@ impl CalibRawApp {
                 &[
                     ("succeeded", &succeeded),
                     ("total", &state.total),
-                    ("failures", &state.failures.join(" · ")),
+                    ("failures", &missing.join(" · ")),
                 ],
             )
         };
         self.library.set_status(summary.clone());
-        if state.failures.is_empty() {
-            self.announce(summary);
-        } else {
+        if failed {
             self.report_error(ErrorKind::AiMaskRefresh, summary);
+        } else {
+            self.announce(summary);
         }
         self.egui_ctx.request_repaint();
     }
@@ -1017,7 +1167,7 @@ impl CalibRawApp {
 /// What a library job does, which its progress dialog says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LibraryJob {
-    /// Edits are read and written in one step that cannot be stopped.
+    /// Reads and writes edits.
     Adjust,
     CreateFolder,
     /// Adds virtual copies.
@@ -1068,10 +1218,19 @@ impl LibraryJob {
     }
 }
 
+/// A library job and what its dialog shows of it.
+pub(super) struct RunningLibraryJob {
+    job: LibraryJob,
+    /// The photos of a job that can stop between them. One photo is changed in
+    /// a step that cannot be stopped.
+    steps: Option<JobSteps>,
+    state: AdjustmentJob,
+}
+
 type FinishAdjustment = Box<dyn FnOnce(&mut CalibRawApp, &eframe::Frame, &egui::Context) + Send>;
 type ReadAdjustments = Box<dyn FnOnce() -> FinishAdjustment + Send>;
 
-pub(super) enum AdjustmentJob {
+enum AdjustmentJob {
     AfterSaves(ReadAdjustments),
     Running(mpsc::Receiver<FinishAdjustment>),
 }
@@ -1096,6 +1255,24 @@ impl CalibRawApp {
         self.start_library_job(LibraryJob::Adjust, read, finish);
     }
 
+    /// [`Self::start_library_steps`], except that a single photo of a folder is
+    /// done right away: several would hold up the frame on any storage.
+    pub(crate) fn queue_library_steps<T: Send + 'static>(
+        &mut self,
+        job: LibraryJob,
+        frame: &eframe::Frame,
+        photos: usize,
+        work: impl FnOnce(&JobSteps) -> T + Send + 'static,
+        finish: impl FnOnce(&mut CalibRawApp, &eframe::Frame, &egui::Context, T) + Send + 'static,
+    ) {
+        if photos > 1 || !self.caps().has_folders() {
+            self.start_library_steps(job, photos, work, finish);
+        } else {
+            let result = work(&JobSteps::new(photos));
+            finish(self, frame, &self.egui_ctx.clone(), result);
+        }
+    }
+
     /// Runs `work` on a worker once the saves queued so far have been written,
     /// then `finish` with its result between two frames. A dialog says what
     /// `job` does and blocks the app until then.
@@ -1105,11 +1282,36 @@ impl CalibRawApp {
         work: impl FnOnce() -> T + Send + 'static,
         finish: impl FnOnce(&mut CalibRawApp, &eframe::Frame, &egui::Context, T) + Send + 'static,
     ) {
-        let work = AdjustmentJob::AfterSaves(Box::new(move || {
+        self.install_library_job(job, None, work, finish);
+    }
+
+    /// [`Self::start_library_job`] for a job that `work` does on `photos`
+    /// photos with the steps it gets. With several, the dialog counts them and
+    /// offers Cancel; `finish` runs also after that, with what was done.
+    pub(crate) fn start_library_steps<T: Send + 'static>(
+        &mut self,
+        job: LibraryJob,
+        photos: usize,
+        work: impl FnOnce(&JobSteps) -> T + Send + 'static,
+        finish: impl FnOnce(&mut CalibRawApp, &eframe::Frame, &egui::Context, T) + Send + 'static,
+    ) {
+        let steps = JobSteps::new(photos);
+        let shown = (photos > 1).then(|| steps.clone());
+        self.install_library_job(job, shown, move || work(&steps), finish);
+    }
+
+    fn install_library_job<T: Send + 'static>(
+        &mut self,
+        job: LibraryJob,
+        steps: Option<JobSteps>,
+        work: impl FnOnce() -> T + Send + 'static,
+        finish: impl FnOnce(&mut CalibRawApp, &eframe::Frame, &egui::Context, T) + Send + 'static,
+    ) {
+        let state = AdjustmentJob::AfterSaves(Box::new(move || {
             let result = work();
             Box::new(move |app, frame, ctx| finish(app, frame, ctx, result))
         }));
-        self.adjustment_job = Some((job, work));
+        self.adjustment_job = Some(RunningLibraryJob { job, steps, state });
         // The status the job leaves is its own report (`LibraryJob::done`).
         self.library.set_status("");
         self.egui_ctx.request_repaint();
@@ -1117,19 +1319,32 @@ impl CalibRawApp {
 
     pub(super) fn poll_adjustment_job(&mut self, frame: &eframe::Frame) {
         match self.adjustment_job.as_ref() {
-            Some((_, AdjustmentJob::AfterSaves(_)))
-                if !self.library.review_saves_pending()
-                    && self.persistence.sidecar_in_flight.is_none()
-                    && self.persistence.sidecar_pending.is_empty() =>
+            Some(RunningLibraryJob {
+                state: AdjustmentJob::AfterSaves(_),
+                ..
+            }) if !self.library.review_saves_pending()
+                && self.persistence.sidecar_in_flight.is_none()
+                && self.persistence.sidecar_pending.is_empty() =>
             {
-                let Some((job, AdjustmentJob::AfterSaves(work))) = self.adjustment_job.take()
+                let Some(RunningLibraryJob {
+                    job,
+                    steps,
+                    state: AdjustmentJob::AfterSaves(work),
+                }) = self.adjustment_job.take()
                 else {
                     return;
                 };
-                let running = AdjustmentJob::Running(spawn_ui_worker(&self.egui_ctx, work));
-                self.adjustment_job = Some((job, running));
+                self.adjustment_job = Some(RunningLibraryJob {
+                    job,
+                    steps,
+                    state: AdjustmentJob::Running(spawn_ui_worker(&self.egui_ctx, work)),
+                });
             }
-            Some((job, AdjustmentJob::Running(receiver))) => {
+            Some(RunningLibraryJob {
+                job,
+                state: AdjustmentJob::Running(receiver),
+                ..
+            }) => {
                 let job = *job;
                 let result = receiver.try_recv();
                 if matches!(result, Err(mpsc::TryRecvError::Empty)) {
@@ -1148,6 +1363,46 @@ impl CalibRawApp {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The blocking dialog of the running library job.
+    pub(super) fn show_library_job_dialog(&mut self, ctx: &egui::Context) {
+        let Some(RunningLibraryJob { job, steps, .. }) = self.adjustment_job.as_ref() else {
+            return;
+        };
+        let (job, steps) = (*job, steps.clone());
+        let (progress, cancel) = match &steps {
+            Some(steps) => {
+                let (done, total) = steps.done();
+                (
+                    ForegroundProgress::units(done as u64, total as u64, None, job.status()),
+                    if steps.cancelled() {
+                        ProgressCancel::Stopping
+                    } else {
+                        ProgressCancel::Offered
+                    },
+                )
+            }
+            None => (
+                ForegroundProgress::indeterminate(job.status()),
+                ProgressCancel::Unavailable,
+            ),
+        };
+        let tip = self.progress_tip(ctx);
+        let cancelled = ProgressDialog {
+            id: "library-adjustment-progress",
+            title: job.title(),
+            tiles: None,
+            progress: &progress,
+            cancel,
+            warning: None,
+            tip,
+            done: job.done(),
+        }
+        .show(ctx);
+        if let Some(steps) = steps.filter(|_| cancelled) {
+            steps.cancel();
         }
     }
 }

@@ -67,6 +67,20 @@ impl ExportNameContext {
             focal_length,
         }
     }
+
+    /// What the placeholder `token`, in lower case, stands for.
+    pub(crate) fn value(&self, token: &str) -> Option<String> {
+        match token {
+            "originalname" => Some(self.original_name.clone()),
+            "currentdate" => Some(self.current_date.clone()),
+            "editeddate" => Some(self.edited_date.clone()),
+            "iso" => Some(format_iso(self.iso_speed)),
+            "shutterspeed" => Some(format_shutter_speed(self.shutter_seconds)),
+            // Keep the common transposition as an alias for templates typed from memory.
+            "focallength" | "focallenght" => Some(format_focal_length(self.focal_length)),
+            _ => None,
+        }
+    }
 }
 
 pub(crate) fn sanitize_template_setting(template: &str) -> String {
@@ -90,27 +104,36 @@ pub(crate) fn render_export_stem(
     template: &str,
     context: &ExportNameContext,
 ) -> Result<String, String> {
+    render_name_template(template, |token| context.value(token))
+}
+
+/// The file stem `template` makes, each placeholder in braces replaced by its
+/// `value`, which gets its name in lower case and is `None` for an unknown one.
+pub(crate) fn render_name_template(
+    template: &str,
+    mut value: impl FnMut(&str) -> Option<String>,
+) -> Result<String, String> {
     let template = template.trim();
     if template.is_empty() {
-        return Err(tr("The export name template cannot be empty.").to_owned());
+        return Err(tr("The name template cannot be empty.").to_owned());
     }
 
-    let mut rendered = String::with_capacity(template.len() + context.original_name.len());
+    let mut rendered = String::with_capacity(template.len());
     let mut remaining = template;
     while let Some(open) = remaining.find('{') {
         if remaining[..open].contains('}') {
-            return Err(tr("The export name template contains an unmatched `}`.").to_owned());
+            return Err(tr("The name template contains an unmatched `}`.").to_owned());
         }
         rendered.push_str(&remaining[..open]);
         let token_start = open + 1;
         let Some(close_offset) = remaining[token_start..].find('}') else {
-            return Err(tr("The export name template contains an unmatched `{`.").to_owned());
+            return Err(tr("The name template contains an unmatched `{`.").to_owned());
         };
         let close = token_start + close_offset;
         let token = &remaining[token_start..close];
-        let value = token_value(token, context).ok_or_else(|| {
+        let value = value(&token.trim().to_ascii_lowercase()).ok_or_else(|| {
             tr_fmt(
-                "Unknown export name placeholder `{placeholder}`. Use one of the placeholders shown below.",
+                "Unknown name placeholder `{placeholder}`. Use one of the placeholders shown below.",
                 &[("placeholder", &format!("{{{token}}}"))],
             )
         })?;
@@ -118,7 +141,7 @@ pub(crate) fn render_export_stem(
         remaining = &remaining[close + 1..];
     }
     if remaining.contains('}') {
-        return Err(tr("The export name template contains an unmatched `}`.").to_owned());
+        return Err(tr("The name template contains an unmatched `}`.").to_owned());
     }
     rendered.push_str(remaining);
 
@@ -176,19 +199,6 @@ pub(crate) fn edited_time(photo: &PhotoFile) -> Option<SystemTime> {
         .and_then(|metadata| metadata.modified())
         .or_else(|_| std::fs::metadata(photo.path()).and_then(|metadata| metadata.modified()))
         .ok()
-}
-
-fn token_value(token: &str, context: &ExportNameContext) -> Option<String> {
-    match token.trim().to_ascii_lowercase().as_str() {
-        "originalname" => Some(context.original_name.clone()),
-        "currentdate" => Some(context.current_date.clone()),
-        "editeddate" => Some(context.edited_date.clone()),
-        "iso" => Some(format_iso(context.iso_speed)),
-        "shutterspeed" => Some(format_shutter_speed(context.shutter_seconds)),
-        // Keep the common transposition as an alias for templates typed from memory.
-        "focallength" | "focallenght" => Some(format_focal_length(context.focal_length)),
-        _ => None,
-    }
 }
 
 fn format_iso(value: f32) -> String {

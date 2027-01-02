@@ -88,33 +88,44 @@ struct Step<'a> {
 
 impl History {
     /// A paste, reset or import from the library is one step. A no-op keeps redo.
-    pub(super) fn after_library_edit(previous: Option<&LoadedSidecar>, next: &EditState) -> Self {
+    pub(super) fn after_library_edit(
+        previous: Option<&LoadedSidecar>,
+        next: &EditState,
+    ) -> Result<Self, SidecarError> {
         let Some(previous) = previous else {
             // A first paste has no sidecar yet. Keep the starting camera look,
             // just as a reset would. No step for a rating or a bare reset.
             if next.camera_profile.is_some() || !super::edit_state_has_adjustments(next) {
-                return Self::default();
+                return Ok(Self::default());
             }
-            return Self {
+            return Ok(Self {
                 undo: vec![super::reset_edit_state(
                     Some(next),
                     !next.camera_match.is_off(),
                 )],
                 redo: Vec::new(),
-            };
+            });
         };
-        if previous.edits.camera_profile != next.camera_profile {
-            return History::default();
+        let (mut history, incomplete) =
+            previous
+                .history
+                .restore(&previous.edits, previous.stored, || false);
+        // A batch edit has no open document in which to resolve a partial
+        // recovery. Leave this photo untouched and report it to the batch.
+        if incomplete {
+            return Err(SidecarError::Invalid(
+                "cannot replace a sidecar with unreadable history steps".to_owned(),
+            ));
         }
-        let (mut history, _) = previous
-            .history
-            .restore(&previous.edits, previous.stored, || false);
+        if previous.edits.camera_profile != next.camera_profile {
+            return Ok(Self::default());
+        }
         if previous.edits != *next {
             history.redo.clear();
             history.undo.insert(0, previous.edits.clone());
             history.undo.truncate(MAX_HISTORY_STEPS);
         }
-        history
+        Ok(history)
     }
 
     pub(super) fn store(
@@ -270,5 +281,30 @@ impl StoredHistory {
         }
         let incomplete = history.undo.len() + history.redo.len() != count;
         (history, incomplete)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::sidecar;
+
+    #[test]
+    fn a_broken_step_stops_only_its_side_and_cancellation_publishes_nothing() {
+        let old = include_bytes!("../../../../data/formats/sidecar/history-v19.json");
+        let mut file: serde_json::Value = serde_json::from_slice(old).unwrap();
+        let undo = file["history"]["undo"].as_array_mut().unwrap();
+        // The state beyond the gap inherits data from the missing step.
+        undo.extend([serde_json::Value::Null, undo[0].clone()]);
+        let photo = sidecar::decode(&serde_json::to_vec(&file).unwrap()).unwrap();
+        let (cancelled, incomplete) = photo.history.restore(&photo.edits, photo.stored, || true);
+        assert!(!incomplete);
+        assert!(cancelled.undo.is_empty() && cancelled.redo.is_empty());
+
+        let (steps, incomplete) = photo.history.restore(&photo.edits, photo.stored, || false);
+        assert!(incomplete);
+        assert_eq!((steps.undo.len(), steps.redo.len()), (1, 1));
+        assert_eq!(steps.undo[0].masks, photo.edits.masks);
+        assert_eq!(steps.undo[0].exposure.exposure, -0.5);
+        assert_eq!(steps.redo[0].exposure.exposure, 1.5);
     }
 }

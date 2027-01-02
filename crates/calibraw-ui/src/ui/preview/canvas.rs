@@ -91,7 +91,7 @@ pub(super) fn paint_textured_geometry_quad(
 /// the final output view or, with `crop_workspace`, on the uncropped crop
 /// editing canvas. Lens and perspective correction, which a textured quad
 /// cannot follow, are approximated with a dense mesh.
-fn paint_projected_texture(
+pub(super) fn paint_projected_texture(
     ui: &Ui,
     texture_id: egui::TextureId,
     projection: SourceProjection<'_>,
@@ -287,6 +287,18 @@ pub(super) fn paint_final_geometry_overlay_texture(
     source_uv: [f32; 4],
 ) {
     paint_projected_texture(ui, texture_id, projection, texture_uv, source_uv, false);
+}
+
+/// Like [`paint_crop_workspace_texture`] without the opaque backdrop, for
+/// textures drawn over the image.
+pub(super) fn paint_crop_workspace_overlay_texture(
+    ui: &Ui,
+    texture_id: egui::TextureId,
+    projection: SourceProjection<'_>,
+    texture_uv: Rect,
+    source_uv: [f32; 4],
+) {
+    paint_projected_texture(ui, texture_id, projection, texture_uv, source_uv, true);
 }
 
 /// Paints on the uncropped crop-editing canvas, using `projection`'s geometry

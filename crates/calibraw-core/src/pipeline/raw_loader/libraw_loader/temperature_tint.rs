@@ -37,6 +37,19 @@ fn memoized<K: PartialEq, V: Clone>(
     value
 }
 
+/// `AnalogBalance * CameraCalibration * ColorMatrix` interpolated at `weight`.
+fn dng_xyz_to_camera(
+    endpoints: &[DngColorEndpoint; 2],
+    analog_balance: [[f32; 4]; 4],
+    weight: f32,
+) -> [[f32; 3]; 4] {
+    let profile = interpolate_endpoints(endpoints, weight);
+    matrix::multiply(
+        matrix::multiply(analog_balance, profile.calibration),
+        profile.color_matrix,
+    )
+}
+
 /// XYZ to camera for a white at `temperature` (K), as the DNG SDK's
 /// `FindXYZtoCamera`: AnalogBalance * CameraCalibration * ColorMatrix with
 /// both interpolated in mired at that temperature. Single-matrix models have
@@ -46,13 +59,11 @@ fn xyz_to_camera_at(color: &CameraColorModel, temperature: f32) -> [[f32; 3]; 4]
         CameraColorModel::Dng {
             endpoints,
             analog_balance,
-        } => {
-            let profile = interpolate_endpoints(endpoints, endpoint_weight(endpoints, temperature));
-            matrix::multiply(
-                matrix::multiply(*analog_balance, profile.calibration),
-                profile.color_matrix,
-            )
-        }
+        } => dng_xyz_to_camera(
+            endpoints,
+            *analog_balance,
+            endpoint_weight(endpoints, temperature),
+        ),
         CameraColorModel::Matrix { xyz_to_camera } => *xyz_to_camera,
     }
 }
@@ -625,12 +636,24 @@ pub(in crate::pipeline::raw_loader) fn temperature_tint_from_coefficients(
 
 /// Passes of the white search in `neutral_white_xyz`, the DNG SDK's limit.
 const MAX_NEUTRAL_PASSES: usize = 30;
+/// Upper bound on bisection steps for `bisect_dual_illuminant_white_uv`
+/// (terminates earlier once `mid as f32` hits an endpoint at `f32` ULP).
+const MAX_WEIGHT_BISECTION_PASSES: usize = 32;
 
 /// The XYZ white (Y = 1) that the camera records as `camera_neutral`, as the
 /// DNG SDK's `dng_color_spec::NeutralToXY`. The matrices depend on the white,
 /// so the search starts at D50 and moves to the white that the matrices at
-/// the last white's temperature give, until it stops moving. A white that
-/// still alternates between two values after the last pass is their mean.
+/// the last white's temperature give, until it stops moving.
+///
+/// Fixed-point iteration can diverge into a 2-cycle when a dual-illuminant
+/// DNG's two `ColorMatrix` entries have strongly different channel ratios
+/// (for example, smartphone DNGs where `dg/dw <= -1`). Averaging the two
+/// oscillating iterates in CIE 1960 `uv` chords across the curved Planckian
+/// locus, adding a large spurious green tint and breaking the inverse of
+/// `temperature_tint_to_coefficients`. When fixed-point iteration does not
+/// converge, solve the scalar fixed point `g(w) = w` on `w in [0, 1]` by
+/// bisection, which brackets a root whenever `g` is continuous on `[0, 1]`,
+/// falling back to a coarse scan if an endpoint is singular.
 fn neutral_white_xyz(color: &CameraColorModel, camera_neutral: [f32; 4]) -> Option<[f32; 3]> {
     // The SDK's tolerance on |dx| + |dy|, applied to CIE 1960 uv.
     const TOLERANCE: f64 = 1e-7;
@@ -640,17 +663,123 @@ fn neutral_white_xyz(color: &CameraColorModel, camera_neutral: [f32; 4]) -> Opti
         xyz_to_uv(matrix::transform(camera_to_xyz, camera_neutral))
     };
     let mut last = xyz_to_uv(DNG_PCS_D50_XYZ)?;
-    for pass in 0..MAX_NEUTRAL_PASSES {
-        let mut next = white_for(last)?;
-        if (next[0] - last[0]).abs() + (next[1] - last[1]).abs() < TOLERANCE {
-            return uv_to_xyz(next);
+    let mut next = last;
+    for _ in 0..MAX_NEUTRAL_PASSES {
+        let Some(candidate) = white_for(last) else {
+            return bisect_dual_illuminant_white_uv(color, camera_neutral).and_then(uv_to_xyz);
+        };
+        if (candidate[0] - last[0]).abs() + (candidate[1] - last[1]).abs() < TOLERANCE {
+            return uv_to_xyz(candidate);
         }
-        if pass == MAX_NEUTRAL_PASSES - 1 {
-            next = [0.5 * (last[0] + next[0]), 0.5 * (last[1] + next[1])];
-        }
-        last = next;
+        next = candidate;
+        std::mem::swap(&mut last, &mut next);
     }
-    uv_to_xyz(last)
+    if let Some(uv) = bisect_dual_illuminant_white_uv(color, camera_neutral) {
+        return uv_to_xyz(uv);
+    }
+    // `last` and `next` hold the final two iterates (swapped at end of pass).
+    uv_to_xyz([0.5 * (last[0] + next[0]), 0.5 * (last[1] + next[1])])
+}
+
+/// Solves `mired_weight(mired(M(w)^+ * camera_neutral)) = w` on `w in [0, 1]`
+/// by bisection for a dual-illuminant DNG whose fixed-point iteration
+/// oscillates.
+fn bisect_dual_illuminant_white_uv(
+    color: &CameraColorModel,
+    camera_neutral: [f32; 4],
+) -> Option<[f64; 2]> {
+    const BRACKET_STEPS: usize = 16;
+    const WEIGHT_TOLERANCE: f64 = 1e-7;
+    let CameraColorModel::Dng {
+        endpoints,
+        analog_balance,
+    } = color
+    else {
+        return None;
+    };
+    let (Some(first_cct), Some(second_cct)) = (endpoints[0].cct, endpoints[1].cct) else {
+        return None;
+    };
+    let first_mired = 1_000_000.0 / f64::from(first_cct.max(1.0));
+    let second_mired = 1_000_000.0 / f64::from(second_cct.max(1.0));
+    let denom = second_mired - first_mired;
+    if denom.abs() < 1e-8 {
+        return None;
+    }
+    // Evaluate in mired via `uv_mired_tint` so whites bluer than infinite
+    // Kelvin (`mired <= 0`) saturate cleanly to the hot endpoint instead of
+    // leaving a `None` hole in `[0, 1]`.
+    let eval = |weight: f64| -> Option<([f64; 2], f64)> {
+        let xyz_to_camera = dng_xyz_to_camera(endpoints, *analog_balance, weight as f32);
+        let uv = xyz_to_uv(matrix::transform(
+            pseudoinverse(xyz_to_camera),
+            camera_neutral,
+        ))?;
+        let (mired, _) = uv_mired_tint(uv)?;
+        let next_weight = ((mired.max(0.0) - first_mired) / denom).clamp(0.0, 1.0);
+        Some((uv, next_weight - weight))
+    };
+
+    // Prefer the full `[0, 1]` bracket when both endpoints evaluate, which
+    // guarantees `residual(0) >= 0 >= residual(1)`. Fall back to a coarse scan
+    // only if an endpoint is singular.
+    let bracket = match (eval(0.0), eval(1.0)) {
+        (Some((uv_lo, r_lo)), _) if r_lo.abs() < WEIGHT_TOLERANCE => return Some(uv_lo),
+        (_, Some((uv_hi, r_hi))) if r_hi.abs() < WEIGHT_TOLERANCE => return Some(uv_hi),
+        (Some((uv_lo, r_lo)), Some((uv_hi, r_hi))) if (r_lo > 0.0) != (r_hi > 0.0) => {
+            Some(((0.0, uv_lo, r_lo), (1.0, uv_hi, r_hi)))
+        }
+        _ => {
+            let mut prev: Option<(f64, [f64; 2], f64)> = None;
+            let mut found = None;
+            for step in 0..=BRACKET_STEPS {
+                let weight = step as f64 / BRACKET_STEPS as f64;
+                let Some((uv, residual)) = eval(weight) else {
+                    prev = None;
+                    continue;
+                };
+                if residual.abs() < WEIGHT_TOLERANCE {
+                    return Some(uv);
+                }
+                if let Some((pw, puv, pr)) = prev {
+                    if (pr > 0.0) != (residual > 0.0) {
+                        found = Some(((pw, puv, pr), (weight, uv, residual)));
+                        break;
+                    }
+                }
+                prev = Some((weight, uv, residual));
+            }
+            found
+        }
+    };
+
+    let ((mut lo, mut lo_uv, mut lo_res), (mut hi, mut hi_uv, mut hi_res)) = bracket?;
+    for _ in 0..MAX_WEIGHT_BISECTION_PASSES {
+        let mid = 0.5 * (lo + hi);
+        if mid as f32 == lo as f32 || mid as f32 == hi as f32 {
+            break;
+        }
+        let Some((uv_mid, residual)) = eval(mid) else {
+            break;
+        };
+        if residual.abs() < WEIGHT_TOLERANCE {
+            return Some(uv_mid);
+        }
+        if (residual > 0.0) == (lo_res > 0.0) {
+            lo = mid;
+            lo_uv = uv_mid;
+            lo_res = residual;
+        } else {
+            hi = mid;
+            hi_uv = uv_mid;
+            hi_res = residual;
+        }
+    }
+    Some(if lo_res.abs() <= hi_res.abs() {
+        lo_uv
+    } else {
+        hi_uv
+    })
 }
 
 /// Temperature (K) and tint of an XYZ white, each limited to its supported

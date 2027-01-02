@@ -166,6 +166,7 @@ where
         masks,
         remove,
         look,
+        local_white_balance,
         outputs: _,
         tile_spec,
         window,
@@ -250,7 +251,8 @@ where
         raw.width,
         raw.height,
     ))
-    .with_look_lut(look);
+    .with_look_lut(look)
+    .with_local_white_balance(local_white_balance);
     let export_mask_edge = export_tile_mask_atlas_edge(
         masks,
         [raw.width, raw.height],
@@ -335,6 +337,7 @@ where
         masks,
         remove,
         look,
+        local_white_balance,
         geometry,
         raw_stage_kept: false,
         clock: &clock,
@@ -755,6 +758,7 @@ pub(super) struct ExportTileInputs<'a> {
     masks: &'a MaskStack,
     remove: &'a RemoveEditState,
     look: Option<&'a ResolvedLook>,
+    local_white_balance: Option<&'a Arc<calibraw_core::pipeline::LocalWhiteBalanceMap>>,
     geometry: GeometryTransform,
     /// Whether the tone prepass kept every tile's RAW-stage scene: the RAW
     /// stage, the only reader of the RAW tile's textures, then does not run
@@ -785,6 +789,7 @@ impl ExportTileInputs<'_> {
             masks,
             remove,
             look,
+            local_white_balance,
             geometry,
             clock,
             ..
@@ -823,6 +828,7 @@ impl ExportTileInputs<'_> {
             )
             .with_vignette_geometry(geometry)
             .with_look_lut(look)
+            .with_local_white_balance(local_white_balance)
             .with_global_tone_histogram_bounds(
                 tile.core_x,
                 tile.core_y,
@@ -915,7 +921,8 @@ impl ExportTileInputs<'_> {
             mask_source_region_uv(mask_region, raw.width, raw.height),
             mask_extent,
         )
-        .with_look_lut(self.look);
+        .with_look_lut(self.look)
+        .with_local_white_balance(self.local_white_balance);
         self.mask_ahead.borrow_mut().upload(
             MaskUpload {
                 pipeline: self.pipeline,
@@ -1311,6 +1318,10 @@ pub(super) const MAX_PADDED_TILE_EDGE: u32 = 1024 + 2 * 768;
 
 /// Largest export tile core: the one the narrowest halo leaves.
 const MAX_TILE_CORE: u32 = MAX_PADDED_TILE_EDGE - 2 * MIN_EXPORT_TILE_HALO;
+/// Smallest export tile core.
+const MIN_TILE_CORE: u32 = 64;
+// The widest halo an edit can need leaves room for a core.
+const _: () = assert!(2 * EXPORT_TILE_HALO + MIN_TILE_CORE <= MAX_PADDED_TILE_EDGE);
 
 /// Bytes of the source band an export holds: a fixed amount on a computer, and
 /// on a phone or tablet the 64 MiB the 384 MiB GPU floor allows, scaled like
@@ -1336,8 +1347,8 @@ fn validate_tile_spec(spec: TileSpec) -> Result<()> {
     let maximum_core = MAX_TILE_CORE;
     let scale = TONE_GUIDE_CELL_SIZE;
     anyhow::ensure!(
-        (64..=maximum_core).contains(&spec.core_edge),
-        "export tile core must be between 64 and {maximum_core} pixels"
+        (MIN_TILE_CORE..=maximum_core).contains(&spec.core_edge),
+        "export tile core must be between {MIN_TILE_CORE} and {maximum_core} pixels"
     );
     anyhow::ensure!(
         (MIN_EXPORT_TILE_HALO..=EXPORT_TILE_HALO).contains(&spec.halo),
@@ -1368,7 +1379,7 @@ pub(super) fn bounded_tile_spec(mut spec: TileSpec, source_width: u32) -> Result
     validate_tile_spec(spec)?;
     let aligned_rows = max_export_band_rows(source_width)?.min(spec.core_edge);
     anyhow::ensure!(
-        aligned_rows >= 64,
+        aligned_rows >= MIN_TILE_CORE,
         "the source image is too wide for the bounded export memory budget"
     );
     spec.core_edge = spec.core_edge.min(aligned_rows);

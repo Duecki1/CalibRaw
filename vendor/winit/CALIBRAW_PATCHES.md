@@ -73,6 +73,17 @@ did nothing and a hovering mouse had no position (issue #239). Upstream's
 `master` (`winit-android`) still skips mouse input; remove this part when a
 release handles it.
 
+## Android: soft keyboard
+
+- `src/platform_impl/android/mod.rs`: `Window::set_ime_allowed` does nothing.
+
+Upstream shows and hides the soft keyboard there. egui-winit 0.36 calls it with
+`false` and then `true` whenever a press interrupts the composition, and with
+`false` while the focused field is scrolled out of view, so the keyboard closed
+and opened again and again (issue #295). CalibRaw shows and hides it itself
+(`crates/calibraw-ui/src/ui/soft_keyboard.rs`). This part stays for as long as
+the app does.
+
 ## macOS: forward `application:openURLs:`
 
 - `src/platform/macos.rs`: `set_open_files_handler`, a public function.

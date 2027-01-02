@@ -5,7 +5,7 @@
 use anyhow::{anyhow, bail, Context, Result};
 use calibraw_cli::pipeline::camera_look::{
     fit_camera_look, linear_srgb_to_lab, CameraLook, CameraLookFit, CameraLookFitError, FitStage,
-    FitVerdict,
+    FitVerdict, SceneOffsets,
 };
 use calibraw_cli::pipeline::{
     build_proxy, is_camera_raw_path, load_raw_embedded_thumbnail, load_raw_file, ExposureParams,
@@ -65,14 +65,14 @@ fn run() -> Result<()> {
     };
 
     print!(
-        "{:<34} {:>9} {:>6} {:>5} {:>6}",
-        "file", "preview", "scale", "corr", "EV"
+        "{:<34} {:>9} {:>6} {:>5} {:>6} {:>7}",
+        "file", "preview", "scale", "corr", "EV", "corners"
     );
     for stage in STAGES {
         print!(" {:>11}", stage.label());
     }
     println!(
-        " {:>11} {:>13} {:>5} {:>5} {:>5} {:>8} {:>6} {:<25} {:>16}",
+        " {:>11} {:>13} {:>5} {:>5} {:>5} {:>8} {:>6} {:<25} {:<13} {:>16}",
         "selected",
         "R/B EV",
         "greys",
@@ -81,9 +81,10 @@ fn run() -> Result<()> {
         "verdict",
         "fit by",
         "worst colour share hue dE",
+        "contrast",
         "setup/renders/fit ms"
     );
-    println!("{:>69}  (held-out CIEDE2000 mean/p90)", "");
+    println!("{:>77}  (held-out CIEDE2000 mean/p90)", "");
 
     let mut fits = Vec::new();
     let mut failures = Vec::new();
@@ -165,10 +166,9 @@ impl Harness {
         if template.is_none() {
             self.templates.push(pipeline.program_template());
         }
-        let render = |ev: f32, balance, look: Option<&ResolvedLook>| -> Result<RawThumbnail> {
+        let render = |scene, look: Option<&ResolvedLook>| -> Result<RawThumbnail> {
             let params = GpuParams::new(&exposure, &masks, &raw)
-                .with_profile_exposure_offset(ev)
-                .with_camera_balance(balance)
+                .with_scene_offsets(scene)
                 .with_look_lut(look);
             pipeline.recompute(&self.queue, &self.device, &params);
             let rgba = pipeline.read_output_region_blocking(
@@ -189,9 +189,9 @@ impl Harness {
         let render_time = Cell::new(Duration::ZERO);
         let renders = Cell::new(0_u32);
         let fit_started = Instant::now();
-        let fit = fit_camera_look(&preview, |ev, balance| {
+        let fit = fit_camera_look(&preview, raw.lens_vignetting(), |scene| {
             let render_started = Instant::now();
-            let image = render(ev, balance, None);
+            let image = render(scene, None);
             render_time.set(render_time.get() + render_started.elapsed());
             renders.set(renders.get() + 1);
             image
@@ -214,11 +214,11 @@ impl Harness {
             let lut = fit.look.as_ref().map(|look| look.resolved(None));
             save_png(&preview, &directory.join(format!("{stem}-1-camera.png")))?;
             save_png(
-                &render(0.0, Default::default(), None)?,
+                &render(SceneOffsets::NONE, None)?,
                 &directory.join(format!("{stem}-2-canonical.png")),
             )?;
             save_png(
-                &render(0.0, Default::default(), lut.as_ref())?,
+                &render(SceneOffsets::NONE, lut.as_ref())?,
                 &directory.join(format!("{stem}-3-matched.png")),
             )?;
         }
@@ -255,14 +255,15 @@ fn display_name(path: &Path) -> String {
 }
 
 fn print_row(name: &str, fit: &CameraLookFit, preview: &RawThumbnail, timing: &Timing) {
-    let ev = fit.full_look.exposure_ev();
-    let [red, blue] = fit.full_look.balance().red_blue_ev();
+    let scene = fit.full_look.scene();
+    let [red, blue] = scene.balance.red_blue_ev();
     print!(
-        "{name:<34} {:>9} {:>6.3} {:>5.3} {:>+6.2}",
+        "{name:<34} {:>9} {:>6.3} {:>5.3} {:>+6.2} {:>+7.2}",
         format!("{}x{}", preview.width, preview.height),
         fit.alignment.scale,
         fit.alignment.correlation,
-        ev
+        scene.exposure_ev,
+        scene.corner_ev
     );
     for stage in STAGES {
         match fit.score(stage) {
@@ -271,7 +272,7 @@ fn print_row(name: &str, fit: &CameraLookFit, preview: &RawThumbnail, timing: &T
         }
     }
     println!(
-        " {:>5.2}/{:<5.2} {red:+6.3}/{blue:+6.3} {:>5.1} {:>5} {:>5} {:>8} {:>6} {:<25} {:>16}",
+        " {:>5.2}/{:<5.2} {red:+6.3}/{blue:+6.3} {:>5.1} {:>5} {:>5} {:>8} {:>6} {:<25} {:<13} {:>16}",
         fit.selected.mean,
         fit.selected.p90,
         fit.look.as_ref().map_or(0.0, grey_tint),
@@ -288,6 +289,10 @@ fn print_row(name: &str, fit: &CameraLookFit, preview: &RawThumbnail, timing: &T
                 colour.hue_rise,
                 colour.delta_e_rise
             )
+        ),
+        fit.worst_contrast.map_or_else(
+            || "-".to_owned(),
+            |contrast| format!("{:<8} {:>4.2}", contrast.label, contrast.ratio())
         ),
         format!(
             "{}/{}x{}/{}",

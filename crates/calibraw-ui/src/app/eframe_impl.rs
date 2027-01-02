@@ -43,6 +43,7 @@ impl CalibRawApp {
     pub(super) fn release_optional_gpu_memory(&mut self) {
         self.discard_auxiliary_previews();
         self.preview.drop_detail_rebuild();
+        self.preview.focus_overlay.release_hidden();
         self.preview.detail_pending_stage = None;
         self.preview.navigation_pending_stage = None;
         self.preview.detail_urgent = false;
@@ -60,6 +61,14 @@ impl CalibRawApp {
         self.persist_performance_settings();
         self.flush_sidecar_on_exit();
         self.finish_library_review_saves_on_exit();
+    }
+
+    /// Saves folders pinned or unpinned, and pins that followed a moved or
+    /// deleted folder.
+    fn save_changed_pinned_folders(&mut self) {
+        if self.library.take_pinned_folders_changed() {
+            self.persist_performance_settings();
+        }
     }
 
     fn stop_ai_after_gpu_failure(&mut self) {
@@ -139,8 +148,8 @@ impl CalibRawApp {
     }
 
     /// Picker and publish results, the back button, the Touch & hold delay,
-    /// system-bar safe areas, the soft keyboard's height, which dialogs stay
-    /// above, and its layout.
+    /// system-bar safe areas, and the soft keyboard's height, which dialogs
+    /// stay above.
     fn handle_android_platform_events(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.poll_android_picker(frame);
         self.poll_android_export_publish();
@@ -153,16 +162,29 @@ impl CalibRawApp {
                 self.close_tour();
             } else if moduwu_design::dismiss_menu_sheet(ui.ctx()) {
                 // Back left a menu's submenu page, or closed the menu.
-            } else if self.library.dismiss_adjustment_dialog()
+            } else if self.library.dismiss_selection_dialog()
                 || self.android_foreground_task_active()
             {
                 ui.ctx().request_repaint();
+            } else if std::mem::take(&mut self.develop_ui.ai_update_prompt)
+                || self.develop_ui.effect_graphics.crop.take().is_some()
+            {
+                // Back closed the dialog.
             } else if self.ui.guide.tour_open() {
                 // After the dialogs, which the tutorial waits behind.
                 self.close_tour();
             } else if self.ui.active_tab == AppTab::Library && self.folders_page_open() {
                 self.set_library_folder_sidebar_open(false);
-            } else if self.ui.active_tab == AppTab::Library && self.library.is_selecting() {
+            } else if self.ui.active_tab == AppTab::Library
+                && self.library.quick_preview_open()
+                // Not behind a dialog that stays.
+                && !self.library.transient_dialog_open()
+            {
+                self.library.close_quick_preview();
+            } else if self.ui.active_tab == AppTab::Library
+                && self.library.is_selecting()
+                && !self.library.transient_dialog_open()
+            {
                 self.library.clear_selection();
             } else if self.ui.active_tab == AppTab::Settings {
                 self.back_from_settings(true);
@@ -178,13 +200,6 @@ impl CalibRawApp {
             moduwu_design::set_long_press_duration(ui.ctx(), self.platform.long_press_duration());
         }
 
-        let numeric_keyboard = moduwu_design::numeric_keyboard_requested(ui.ctx());
-        if numeric_keyboard != self.ui.numeric_keyboard {
-            self.ui.numeric_keyboard = numeric_keyboard;
-            if let Err(error) = self.platform.set_numeric_keyboard(numeric_keyboard) {
-                log::warn!("{error}");
-            }
-        }
         let pixels_per_point = ui.ctx().pixels_per_point();
         let [left, top, right, bottom] = self.platform.system_bar_insets_points(pixels_per_point);
         // egui's content rect does not shrink for Android's system bars, so menus and
@@ -225,6 +240,16 @@ impl CalibRawApp {
                 .show_separator_line(false)
                 .exact_size(right)
                 .show(ui, |_| {});
+        }
+    }
+
+    /// Shows the soft keyboard for the text field that has the focus.
+    fn sync_soft_keyboard(&mut self, ctx: &egui::Context) {
+        let covered = self.platform.keyboard_inset_points(ctx.pixels_per_point());
+        if let Some(keyboard) = self.ui.soft_keyboard.end_frame(ctx, covered) {
+            if let Err(error) = self.platform.set_soft_keyboard(keyboard) {
+                log::warn!("{error}");
+            }
         }
     }
 
@@ -327,7 +352,9 @@ impl CalibRawApp {
         self.render_fitted_exposure();
         if !self.preview.fitted_rendering() {
             self.advance_preview_detail(frame);
-            self.sync_original_preview(frame);
+            if self.sync_original_preview(frame) {
+                return;
+            }
             self.sync_compare_original(frame);
         }
         self.poll_compare_reference();
@@ -341,6 +368,7 @@ impl CalibRawApp {
 
         self.update_preview_histogram(frame);
         self.refresh_preview_clipping(frame);
+        self.update_focus_overlay();
 
         // A preview worker requests the frame that takes its render.
         if !self.preview.worker_rendering()
@@ -380,6 +408,7 @@ impl CalibRawApp {
         self.show_missing_lens_profile_dialog(ctx);
         self.show_runtime_restart_dialog(ctx);
         crate::ui::manual_lens_dialog::show(ctx, self);
+        crate::ui::preview::image_crop_dialog::show(ctx, self);
         crate::ui::presets::show_dialogs(ctx, self);
         crate::ui::snapshots::show_dialog(ctx, self);
         self.show_error_dialog(ctx);
@@ -388,20 +417,7 @@ impl CalibRawApp {
         self.show_background_task_dialog(ctx);
         self.show_batch_edits_dialog(ctx);
         self.show_remove_progress_dialog(ctx);
-        if let Some(job) = self.adjustment_job.as_ref().map(|(job, _)| *job) {
-            let tip = self.progress_tip(ctx);
-            crate::ui::progress_dialog::ProgressDialog {
-                id: "library-adjustment-progress",
-                title: job.title(),
-                tiles: None,
-                progress: &ForegroundProgress::indeterminate(job.status()),
-                cancel: crate::ui::progress_dialog::ProgressCancel::Unavailable,
-                warning: None,
-                tip,
-                done: job.done(),
-            }
-            .show(ctx);
-        }
+        self.show_library_job_dialog(ctx);
         // Every progress view of the frame has been drawn.
         self.end_progress_tips();
         // Over the views and behind any dialog above.
@@ -411,7 +427,7 @@ impl CalibRawApp {
 
     /// Records edit history and saves sidecars and developed thumbnails.
     fn sync_persistence(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        let edit_interaction_active = sidecar_interaction_active(ctx);
+        let edit_interaction_active = self.edit_in_progress(ctx);
         self.observe_edit_history(ctx);
         self.schedule_sidecar_autosave(ctx, edit_interaction_active);
         self.poll_sidecar_save();
@@ -452,6 +468,7 @@ impl eframe::App for CalibRawApp {
         if caps.has_folders() {
             self.import_dropped_files(ui.ctx());
         }
+        self.save_changed_pinned_folders();
 
         self.poll_desktop_picker(frame);
         self.poll_open_requests(frame);
@@ -472,13 +489,16 @@ impl eframe::App for CalibRawApp {
         self.poll_workers(frame);
         watch.end_part("results of workers");
         crate::ui::keyboard_focus::begin_frame(ui.ctx());
+        self.follow_typing(ui.ctx());
         self.handle_keyboard_shortcuts(ui.ctx(), frame);
         self.settle_brush_adjust(ui.ctx());
         // Before any view draws, which reads what it turns on.
         self.begin_guide_frame(ui.ctx());
 
         if self.android_foreground_task_active() && !self.adjusting_photos() {
-            show_android_foreground_task_blocker(ui.ctx());
+            // A short file action ends before its dialog shows.
+            let dimmed = self.library.file_action_shows_in().is_none();
+            show_android_foreground_task_blocker(ui.ctx(), dimmed);
         }
 
         let viewport_size = ui.max_rect().size();
@@ -745,10 +765,13 @@ impl eframe::App for CalibRawApp {
                 if let Some((rect, shown)) = list {
                     Sidebar::show_mask_list_on_photo(ui.ctx(), self, frame, rect, canvas, shown);
                 }
-                Sidebar::show_ai_update_on_photo(ui.ctx(), self, frame, canvas);
-                Sidebar::show_remove_draft_on_photo(ui.ctx(), self, frame, canvas);
-                self.show_preview(ui, frame, None, None);
+                let area = Sidebar::docked_photo_area(ui.ctx(), canvas);
+                Sidebar::show_ai_update_on_photo(ui.ctx(), self, frame, area);
+                Sidebar::show_remove_draft_on_photo(ui.ctx(), self, frame, area);
+                let swipe = self.show_preview(ui, frame, None, None);
                 surfaces.round_canvas_corners(ui, canvas, self.develop_ui.filmstrip_open);
+                // Once the photo's frame is drawn: opening the next one closes it.
+                crate::ui::develop::follow_touch_swipe(ui.ctx(), self, swipe, frame);
             }
             AppTab::Settings => Settings::show(ui, self),
         });
@@ -788,6 +811,10 @@ impl eframe::App for CalibRawApp {
             self.sync_task_service(ui.ctx(), shown_progress);
         }
         self.copy_to_system_clipboard(ui.ctx());
+        // Before Tab moves the focus from the field that asked for a keyboard.
+        if caps.is_mobile() {
+            self.sync_soft_keyboard(ui.ctx());
+        }
         crate::ui::keyboard_focus::end_frame(ui.ctx());
         // The only place the system back-press routing is published: after
         // every view and handler has run, so it reflects this frame's state.
@@ -827,7 +854,7 @@ impl eframe::App for CalibRawApp {
 /// task started from a panel shows its dialog a frame before this blocker,
 /// so in the same order the blocker would cover the dialog and take every
 /// tap on its Cancel button.
-pub(super) fn show_android_foreground_task_blocker(ctx: &egui::Context) {
+pub(super) fn show_android_foreground_task_blocker(ctx: &egui::Context, dimmed: bool) {
     let content_rect = ctx.content_rect();
     egui::Area::new(egui::Id::new("android-foreground-task-input-blocker"))
         .order(egui::Order::Middle)
@@ -837,8 +864,10 @@ pub(super) fn show_android_foreground_task_blocker(ctx: &egui::Context) {
         .show(ctx, |ui| {
             let (rect, _response) =
                 ui.allocate_exact_size(content_rect.size(), egui::Sense::click_and_drag());
-            ui.painter()
-                .rect_filled(rect, 0.0, egui::Color32::from_black_alpha(96));
+            if dimmed {
+                ui.painter()
+                    .rect_filled(rect, 0.0, egui::Color32::from_black_alpha(96));
+            }
         });
 }
 

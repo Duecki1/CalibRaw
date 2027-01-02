@@ -1,9 +1,17 @@
 use super::super::*;
 use crate::i18n::{tr, tr_fmt};
-use std::io::BufRead;
+use crate::pipeline::is_supported_image_path;
+use crate::sidecar::xmp_review::XmpSidecarName;
+use std::io::{BufRead, Read};
 
 /// How much of two files [`same_contents`] reads at once.
 const COMPARED_BLOCK_BYTES: usize = 256 * 1024;
+
+/// How much of a file [`copy_file_create_new`] copies before it asks again
+/// whether to stop. A whole number of file system blocks, so that a file
+/// system which shares copied blocks still does (`copy_file_range(2)`, which
+/// [`io::copy`] uses between files on Linux).
+const COPIED_BLOCK_BYTES: u64 = 16 * 1024 * 1024;
 
 /// A file that could not be read or copied, and why.
 type FailedFile = (PathBuf, io::Error);
@@ -27,24 +35,32 @@ fn numbered_file_name(
     file_name
 }
 
-pub(in crate::ui::library) fn copy_file_create_new(
-    source: &Path,
-    destination: &Path,
-) -> io::Result<()> {
+/// Copies `source` to the new file `destination`. Fails once `steps` are
+/// cancelled; a failed copy leaves no file behind.
+fn copy_file_create_new(source: &Path, destination: &Path, steps: &JobSteps) -> io::Result<()> {
     let mut input = OpenOptions::new().read(true).open(source)?;
     let mut output = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(destination)?;
-    let result =
-        io::copy(&mut input, &mut output).and_then(|_| calibraw_core::file_ops::sync_file(&output));
+    let copied = loop {
+        if steps.cancelled() {
+            break Err(io::Error::other(tr("Cancelled")));
+        }
+        match io::copy(&mut (&mut input).take(COPIED_BLOCK_BYTES), &mut output) {
+            Ok(COPIED_BLOCK_BYTES) => {}
+            Ok(_) => break Ok(()),
+            Err(error) => break Err(error),
+        }
+    };
+    let result = copied.and_then(|()| calibraw_core::file_ops::sync_file(&output));
     if result.is_err() {
         drop(output);
         let _ = fs::remove_file(destination);
     } else if let Ok(metadata) = fs::metadata(source) {
         let _ = fs::set_permissions(destination, metadata.permissions());
     }
-    result.map(|_| ())
+    result
 }
 
 /// The versions of a photo that go along when its file is copied, each with
@@ -125,20 +141,22 @@ fn name_is_taken(raw_path: &Path) -> Result<bool, String> {
 /// source of `companions` to its new destination, and the developed thumbnail
 /// of each of `versions` whose sidecar is one of them. Returns `false`, having
 /// copied nothing, when `destination_raw` exists. An error names the file that
-/// could not be copied and leaves none of the copies behind.
+/// could not be copied and leaves none of the copies behind, as it does once
+/// `steps` are cancelled.
 fn copy_raw_with_companions(
     source_raw: &Path,
     destination_raw: &Path,
     companions: &[(PathBuf, PathBuf)],
     versions: &[(PhotoFile, PhotoFile)],
+    steps: &JobSteps,
 ) -> Result<bool, FailedFile> {
-    match copy_file_create_new(source_raw, destination_raw) {
+    match copy_file_create_new(source_raw, destination_raw, steps) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
         Err(error) => return Err((source_raw.to_owned(), error)),
     }
     for (index, (source, destination)) in companions.iter().enumerate() {
-        if let Err(error) = copy_file_create_new(source, destination) {
+        if let Err(error) = copy_file_create_new(source, destination, steps) {
             let _ = fs::remove_file(destination_raw);
             for (_, created) in &companions[..index] {
                 let _ = fs::remove_file(created);
@@ -179,6 +197,7 @@ pub(in crate::ui::library) fn copy_raw_bundle_to_folder(
     requested_name: &std::ffi::OsStr,
     destination_folder: &Path,
     versions: &BundledVersions,
+    steps: &JobSteps,
 ) -> Result<PathBuf, String> {
     let requested_path = Path::new(requested_name);
     if requested_path.file_name() != Some(requested_name)
@@ -216,6 +235,7 @@ pub(in crate::ui::library) fn copy_raw_bundle_to_folder(
             &destination_raw,
             &companions_of(&versions),
             &versions,
+            steps,
         )
         .map_err(|(source, error)| {
             tr_fmt(
@@ -346,13 +366,29 @@ pub(in crate::ui::library) fn rename_raw_bundle(
     if destination_raw == source_raw {
         return Ok(destination_raw);
     }
-    let versions = BundledVersions::all(source_raw)?.moved_to(&destination_raw);
-    let companions = companions_of(&versions);
-    if name_is_taken(&destination_raw)? {
-        return Err(tr_fmt(
+    let taken = |path: &Path| {
+        tr_fmt(
             "{destination_raw} already exists.",
-            &[("destination_raw", &destination_raw.display())],
-        ));
+            &[("destination_raw", &path.display())],
+        )
+    };
+    let versions = BundledVersions::all(source_raw)?.moved_to(&destination_raw);
+    let mut companions = companions_of(&versions);
+    if name_is_taken(&destination_raw)? {
+        return Err(taken(&destination_raw));
+    }
+    let xmp = XmpSidecarName::Basename.path(source_raw);
+    let renamed_xmp = XmpSidecarName::Basename.path(&destination_raw);
+    if xmp != renamed_xmp && xmp.is_file() {
+        let own = !shares_basename(source_raw)?;
+        // Without its XMP the photo would take the one that is there for its
+        // own, unless that is another photo's, which it joins.
+        if renamed_xmp.exists() && (own || !shares_basename(&destination_raw)?) {
+            return Err(taken(&renamed_xmp));
+        }
+        if own {
+            companions.push((xmp, renamed_xmp));
+        }
     }
     // Read before the rename: the cache finds them by the photo's path.
     let developed_thumbnails = versions
@@ -411,6 +447,31 @@ pub(in crate::ui::library) fn rename_raw_bundle(
         );
     }
     Ok(destination_raw)
+}
+
+/// Whether another photo in the folder of `raw_path` has its name but for the
+/// extension, and so shares the XMP of that name
+/// ([`XmpSidecarName::Basename`]).
+fn shares_basename(raw_path: &Path) -> Result<bool, String> {
+    let (Some(folder), Some(name)) = (raw_path.parent(), raw_path.file_stem()) else {
+        return Ok(false);
+    };
+    let unreadable = |error: io::Error| {
+        tr_fmt(
+            "Could not read {source}: {error}",
+            &[("source", &folder.display()), ("error", &error)],
+        )
+    };
+    for entry in fs::read_dir(folder).map_err(unreadable)? {
+        let photo = entry.map_err(unreadable)?.path();
+        let same_name = photo
+            .file_stem()
+            .is_some_and(|other| other.eq_ignore_ascii_case(name));
+        if same_name && photo != raw_path && is_supported_image_path(&photo) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Saves the developed thumbnail of `source`, renamed to `destination`.
@@ -548,6 +609,7 @@ pub(in crate::ui::library) fn import_raw_into_folder(
     source: &Path,
     folder: &Path,
     picked: &mut PickedCompanions,
+    steps: &JobSteps,
 ) -> Result<RawImportOutcome, String> {
     let original_name = source.file_name().map(OsString::from).ok_or_else(|| {
         tr_fmt(
@@ -597,7 +659,7 @@ pub(in crate::ui::library) fn import_raw_into_folder(
                 )
             })
             .collect::<Vec<_>>();
-        if copy_raw_with_companions(source, &destination, &new_companions, &versions)
+        if copy_raw_with_companions(source, &destination, &new_companions, &versions, steps)
             .map_err(failed)?
         {
             return Ok(RawImportOutcome::Imported(destination));
@@ -757,9 +819,12 @@ pub(in crate::ui::library) fn unique_folder_destination(
     ))
 }
 
-pub(in crate::ui::library) fn copy_directory_create_new(
+/// Copies the folder `source` to the new folder `destination`. Fails once
+/// `steps` are cancelled; a failed copy is removed again.
+fn copy_directory_create_new(
     source: &Path,
     destination: &Path,
+    steps: &JobSteps,
 ) -> Result<(), String> {
     let source_metadata = fs::symlink_metadata(source).map_err(|error| {
         tr_fmt(
@@ -800,7 +865,7 @@ pub(in crate::ui::library) fn copy_directory_create_new(
         );
     }
 
-    fn copy_contents(source: &Path, destination: &Path) -> Result<(), String> {
+    fn copy_contents(source: &Path, destination: &Path, steps: &JobSteps) -> Result<(), String> {
         for entry in fs::read_dir(source).map_err(|error| {
             tr_fmt(
                 "Could not read {source}: {error}",
@@ -837,7 +902,7 @@ pub(in crate::ui::library) fn copy_directory_create_new(
                         ],
                     )
                 })?;
-                copy_contents(&source_path, &destination_path)?;
+                copy_contents(&source_path, &destination_path, steps)?;
                 if let Err(error) =
                     calibraw_core::file_ops::sync_parent_directory(&destination_path)
                 {
@@ -847,7 +912,7 @@ pub(in crate::ui::library) fn copy_directory_create_new(
                     );
                 }
             } else if file_type.is_file() {
-                copy_file_create_new(&source_path, &destination_path).map_err(|error| {
+                copy_file_create_new(&source_path, &destination_path, steps).map_err(|error| {
                     tr_fmt(
                         "Could not copy {source_path}: {error}",
                         &[("source_path", &source_path.display()), ("error", &error)],
@@ -869,7 +934,7 @@ pub(in crate::ui::library) fn copy_directory_create_new(
             &[("destination", &destination.display()), ("error", &error)],
         )
     })?;
-    if let Err(error) = copy_contents(source, destination) {
+    if let Err(error) = copy_contents(source, destination, steps) {
         if let Err(cleanup_error) = fs::remove_dir_all(destination) {
             return Err(tr_fmt(
                 "{error} Cleanup of incomplete folder {destination} also failed: {cleanup_error}",
@@ -895,6 +960,7 @@ pub(in crate::ui::library) fn copy_directory_create_new(
 pub(in crate::ui::library) fn import_folder_into_library(
     source: &Path,
     folder: &Path,
+    steps: &JobSteps,
 ) -> Result<PathBuf, String> {
     let source_name = source.file_name().ok_or_else(|| {
         tr_fmt(
@@ -903,7 +969,7 @@ pub(in crate::ui::library) fn import_folder_into_library(
         )
     })?;
     let destination = unique_folder_destination(folder, source_name)?;
-    copy_directory_create_new(source, &destination).map_err(|error| {
+    copy_directory_create_new(source, &destination, steps).map_err(|error| {
         tr_fmt(
             "Could not import folder {source} into {folder}: {error}",
             &[
@@ -937,8 +1003,24 @@ pub(in crate::ui::library) fn folder_operation_progress_status(
     }
 }
 
+/// The name of `operation` in the toolbar.
+pub(in crate::ui::library) fn folder_operation_title(
+    operation: &LibraryFolderOperation,
+) -> &'static str {
+    match operation {
+        LibraryFolderOperation::Create { .. } => tr("New folder"),
+        LibraryFolderOperation::Copy { .. } => tr("Copy Folder"),
+        LibraryFolderOperation::Move { .. } => tr("Move folder"),
+        LibraryFolderOperation::Delete { .. } => tr("Delete Folder"),
+    }
+}
+
+/// Does `operation`. Once `steps` are cancelled, a copy is undone and a
+/// delete keeps the files it has not reached; creating and moving a folder is
+/// one step.
 pub(in crate::ui::library) fn run_folder_operation(
     operation: LibraryFolderOperation,
+    steps: &JobSteps,
 ) -> Result<LibraryFolderOperationResult, String> {
     match operation {
         LibraryFolderOperation::Create { root, parent, name } => {
@@ -977,7 +1059,7 @@ pub(in crate::ui::library) fn run_folder_operation(
                 )
             })?;
             let destination = unique_folder_destination(&destination_parent, name)?;
-            copy_directory_create_new(&source, &destination)?;
+            copy_directory_create_new(&source, &destination, steps)?;
             Ok(LibraryFolderOperationResult::Copied {
                 source,
                 destination,
@@ -1045,12 +1127,18 @@ pub(in crate::ui::library) fn run_folder_operation(
         }
         LibraryFolderOperation::Delete { root, target } => {
             canonical_library_directory(&root, &target, false)?;
-            fs::remove_dir_all(&target).map_err(|error| {
+            let deleted = remove_directory(&target, steps).map_err(|error| {
                 tr_fmt(
                     "Could not delete folder {target}: {error}",
                     &[("target", &target.display()), ("error", &error)],
                 )
             })?;
+            if !deleted {
+                return Err(tr_fmt(
+                    "Stopped deleting folder {target}. What is left of it stays.",
+                    &[("target", &target.display())],
+                ));
+            }
             if let Some(parent) = target.parent() {
                 if let Err(error) = calibraw_core::file_ops::sync_parent_directory(parent) {
                     log::warn!(
@@ -1062,6 +1150,32 @@ pub(in crate::ui::library) fn run_folder_operation(
             Ok(LibraryFolderOperationResult::Deleted(target))
         }
     }
+}
+
+/// Deletes `folder` and everything inside it, without following symbolic
+/// links. Returns `false` once `steps` are cancelled, keeping what it has not
+/// reached.
+fn remove_directory(folder: &Path, steps: &JobSteps) -> io::Result<bool> {
+    for entry in fs::read_dir(folder)? {
+        if steps.cancelled() {
+            return Ok(false);
+        }
+        let entry = entry?;
+        let path = entry.path();
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            if !remove_directory(&path, steps)? {
+                return Ok(false);
+            }
+        } else if let Err(error) = fs::remove_file(&path) {
+            // Windows removes a link to a folder as a folder.
+            if !file_type.is_symlink() || fs::remove_dir(&path).is_err() {
+                return Err(error);
+            }
+        }
+    }
+    fs::remove_dir(folder)?;
+    Ok(true)
 }
 
 pub(in crate::ui::library) fn raw_import_status(result: &RawImportResult) -> String {
@@ -1122,6 +1236,9 @@ pub(in crate::ui::library) fn raw_import_status(result: &RawImportResult) -> Str
             &[("count", &result.failures.len())],
         ));
         parts.push(result.failures.join(" · "));
+    }
+    if result.cancelled {
+        parts.push(tr("Cancelled").to_owned());
     }
     if parts.is_empty() {
         tr("No RAW files or folders were imported.").to_owned()

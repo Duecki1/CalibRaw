@@ -305,8 +305,8 @@ fn apply_local_scene_channel_curve(mask_index: u32, curve: u32, value: f32) -> f
     );
 }
 
-// A mask's master curve, applied as `Tonemap::apply_rgb_master_curve`
-// applies the edit's.
+// A mask's master curve, applied as `Tonemap::apply_rgb_curve` applies the
+// edit's.
 fn apply_local_rgb_master_curve(mask_index: u32, rgb: vec3<f32>) -> vec3<f32> {
     let range = Tonemap::channel_range(rgb);
     let toned_range = vec2<f32>(

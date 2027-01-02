@@ -71,10 +71,14 @@ pub use virtual_copy::{
 // Schema 16 adds the scale of Depth Range masks (`migrations::depth_range_scale`).
 // Schema 17 adds the snapshots (`snapshots`).
 // Schema 18 adds the image a Camera match look is fitted to in place of the embedded preview.
+// Schema 19 adds the parametric curve, Text's width, Image's crop and their blend modes.
+// Schema 20 adds the Surface effect.
+// Schema 21 adds the spatial mixed-light white-balance map (`local_white_balance`).
+// Schema 22 adds the exposure a Camera match look gives the corners.
+// Schema 23 adds per-photo undo and redo. Older editors would drop them on save.
 // A sidecar uses the oldest schema that holds its edits, and at least 17 with snapshots
 // (`migrations::older_readers`).
-// Schema 19 adds per-photo undo and redo. Older editors would drop them on save.
-pub const SIDECAR_SCHEMA_VERSION: u32 = 19;
+pub const SIDECAR_SCHEMA_VERSION: u32 = 23;
 /// Mixed into a developed thumbnail's saved fingerprint. Changing it renders
 /// every edited thumbnail again, so a rendering change that is slight at
 /// thumbnail size, or limited to some photos, keeps it and decides per photo
@@ -430,6 +434,13 @@ pub struct EditState {
     /// The saved form of a `CameraProfileChoice`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_profile: Option<PathBuf>,
+    /// `camera_profile` is the one new photos start with, which the Library
+    /// gave the photo without reading it, so it may not fit the photo's
+    /// camera. Opening the photo then takes the automatic profile as a first
+    /// open does, without reporting it, and settles the choice. Left out of
+    /// files once it is settled, which stay as they were.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub camera_profile_unchecked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look_lut: Option<LookLut>,
     /// Camera match: off, or on with the look fitted to this photo's own
@@ -438,6 +449,11 @@ pub struct EditState {
     /// (`transfer_edits`).
     #[serde(flatten)]
     pub camera_match: CameraMatch,
+    /// Optional spatial white-balance residual map produced by Auto white
+    /// balance on mixed-lighting scenes. Specific to this photo; presets and
+    /// copied adjustments do not carry it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_white_balance: Option<Arc<crate::pipeline::LocalWhiteBalanceMap>>,
     pub masks: Arc<MaskStack>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject_refinement: Option<SubjectRefinement>,
@@ -464,6 +480,9 @@ impl EditState {
         if !stored.card_on(CardSwitch::CameraMatch) {
             self.camera_match = CameraMatch::Off;
         }
+        if !stored.card_on(CardSwitch::Color) {
+            self.local_white_balance = None;
+        }
         if self.masks.has_cards_off() {
             Arc::make_mut(&mut self.masks).apply_card_switches();
         }
@@ -487,8 +506,10 @@ pub fn default_edit_state() -> EditState {
         exposure: ExposureParams::scene_referred_default(),
         geometry: GeometryTransform::default(),
         camera_profile: None,
+        camera_profile_unchecked: false,
         look_lut: None,
         camera_match: CameraMatch::Off,
+        local_white_balance: None,
         masks: Arc::new(MaskStack::default()),
         subject_refinement: None,
         lens: LensEditState::default(),
@@ -530,6 +551,7 @@ pub fn edit_state_has_adjustments(edits: &EditState) -> bool {
         || edits.subject_refinement != default.subject_refinement
         || edits.lens != default.lens
         || edits.remove != default.remove
+        || edits.local_white_balance != default.local_white_balance
         || edits.camera_match.reference_image().is_some()
 }
 
@@ -814,9 +836,13 @@ impl From<std::io::Error> for SidecarError {
     }
 }
 
+mod batch_edit;
 mod desktop;
 mod transfer;
 
+pub use batch_edit::{
+    BatchAiDenoise, BatchEdit, BatchLens, BatchNoiseReduction, BatchRotation, ToneShift,
+};
 pub(crate) use transfer::is_manual_mask_kind;
 pub use transfer::{
     adjustment_group_is_edited, transfer_edits, AdjustmentCopySettings, AdjustmentPasteMode,
@@ -980,6 +1006,10 @@ fn decode_versioned_document(
         | migrations::older_readers::V16_SCHEMA_VERSION
         | migrations::older_readers::V17_SCHEMA_VERSION
         | migrations::older_readers::V18_SCHEMA_VERSION
+        | migrations::older_readers::V19_SCHEMA_VERSION
+        | migrations::older_readers::V20_SCHEMA_VERSION
+        | migrations::older_readers::V21_SCHEMA_VERSION
+        | migrations::older_readers::V22_SCHEMA_VERSION
         | SIDECAR_SCHEMA_VERSION => Ok((document()?, None)),
         version if version > SIDECAR_SCHEMA_VERSION => Err(SidecarError::Unsupported(format!(
             "sidecar schema {version} is newer than supported schema {SIDECAR_SCHEMA_VERSION}"
@@ -1062,6 +1092,10 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
         Some(_) => Some(EditFingerprint::of(&document.edits)?),
         None => None,
     };
+    let history_migrated = migrations::persistent_history::needs_rewrite(
+        header.schema_version,
+        !document.history.is_empty(),
+    );
     Ok(LoadedSidecar {
         edits: document.edits,
         review: PhotoReview {
@@ -1074,7 +1108,8 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
         stored: StoredEdits::in_sidecar(document.edit_fingerprint, document.history_revision),
         history: document.history,
         snapshots: document.snapshots,
-        migrated: depth_migrated
+        migrated: history_migrated
+            || depth_migrated
             || depth_model_migrated
             || restored_depth.normals_migrated
             || edits_migrated

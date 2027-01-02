@@ -2,6 +2,7 @@ use super::calibration::Calibration;
 use super::card_switches::CardSwitches;
 use super::film_negative::FilmSource;
 use super::noise::DenoiseQuality;
+use super::parametric_curve::ParametricCurve;
 use super::sigmoid::{SceneRendering, SigmoidParams};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -465,6 +466,10 @@ pub struct ExposureParams {
     /// tonemap.wgsl). Left out of files while zero, which stay as they were.
     #[serde(default, skip_serializing_if = "super::geometry::is_zero")]
     pub brightness: f32,
+    /// Applied before [`Self::tone_curve`]. Left out of files while at rest,
+    /// which stay as they were.
+    #[serde(default, skip_serializing_if = "ParametricCurve::is_default")]
+    pub parametric_curve: ParametricCurve,
     pub tone_curve: PointCurve,
     /// How [`Self::tone_curve`] treats colour; the red, green and blue
     /// curves are per channel either way. Written in every file: one without
@@ -633,6 +638,7 @@ pub fn sigmoid_contrast_from_percent(contrast: f32) -> f32 {
 
 impl ExposureParams {
     pub fn sanitize_tone_curves(&mut self) {
+        self.parametric_curve.sanitize();
         self.tone_curve.sanitize();
         self.tone_curve_red.sanitize();
         self.tone_curve_green.sanitize();
@@ -689,6 +695,7 @@ impl Default for ExposureParams {
             vibrance: 0.0,
             treatment: Treatment::Color,
             brightness: 0.0,
+            parametric_curve: ParametricCurve::default(),
             tone_curve: PointCurve::linear(),
             tone_curve_response: ToneResponse::Rgb,
             tone_curve_red: PointCurve::linear(),

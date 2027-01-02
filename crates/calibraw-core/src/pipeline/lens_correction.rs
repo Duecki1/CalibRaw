@@ -10,7 +10,7 @@ mod embedded;
 pub use embedded::{EmbeddedLensWarp, FramePlacement, WarpPlane};
 
 use super::lensfun::{apply_lensfun_correction, LensfunLens};
-use super::{LensGeometryMap, LensShadingMap, LoadedRaw};
+use super::{LensGeometryMap, LensShadingMap, LensVignetting, LoadedRaw};
 use anyhow::{anyhow, Result};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -269,7 +269,7 @@ fn apply_vignetting(raw: &LoadedRaw, model: &ManualLensModel) -> Result<LoadedRa
     let shading = LensShadingMap::from_fn(|[u, v]| [gain([u * extent[0], v * extent[1]]); 4])
         .ok_or_else(|| anyhow!("manual vignetting produced invalid gains"))?;
     Ok(LoadedRaw {
-        lens_shading: Some(shading.after(raw.lens_shading.as_ref())),
+        lens_shading: Some(shading.after(raw.lens_shading.as_ref(), LensVignetting::Manual)),
         ..raw.clone()
     })
 }

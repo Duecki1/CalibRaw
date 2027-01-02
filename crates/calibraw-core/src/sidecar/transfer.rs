@@ -254,6 +254,11 @@ pub fn transfer_edits(
             .exposure
             .copy_group_from(&source.exposure, group);
     }
+    if selection.adjustment_groups.contains(AdjustmentGroup::Color) {
+        // Local mixed-light maps belong to the photo they were estimated on;
+        // transferring another Color edit replaces its white balance instead.
+        destination.local_white_balance = None;
+    }
     if selection
         .adjustment_groups
         .contains(AdjustmentGroup::Detail)
@@ -288,6 +293,7 @@ pub fn transfer_edits(
     if selection.camera_profile {
         let camera_profile_changed = destination.camera_profile != source.camera_profile;
         destination.camera_profile = source.camera_profile.clone();
+        destination.camera_profile_unchecked = source.camera_profile_unchecked;
         if camera_profile_changed && !destination.masks.content_dependencies().is_empty() {
             destination.ai_masks_need_update = true;
         }

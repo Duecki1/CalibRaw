@@ -53,6 +53,10 @@
 //!   first open (`LensSource::Automatic`, `ExposureParams::detail_pending`):
 //!   it applies the matched lens profile and keeps the detail settings as
 //!   stored. No edit is lost, so these keep the schema they had.
+//! - Every reader up to v1.6.1 ignores that a camera profile is the one new
+//!   photos start with (`EditState::camera_profile_unchecked`): it says so when
+//!   the profile does not fit the photo's camera, and takes the automatic one
+//!   all the same.
 //! - Every reader up to v1.6.1 ignores the scene rendering
 //!   (`scene_rendering`) and renders bright colours, and the Fujifilm DR200
 //!   and DR400 modes' exposure, as it always has. No edit is lost either.
@@ -66,8 +70,20 @@
 //!   to (`camera_match_image`): it would drop the image with its next save and
 //!   fit the look to the embedded preview. Edits with one are written with
 //!   schema 18.
+//! - Readers of schema 18, development builds after v1.6.1, would drop the
+//!   parametric curve, the width of Text's blocks, the crop of Image's images
+//!   and the blend mode of both. Edits with one are written with schema 19.
+//! - Readers before schema 20 cannot decode the Surface effect. Edits with
+//!   one are written with schema 20.
+//! - Readers before schema 21 would drop a spatial mixed-light white-balance
+//!   map (`local_white_balance`). Edits with one are written with schema 21.
+//! - Readers before schema 22 would drop the exposure a Camera match look gives
+//!   the corners (`SceneOffsets::corner_ev`). Edits with one are written with
+//!   schema 22.
 
 use super::effect_sliders::GlobalSliders;
+use crate::pipeline::camera_look::CameraLook;
+use crate::pipeline::graphics::BlendMode;
 use crate::pipeline::{
     CropAspectRatio, ExposureParams, GlowStyle, MaskEffect, MaskRgbImage, MixerHueResponse,
 };
@@ -115,9 +131,21 @@ pub(crate) const V16_SCHEMA_VERSION: u32 = 16;
 /// Last schema whose Camera match looks are all fitted to the embedded
 /// preview, and the oldest with snapshots.
 pub(crate) const V17_SCHEMA_VERSION: u32 = 17;
-/// The newest schema an edit needs: the first whose Camera match can be fitted
-/// to an image the user chose.
+/// Last schema without the parametric curve and without Text's width,
+/// Image's crop and their blend modes.
 pub(crate) const V18_SCHEMA_VERSION: u32 = 18;
+/// Last schema without the Surface effect, and the oldest with the parametric
+/// curve, Text's width, Image's crop and their blend modes.
+pub(crate) const V19_SCHEMA_VERSION: u32 = 19;
+/// Last schema without a spatial mixed-light white-balance map, and the oldest
+/// with the Surface effect.
+pub(crate) const V20_SCHEMA_VERSION: u32 = 20;
+/// Last schema whose Camera match looks leave the corners as they are, and the
+/// oldest with a spatial mixed-light white-balance map (`local_white_balance`).
+pub(crate) const V21_SCHEMA_VERSION: u32 = 21;
+/// The newest schema an edit needs: the first with Camera match looks that
+/// brighten the corners.
+pub(crate) const V22_SCHEMA_VERSION: u32 = 22;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
 /// Effects-card sliders at rest.
@@ -190,8 +218,11 @@ pub(crate) fn serialize_color_range<S: Serializer>(
 /// Shape style and a built-in lens correction, which no earlier reader
 /// decodes, and a mask's Vibrance and Detail card, which earlier readers drop,
 /// need schema 14, scene depth from the current model schema 15, Depth Range
-/// masks that select by distance schema 16 and an image Camera match is fitted
-/// to schema 18.
+/// masks that select by distance schema 16, an image Camera match is fitted to
+/// schema 18, the parametric curve, Text's width, Image's crop and their blend
+/// modes schema 19, the Surface effect schema 20, a spatial mixed-light
+/// white-balance map schema 21 and a Camera match look that brightens the
+/// corners schema 22.
 pub(crate) fn schema_version(edits: &EditState) -> u32 {
     let masks = &edits.masks;
     let uses_effect = |effects: &[MaskEffect]| {
@@ -205,13 +236,35 @@ pub(crate) fn schema_version(edits: &EditState) -> u32 {
                 .iter()
                 .any(|mask| effects.contains(&mask.effect))
     };
-    let shaped_glow = masks
-        .global_effects
-        .iter()
-        .chain(masks.masks.iter().flat_map(|mask| &mask.effect_components))
-        .map(|component| &component.settings)
-        .chain(masks.masks.iter().map(|mask| &mask.effect_settings))
-        .any(|settings| settings.styled_glow.style == GlowStyle::Shape);
+    let effect_settings = || {
+        masks
+            .global_effects
+            .iter()
+            .chain(masks.masks.iter().flat_map(|mask| &mask.effect_components))
+            .map(|component| &component.settings)
+            .chain(masks.masks.iter().map(|mask| &mask.effect_settings))
+    };
+    let shaped_glow =
+        effect_settings().any(|settings| settings.styled_glow.style == GlowStyle::Shape);
+    let blended_or_shaped_graphic = effect_settings().any(|settings| {
+        let mut blocks = settings.text.blocks.as_slice().iter();
+        let mut items = settings.image.items.as_slice().iter();
+        blocks.any(|block| block.width != 0.0 || block.blend != BlendMode::Normal)
+            || items.any(|item| item.crop.is_some() || item.blend != BlendMode::Normal)
+    });
+    let look_scene = edits.camera_match.look().map(CameraLook::scene);
+    if look_scene.is_some_and(|scene| scene.corner_ev != 0.0) {
+        return V22_SCHEMA_VERSION;
+    }
+    if edits.local_white_balance.is_some() {
+        return V21_SCHEMA_VERSION;
+    }
+    if uses_effect(&[MaskEffect::Surface]) {
+        return V20_SCHEMA_VERSION;
+    }
+    if !edits.exposure.parametric_curve.is_default() || blended_or_shaped_graphic {
+        return V19_SCHEMA_VERSION;
+    }
     if edits.camera_match.reference_image().is_some() {
         return V18_SCHEMA_VERSION;
     }
@@ -234,11 +287,7 @@ pub(crate) fn schema_version(edits: &EditState) -> u32 {
     {
         return V14_SCHEMA_VERSION;
     }
-    if edits
-        .camera_match
-        .look()
-        .is_some_and(|look| !look.balance().is_neutral())
-    {
+    if look_scene.is_some_and(|scene| !scene.balance.is_neutral()) {
         return V13_SCHEMA_VERSION;
     }
     if super::highlights_reach::uses_versioned_control(edits) {

@@ -409,4 +409,286 @@ impl LoadedRaw {
         self.profile_color
             .adjusted_white_balance_and_camera_transform(self.wb_coeffs, temperature, tint)
     }
+
+    /// Converts an illuminant log-chroma `uv = [ln(L_R/L_G), ln(L_B/L_G)]`
+    /// estimated in as-shot white-balanced linear sRGB into a [`WhiteBalance`]
+    /// for this camera's white-balance model.
+    ///
+    /// A neutral surface in the as-shot linear sRGB image appears as
+    /// `L_srgb = [exp(u), 1, exp(v)]`. Mapping through `SRGB_TO_REC2020`, the
+    /// inverse of the as-shot camera-to-working matrix, and dividing out
+    /// `wb_coeffs` recovers the raw camera neutral response, which is converted
+    /// to `(kelvin, tint)` via the DNG dual-illuminant solver.
+    pub fn white_balance_from_as_shot_srgb_illuminant(&self, uv: [f32; 2]) -> Option<WhiteBalance> {
+        if self.is_display_referred_raster()
+            || self.is_monochrome_sensor()
+            || !self.has_white_balance_model()
+            || !uv[0].is_finite()
+            || !uv[1].is_finite()
+        {
+            return None;
+        }
+        let u = uv[0].clamp(-2.0, 2.0);
+        let v = uv[1].clamp(-2.0, 2.0);
+        let illuminant_srgb = [u.exp(), 1.0, v.exp()];
+        let illuminant_rec2020 = crate::color_math::linear_srgb_to_rec2020(illuminant_srgb);
+        let cam_to_working: [[f32; 3]; 3] = self
+            .profile_color
+            .cam_to_srgb
+            .map(|row| [row[0], row[1], row[2]]);
+        let working_to_cam = crate::matrix::invert(cam_to_working)?;
+        let cam_balanced = crate::matrix::transform(working_to_cam, illuminant_rec2020);
+        let wb_green = if self.noise_profile.green2_present {
+            0.5 * (self.wb_coeffs[1] + self.wb_coeffs[3])
+        } else {
+            self.wb_coeffs[1]
+        };
+        let as_shot_rgb = [self.wb_coeffs[0], wb_green, self.wb_coeffs[2]];
+        if as_shot_rgb.iter().any(|&g| !g.is_finite() || g <= 1e-6) {
+            return None;
+        }
+        let cam_raw = [
+            cam_balanced[0] / as_shot_rgb[0],
+            cam_balanced[1] / as_shot_rgb[1],
+            cam_balanced[2] / as_shot_rgb[2],
+        ];
+        if cam_raw.iter().any(|&c| !c.is_finite() || c <= 1e-6) {
+            return None;
+        }
+        let offsets = self.white_balance_offsets_from_coefficients([
+            cam_raw[1] / cam_raw[0],
+            1.0,
+            cam_raw[1] / cam_raw[2],
+            1.0,
+        ])?;
+        self.white_balance_from_offsets(offsets)
+    }
+
+    /// Samples this RAW into an `out_width × out_height` grid of as-shot
+    /// white-balanced linear sRGB pixels (`>= 0`), without applying user edits
+    /// or tone mapping. Runs on CPU for off-UI-thread analysis such as Auto
+    /// white balance.
+    pub fn as_shot_linear_srgb_grid(
+        &self,
+        out_width: u32,
+        out_height: u32,
+    ) -> Option<Vec<[f32; 3]>> {
+        if self.is_display_referred_raster()
+            || self.is_monochrome_sensor()
+            || !self.has_white_balance_model()
+            || self.width == 0
+            || self.height == 0
+            || out_width == 0
+            || out_height == 0
+        {
+            return None;
+        }
+        let src_w = self.width as usize;
+        let src_h = self.height as usize;
+        let out_w = out_width as usize;
+        let out_h = out_height as usize;
+        let cam_to_working: [[f32; 3]; 3] = self
+            .profile_color
+            .cam_to_srgb
+            .map(|row| [row[0], row[1], row[2]]);
+        let wb_green = if self.noise_profile.green2_present {
+            0.5 * (self.wb_coeffs[1] + self.wb_coeffs[3])
+        } else {
+            self.wb_coeffs[1]
+        };
+        let clip_level = self.sensor_saturation.level().max(0.01);
+        let clip_threshold = SensorSaturation::CLIP_DETECTION * clip_level;
+        let min_wb = self.wb_coeffs[0]
+            .min(wb_green)
+            .min(self.wb_coeffs[2])
+            .max(1e-4);
+        let neutral_white_cap = clip_level * min_wb;
+        let shading_at = |ox: usize, oy: usize| -> [f32; 3] {
+            let Some(map) = self.lens_shading.as_ref() else {
+                return [1.0; 3];
+            };
+            let u = (ox as f32 + 0.5) / out_w as f32;
+            let v = (oy as f32 + 0.5) / out_h as f32;
+            map.sample_rgb(u, v)
+        };
+        let to_srgb = |cam_balanced: [f32; 3], ox: usize, oy: usize| -> [f32; 3] {
+            let shading = shading_at(ox, oy);
+            let shaded = [
+                cam_balanced[0] * shading[0],
+                cam_balanced[1] * shading[1],
+                cam_balanced[2] * shading[2],
+            ];
+            let rec2020 = crate::matrix::transform(cam_to_working, shaded);
+            let srgb = crate::color_math::rec2020_to_linear_srgb(rec2020);
+            [srgb[0].max(0.0), srgb[1].max(0.0), srgb[2].max(0.0)]
+        };
+
+        let mut grid = Vec::with_capacity(out_w * out_h);
+
+        let sample_rgb_grid = |rgb: &[f32],
+                               check_per_pixel_clip: bool,
+                               clip_shares: Option<&[f32]>,
+                               grid: &mut Vec<[f32; 3]>| {
+            let wb = [self.wb_coeffs[0], wb_green, self.wb_coeffs[2]];
+            for oy in 0..out_h {
+                let y0 = (oy * src_h) / out_h;
+                let y1 = (((oy + 1) * src_h) / out_h).max(y0 + 1).min(src_h);
+                let step_y = (y1 - y0).div_ceil(8).max(1);
+                for ox in 0..out_w {
+                    let x0 = (ox * src_w) / out_w;
+                    let x1 = (((ox + 1) * src_w) / out_w).max(x0 + 1).min(src_w);
+                    let step_x = (x1 - x0).div_ceil(8).max(1);
+                    let mut sums = [0.0f64; 3];
+                    let mut count = 0u64;
+                    for y in (y0..y1).step_by(step_y) {
+                        let row = y * src_w;
+                        for x in (x0..x1).step_by(step_x) {
+                            let idx = (row + x) * 3;
+                            let r = rgb[idx].max(0.0);
+                            let g = rgb[idx + 1].max(0.0);
+                            let b = rgb[idx + 2].max(0.0);
+                            let mut balanced = [r * wb[0], g * wb[1], b * wb[2]];
+                            let clipped = (check_per_pixel_clip
+                                && (r >= clip_threshold
+                                    || g >= clip_threshold
+                                    || b >= clip_threshold))
+                                || clip_shares.is_some_and(|shares| {
+                                    shares[idx] > 0.0
+                                        || shares[idx + 1] > 0.0
+                                        || shares[idx + 2] > 0.0
+                                });
+                            if clipped {
+                                balanced = balanced.map(|c| c.min(neutral_white_cap));
+                            }
+                            sums[0] += f64::from(balanced[0]);
+                            sums[1] += f64::from(balanced[1]);
+                            sums[2] += f64::from(balanced[2]);
+                            count += 1;
+                        }
+                    }
+                    let inv = if count > 0 { 1.0 / count as f64 } else { 0.0 };
+                    let cam_balanced = [
+                        (sums[0] * inv) as f32,
+                        (sums[1] * inv) as f32,
+                        (sums[2] * inv) as f32,
+                    ];
+                    grid.push(to_srgb(cam_balanced, ox, oy));
+                }
+            }
+        };
+
+        if let Some(raster) = self.scene_linear_raster() {
+            if !self.is_camera_linear_raster() {
+                return None;
+            }
+            let (check_per_pixel, shares) = match &self.raster_clipping {
+                RasterClipping::None => (false, None),
+                RasterClipping::PerPixel => (true, None),
+                RasterClipping::Averaged(clip) => (true, Some(clip.shares())),
+            };
+            sample_rgb_grid(raster, check_per_pixel, shares, &mut grid);
+            return Some(grid);
+        }
+
+        if let Some(binned) = self.binned_sensor.as_ref() {
+            let shares = binned.clipping().map(BinnedClipping::shares);
+            sample_rgb_grid(binned.rgb(), true, shares, &mut grid);
+            return Some(grid);
+        }
+
+        if self.raw_pixels.is_empty() {
+            return None;
+        }
+        // Step in complete CFA repeat blocks (2x2 Bayer, 6x6 X-Trans) so every
+        // sample combines co-located red, green and blue photosites without
+        // rainbow subsampling aliasing on fine textures.
+        let period = self.cfa_kind.period() as usize;
+        if src_w < period || src_h < period {
+            return None;
+        }
+        // Cap visited blocks per cell monotonically across sensor sizes (including
+        // 40 MP X-Trans where each 6x6 block already averages 36 photosites).
+        let max_blocks_per_axis = if period <= 2 { 6 } else { 2 };
+
+        for oy in 0..out_h {
+            let mut y0 = (oy * src_h) / out_h;
+            let mut y1 = (((oy + 1) * src_h) / out_h).max(y0 + period).min(src_h);
+            if y1 - y0 < period {
+                y0 = src_h - period;
+                y1 = src_h;
+            }
+            let y_blocks = ((y1 - y0) / period).max(1);
+            let step_by_y = y_blocks.div_ceil(max_blocks_per_axis) * period;
+            for ox in 0..out_w {
+                let mut x0 = (ox * src_w) / out_w;
+                let mut x1 = (((ox + 1) * src_w) / out_w).max(x0 + period).min(src_w);
+                if x1 - x0 < period {
+                    x0 = src_w - period;
+                    x1 = src_w;
+                }
+                let x_blocks = ((x1 - x0) / period).max(1);
+                let step_by_x = x_blocks.div_ceil(max_blocks_per_axis) * period;
+                let mut sums = [0.0f64; 3];
+                let mut block_count = 0u64;
+                let mut by = y0;
+                while by + period <= y1 {
+                    let mut bx = x0;
+                    while bx + period <= x1 {
+                        let mut b_sums = [0.0f64; 3];
+                        let mut b_counts = [0u32; 3];
+                        let mut any_clipped = false;
+                        for dy in 0..period {
+                            let row = (by + dy) * src_w;
+                            for dx in 0..period {
+                                let idx = row + bx + dx;
+                                let channel = usize::from(self.color_indices[idx].min(3));
+                                let norm = self.normalized_sensor_value(idx, 0.0).max(0.0);
+                                if norm >= clip_threshold {
+                                    any_clipped = true;
+                                }
+                                let balanced = norm * self.wb_coeffs[channel];
+                                let rgb_idx = match channel {
+                                    0 => 0,
+                                    2 => 2,
+                                    _ => 1,
+                                };
+                                b_sums[rgb_idx] += f64::from(balanced);
+                                b_counts[rgb_idx] += 1;
+                            }
+                        }
+                        if b_counts[0] > 0 && b_counts[1] > 0 && b_counts[2] > 0 {
+                            let mut rgb = [
+                                (b_sums[0] / f64::from(b_counts[0])) as f32,
+                                (b_sums[1] / f64::from(b_counts[1])) as f32,
+                                (b_sums[2] / f64::from(b_counts[2])) as f32,
+                            ];
+                            // Sensor-saturated photosites multiplied by wb_coeffs (>1 on R/B)
+                            // turn clipped white clouds magenta unless capped at neutral white.
+                            if any_clipped {
+                                rgb = rgb.map(|c| c.min(neutral_white_cap));
+                            }
+                            sums[0] += f64::from(rgb[0]);
+                            sums[1] += f64::from(rgb[1]);
+                            sums[2] += f64::from(rgb[2]);
+                            block_count += 1;
+                        }
+                        bx += step_by_x;
+                    }
+                    by += step_by_y;
+                }
+                let inv = if block_count > 0 {
+                    1.0 / block_count as f64
+                } else {
+                    0.0
+                };
+                let cam_balanced = [
+                    (sums[0] * inv) as f32,
+                    (sums[1] * inv) as f32,
+                    (sums[2] * inv) as f32,
+                ];
+                grid.push(to_srgb(cam_balanced, ox, oy));
+            }
+        }
+        Some(grid)
+    }
 }

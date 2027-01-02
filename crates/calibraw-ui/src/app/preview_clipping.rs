@@ -24,6 +24,13 @@ pub(crate) struct ClippingState {
     detail: Option<ClippingComposite>,
 }
 
+impl ClippingState {
+    /// Whether the canvas marks clipped pixels.
+    pub(crate) fn enabled(&self) -> bool {
+        self.shadows || self.highlights
+    }
+}
+
 fn composite_texture(
     slot: &mut Option<ClippingComposite>,
     program: Option<&PreviewClippingProgram>,
@@ -136,8 +143,7 @@ impl CalibRawApp {
             return [None, None];
         };
         let state = &mut self.preview.clipping;
-        let program = if (state.shadows || state.highlights) && self.preview.gpu_pipeline.is_some()
-        {
+        let program = if state.enabled() && self.preview.gpu_pipeline.is_some() {
             state
                 .program
                 .prepare(&self.egui_ctx, &render.device, PreviewClippingProgram::new)

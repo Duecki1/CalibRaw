@@ -3,7 +3,7 @@ use crate::file_ops::write_bytes_atomically;
 use crate::pipeline::processing::AreaFilter;
 use crate::pipeline::RawThumbnail;
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, ImageBuffer, ImageFormat};
+use image::{DynamicImage, ImageBuffer, ImageFormat, RgbImage};
 use rayon::iter::{IndexedParallelIterator, ParallelIterator};
 use rayon::slice::ParallelSliceMut;
 use std::fs;
@@ -129,6 +129,15 @@ pub fn downscale_to_fit(image: DynamicImage, maximum_edge: u32) -> DynamicImage 
         ImageRgba32F(src) => ImageRgba32F(average_channels::<_, 4>(&src, size, |_, v| v, |_, v| v)),
         other => ImageRgba8(average_srgb::<_, 4>(&other.into_rgba8(), size)),
     }
+}
+
+/// [`downscale_to_fit`] for a picture that stays in use.
+pub(crate) fn downscale_rgb_to_fit(image: &RgbImage, maximum_edge: u32) -> RgbImage {
+    let size = thumbnail_dimensions(image.width(), image.height(), maximum_edge);
+    if size == [image.width(), image.height()] {
+        return image.clone();
+    }
+    average_srgb::<_, 3>(image, size)
 }
 
 pub(crate) fn thumbnail_dimensions(width: u32, height: u32, maximum_edge: u32) -> [u32; 2] {
@@ -637,7 +646,7 @@ fn desktop_raw_stamp(raw_path: &Path) -> Result<String, String> {
     desktop_stamp(raw_path, generation)
 }
 
-fn desktop_stamp(raw_path: &Path, generation: u32) -> Result<String, String> {
+pub(crate) fn desktop_stamp(raw_path: &Path, generation: u32) -> Result<String, String> {
     let metadata = fs::metadata(raw_path)
         .map_err(|error| format!("could not inspect RAW {}: {error}", raw_path.display()))?;
     if !metadata.is_file() {

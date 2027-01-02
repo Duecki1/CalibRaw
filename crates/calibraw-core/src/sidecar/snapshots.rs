@@ -426,13 +426,18 @@ pub struct ReplacedSidecar {
     pub metadata: SidecarMetadata,
     /// `None` when there is no sidecar.
     pub snapshots: Option<Snapshots>,
+    /// Refuse a lossy automatic upgrade before publishing the replacement.
+    protect_history: bool,
 }
 
 /// Reads what a save keeps of the sidecar `bytes`, without decoding its edits
 /// or snapshots.
 pub fn decode_replaced_sidecar(bytes: &[u8]) -> Result<ReplacedSidecar, SidecarError> {
     #[derive(Deserialize)]
-    struct SnapshotsHeader {
+    struct SnapshotsHeader<'a> {
+        schema_version: u32,
+        #[serde(borrow)]
+        history: Option<&'a serde_json::value::RawValue>,
         #[serde(default)]
         snapshots: Snapshots,
     }
@@ -442,6 +447,10 @@ pub fn decode_replaced_sidecar(bytes: &[u8]) -> Result<ReplacedSidecar, SidecarE
     Ok(ReplacedSidecar {
         metadata,
         snapshots: Some(header.snapshots),
+        protect_history: migrations::persistent_history::needs_rewrite(
+            header.schema_version,
+            header.history.is_some(),
+        ),
     })
 }
 
@@ -481,21 +490,27 @@ pub fn encode_save(
 ) -> Result<EncodedSave, SidecarError> {
     let library_history = open
         .is_none()
-        .then(|| History::after_library_edit(library_previous, edits));
+        .then(|| History::after_library_edit(library_previous, edits))
+        .transpose()?;
     let history = open
         .map(|open| open.history.as_ref())
         .or(library_history.as_ref());
     let start = start.fingerprint(replaced.and_then(|replaced| replaced.metadata.start))?;
     let encode = |(snapshots, refused): (Snapshots, Vec<RefusedSnapshot>)| {
-        encode_document(
+        let sidecar = encode_document(
             edits.clone(),
             review,
             editing_time_ms,
             start,
             snapshots.clone(),
             history,
-        )
-        .map(|sidecar| EncodedSave {
+        )?;
+        if sidecar.history_trimmed && replaced.is_some_and(|old| old.protect_history) {
+            return Err(SidecarError::Invalid(
+                "cannot upgrade the sidecar without losing history steps".to_owned(),
+            ));
+        }
+        Ok(EncodedSave {
             sidecar,
             snapshots,
             refused,

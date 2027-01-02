@@ -33,10 +33,6 @@ const EDIT_HISTORY_LIMIT: usize = if crate::platform::PlatformCaps::CURRENT.cons
     crate::sidecar::MAX_HISTORY_STEPS
 };
 
-fn edit_history_interaction_active(ctx: &egui::Context) -> bool {
-    super::interaction::pointer_engaged(ctx) || super::interaction::focused_control_stepped(ctx)
-}
-
 #[derive(Clone, Debug, PartialEq)]
 struct LensEditState {
     enabled: bool,
@@ -117,25 +113,28 @@ impl MaskSelection {
     }
 }
 
-/// The looks an edit renders through the look-LUT stage: its LUT and its
-/// camera look.
+/// The looks an edit renders through the look-LUT stage: its LUT, its
+/// camera look, and any spatial mixed-light white-balance map.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct EditLooks<'a> {
     lut: Option<&'a LookLut>,
     camera: &'a CameraMatch,
+    local_white_balance: Option<&'a Arc<crate::pipeline::LocalWhiteBalanceMap>>,
 }
 
 impl<'a> EditLooks<'a> {
-    /// An edit without a LUT or Camera match.
+    /// An edit without a LUT, Camera match, or local white-balance map.
     pub(super) const NONE: EditLooks<'static> = EditLooks {
         lut: None,
         camera: &CameraMatch::Off,
+        local_white_balance: None,
     };
 
     pub(super) fn of(develop: &'a super::DevelopState) -> Self {
         Self {
             lut: develop.look_lut.as_ref(),
             camera: &develop.camera_match,
+            local_white_balance: develop.local_white_balance.as_ref(),
         }
     }
 }
@@ -177,6 +176,7 @@ struct EditSnapshot {
     lens: LensEditState,
     look_lut: Option<LookLut>,
     camera_match: CameraMatch,
+    local_white_balance: Option<Arc<crate::pipeline::LocalWhiteBalanceMap>>,
     remove: Arc<RemoveEditState>,
 }
 
@@ -202,6 +202,7 @@ impl EditSnapshot {
             lens: LensEditState::capture(lens),
             look_lut: looks.lut.cloned(),
             camera_match: looks.camera.clone(),
+            local_white_balance: looks.local_white_balance.cloned(),
             remove: Arc::new(RemoveEditState::default()),
         }
     }
@@ -234,6 +235,7 @@ impl EditSnapshot {
             lens: LensEditState::capture(lens),
             look_lut: looks.lut.cloned(),
             camera_match: looks.camera.clone(),
+            local_white_balance: looks.local_white_balance.cloned(),
             remove: Arc::clone(&self.remove),
         }
     }
@@ -242,6 +244,7 @@ impl EditSnapshot {
         EditLooks {
             lut: self.look_lut.as_ref(),
             camera: &self.camera_match,
+            local_white_balance: self.local_white_balance.as_ref(),
         }
     }
 
@@ -551,20 +554,20 @@ impl EditHistory {
         self.advance(next, raw);
     }
 
-    pub(super) fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
-            || self.interaction_pending
+    /// Whether the edit changed since the current state, which saves write.
+    pub(super) fn has_pending(&self) -> bool {
+        self.interaction_pending
             || self.mask_interaction_pending
             || self.change_observed
             || self.mask_change_observed
     }
 
+    pub(super) fn can_undo(&self) -> bool {
+        !self.undo.is_empty() || self.has_pending()
+    }
+
     pub(super) fn can_redo(&self) -> bool {
-        !self.interaction_pending
-            && !self.mask_interaction_pending
-            && !self.change_observed
-            && !self.mask_change_observed
-            && !self.redo.is_empty()
+        !self.redo.is_empty() && !self.has_pending()
     }
 
     fn undo(
@@ -743,7 +746,7 @@ impl CalibRawApp {
         let now = ctx.input(|input| input.time);
         // A range mask made just now is one step with the source it waits for, and an
         // object prompt with its mask. An AI update makes the masks of earlier prompts.
-        let interaction_active = edit_history_interaction_active(ctx)
+        let interaction_active = self.edit_in_progress(ctx)
             || self.preview.brush_adjust.holds_history(now)
             || self.ranges_wait_for_mask_source()
             || (self.ai.update.is_none() && self.object_waits_for_mask());
@@ -845,13 +848,14 @@ impl CalibRawApp {
         }
         use crate::app::ShortcutAction;
         // Only an enabled action takes its press, as before shortcuts could
-        // be changed.
+        // be changed. A focused field, whose own undo would bring back what
+        // was undone here, gets none.
         let actions: Vec<ShortcutAction> = [
             (ShortcutAction::Redo, AppAction::RedoEdit),
             (ShortcutAction::Undo, AppAction::UndoEdit),
         ]
         .into_iter()
-        .filter(|(_, action)| self.action_enabled(*action))
+        .filter(|(_, action)| self.action_enabled(*action) || ctx.text_edit_focused())
         .map(|(shortcut, _)| shortcut)
         .collect();
         let shortcuts = &self.preferences.shortcuts;
@@ -873,6 +877,7 @@ impl CalibRawApp {
         let lens_changed = !snapshot.lens.matches(&self.develop.lens_correction);
         let look_lut_changed = snapshot.look_lut != self.develop.look_lut;
         let camera_match_changed = snapshot.camera_match != self.develop.camera_match;
+        let local_wb_changed = snapshot.local_white_balance != self.develop.local_white_balance;
         let geometry_changed = snapshot.geometry != self.develop.geometry;
         let ai_denoise_changed =
             snapshot.exposure.ai_denoise_enabled != self.develop.exposure.ai_denoise_enabled;
@@ -923,6 +928,9 @@ impl CalibRawApp {
         }
         if camera_match_changed {
             self.install_camera_match(snapshot.camera_match.clone());
+        }
+        if local_wb_changed {
+            self.install_local_white_balance(snapshot.local_white_balance.clone());
         }
         if geometry_changed {
             self.develop.geometry = snapshot.geometry;

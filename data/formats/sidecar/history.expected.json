@@ -433,7 +433,7 @@
       "flag": "picked",
       "rating": 3
     },
-    "schema_version": 19,
+    "schema_version": 23,
     "start_fingerprint": "6e7fe4a0ec7e1edd"
   }
 }

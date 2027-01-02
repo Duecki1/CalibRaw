@@ -158,6 +158,16 @@ impl DockedSurfaces {
         self.gap > 0
     }
 
+    /// Space the fitted photo keeps from the edges of its docked canvas, in
+    /// points: none on a phone's flat canvas, whose edges the photo reaches.
+    pub(crate) const fn photo_inset(self) -> f32 {
+        if self.inset() {
+            18.0
+        } else {
+            0.0
+        }
+    }
+
     /// Shows a resizable docked panel on `side`, with `id`, in `frame`:
     /// `sizes` sets its size limits, and its contents run in
     /// [`docked_panel_contents`]. Flat panels show egui's separator line.
@@ -226,7 +236,9 @@ impl DockedSurfaces {
         moduwu_design::pass_over_in_navigation(ui.ctx(), id.with("__resize"));
         if !self.inset() {
             return panel
-                .show(ui, |ui| docked_panel_contents(ui, add_contents))
+                .show(ui, |ui| {
+                    docked_panel_contents_above_keyboard(ui, add_contents)
+                })
                 .inner;
         }
 
@@ -239,7 +251,7 @@ impl DockedSurfaces {
         widgets.active.fg_stroke.width = 0.0;
         let shown = panel.show(ui, |ui| {
             ui.set_style(style.clone());
-            docked_panel_contents(ui, add_contents)
+            docked_panel_contents_above_keyboard(ui, add_contents)
         });
         ui.set_style(style.clone());
 
@@ -510,22 +522,37 @@ pub(crate) fn develop_sidebar_user_width(
 /// sections: `contents`, `height` tall, the panel padding from the sides and
 /// above, on the panel's surface. Draw it before the scroll area, which then
 /// ends above it. `id` names the panel.
+///
+/// `None`, without the row, while a text field is edited and the row would
+/// take the room it needs, as above an on-screen keyboard on a low screen.
 pub(crate) fn pinned_panel_row<R>(
     ui: &mut egui::Ui,
     id: &'static str,
     height: f32,
     contents: impl FnOnce(&mut egui::Ui) -> R,
-) -> egui::InnerResponse<R> {
+) -> Option<egui::InnerResponse<R>> {
     let padding = panel_padding(ui.ctx());
     // The panel frame already keeps its contents clear of the rounded
     // corners ([`DockedSurfaces::corner_clearance`]); the row sits the panel
     // padding above the panel's edge, or that clearance where it is larger.
     let corner_clearance = f32::from(DockedSurfaces::of(ui.ctx()).corner_clearance().bottom);
     let bottom = (padding - corner_clearance).max(0.0);
-    egui::Panel::bottom(id)
+    let height = height + padding + bottom;
+    let panel = egui::Panel::bottom(id)
         .resizable(false)
-        .show_separator_line(false)
-        .exact_size(height + padding + bottom)
+        .show_separator_line(false);
+    let room = ui.available_height() - height;
+    if room < crate::ui::soft_keyboard::FIELD_ROOM && ui.ctx().text_edit_focused() {
+        // Empty rather than left out: the ids egui numbers after it stay the
+        // same, or the edited field would lose the focus.
+        panel
+            .exact_size(0.0)
+            .frame(egui::Frame::NONE)
+            .show(ui, |_| {});
+        return None;
+    }
+    let row = panel
+        .exact_size(height)
         // Unfilled: the panel's own frame paints its rounded surface, which
         // a filled row would square off at the lower corners.
         .frame(egui::Frame::new().inner_margin(egui::Margin {
@@ -534,7 +561,8 @@ pub(crate) fn pinned_panel_row<R>(
             top: padding.round() as i8,
             bottom: bottom as i8,
         }))
-        .show(ui, |ui| docked_panel_contents(ui, contents))
+        .show(ui, |ui| docked_panel_contents(ui, contents));
+    Some(row)
 }
 
 /// An `egui::Panel` on the right or bottom edge whose contents overflow its
@@ -547,13 +575,35 @@ pub(crate) fn docked_panel_contents<R>(
     ui: &mut egui::Ui,
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
+    docked_contents_in(ui, ui.max_rect(), add_contents)
+}
+
+/// [`docked_panel_contents`] for a panel with text fields, whose contents end
+/// above an on-screen keyboard. The panel keeps its height.
+fn docked_panel_contents_above_keyboard<R>(
+    ui: &mut egui::Ui,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let visible = crate::ui::soft_keyboard::above_keyboard(ui.ctx(), ui.max_rect());
+    docked_contents_in(ui, visible, add_contents)
+}
+
+/// Shows a docked panel's contents in the `visible` part of its rect.
+fn docked_contents_in<R>(
+    ui: &mut egui::Ui,
+    visible: egui::Rect,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
     let rect = ui.max_rect();
     let mut contents = ui.new_child(
         egui::UiBuilder::new()
             .id(ui.id())
-            .max_rect(rect)
+            .max_rect(visible)
             .layout(*ui.layout()),
     );
+    if visible != rect {
+        contents.shrink_clip_rect(visible);
+    }
     let inner = add_contents(&mut contents);
     ui.expand_to_include_rect(rect);
     inner

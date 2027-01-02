@@ -60,14 +60,45 @@ fn source_is_scene_referred() -> bool {
     return Common::view_transform_renders_scene();
 }
 
-// Camera RGB `camera_rgb` in linear working RGB, before camera
-// characterization. Global white balance reaches only sources with a camera
-// white-balance model, through the CFA multipliers or the camera transform;
-// developed photos have none and keep their colours. Scene-referred sources
-// leave inside Rec.2020, so no later stage sees the negative channels a
+// Full-image normalized coordinates of a tile-local pixel center, matching
+// `local_mask_uv` so previews, detail crops and export tiles sample the same
+// position of the local white-balance grid.
+fn full_image_uv_at(pos: vec2<i32>) -> vec2<f32> {
+    let full_size = vec2<f32>(
+        f32(max(Common::camera_uniforms.full_width, 1u)),
+        f32(max(Common::camera_uniforms.full_height, 1u)),
+    );
+    let global_pos = vec2<f32>(pos + Common::tile_origin()) + vec2<f32>(0.5);
+    return clamp(global_pos / full_size, vec2<f32>(0.0), vec2<f32>(1.0));
+}
+
+// Applies the spatial mixed-light residual `(u, v)` in linear sRGB inside
+// linear Rec.2020, normalized by Rec.709/sRGB luminance so neutral surfaces
+// keep uniform brightness across warm and cool zones. Bit-identical fast path
+// when no local map is uploaded.
+fn apply_local_white_balance(working: vec3<f32>, pos: vec2<i32>) -> vec3<f32> {
+    let info = Common::camera_uniforms.local_wb_map;
+    if info.x == 0u || info.y == 0u {
+        return working;
+    }
+    let uv = Profile::sample_local_wb_uv(full_image_uv_at(pos));
+    let inv_r = exp(-uv.x);
+    let inv_b = exp(-uv.y);
+    let luma_norm = 0.2126 * inv_r + 0.7152 + 0.0722 * inv_b;
+    let gains = vec3<f32>(inv_r, 1.0, inv_b) / max(luma_norm, 1e-6);
+    let srgb = Common::REC2020_TO_SRGB * working;
+    return Common::SRGB_TO_REC2020 * (srgb * gains);
+}
+
+// Camera RGB `camera_rgb` in linear working RGB at tile-local pixel `pos`,
+// before camera characterization. Global white balance reaches only sources
+// with a camera white-balance model, through the CFA multipliers or the camera
+// transform; developed photos have none and keep their colours. Scene-referred
+// sources leave inside Rec.2020, so no later stage sees the negative channels a
 // camera matrix gives narrow-band light.
-fn working_from_camera(camera_rgb: vec3<f32>) -> vec3<f32> {
+fn working_from_camera_at(camera_rgb: vec3<f32>, pos: vec2<i32>) -> vec3<f32> {
     var working = Color::cam_to_working(camera_rgb);
+    working = apply_local_white_balance(working, pos);
 
     if source_is_scene_referred() {
         // migration: remove in v2.0.0, with SCENE_RENDERING_HUE_PRESERVING.
@@ -80,17 +111,32 @@ fn working_from_camera(camera_rgb: vec3<f32>) -> vec3<f32> {
     return working;
 }
 
-// Camera RGB `camera_rgb` after camera characterization at the profile's
-// exposure, before the edit's own exposure.
-fn profiled_from_camera(camera_rgb: vec3<f32>) -> vec3<f32> {
-    let characterized = Profile::apply_camera_characterization(working_from_camera(camera_rgb));
-    let profile_exposure_ev = bitcast<f32>(Common::camera_uniforms.profile_flags.z);
-    return characterized * exp2(profile_exposure_ev);
+// The squared distance of tile-local pixel `pos` from the centre of the whole
+// photo, 0 there and 1 at the corners: the falloff of a manual lens
+// correction's vignetting (Rust `ManualLensModel::vignetting_stops`). Positions
+// outside the photo, such as tile halos, take the value at its edge.
+fn corner_share_at(pos: vec2<i32>) -> f32 {
+    let extent = max(vec2<f32>(Common::full_image_max()), vec2<f32>(1.0));
+    let global = clamp(vec2<f32>(pos + Common::tile_origin()), vec2<f32>(0.0), extent);
+    let offset = 2.0 * global - extent;
+    return dot(offset, offset) / dot(extent, extent);
 }
 
-// The profiled scene at a tile-local pixel (profiled_from_camera). The scene
-// preparation starts from it; tone analysis and Dehaze measure it, so their
-// statistics do not follow the exposure slider.
+// Camera RGB `camera_rgb` at tile-local pixel `pos` after camera
+// characterization at the profile's exposure and a camera look's corner
+// exposure, before the edit's own exposure.
+fn profiled_from_camera_at(camera_rgb: vec3<f32>, pos: vec2<i32>) -> vec3<f32> {
+    let characterized = Profile::apply_camera_characterization(
+        working_from_camera_at(camera_rgb, pos),
+    );
+    let profile_exposure_ev = bitcast<f32>(Common::camera_uniforms.profile_flags.z);
+    let corner_ev = Common::camera_uniforms.corner_exposure_ev * corner_share_at(pos);
+    return characterized * exp2(profile_exposure_ev + corner_ev);
+}
+
+// The profiled scene at a tile-local pixel (`profiled_from_camera_at`). The
+// scene preparation starts from it; tone analysis and Dehaze measure it, so
+// their statistics do not follow the exposure slider.
 fn profiled_scene_at(pos: vec2<i32>) -> vec3<f32> {
-    return profiled_from_camera(source_scene_at(pos));
+    return profiled_from_camera_at(source_scene_at(pos), pos);
 }

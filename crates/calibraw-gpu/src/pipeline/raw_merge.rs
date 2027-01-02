@@ -1,19 +1,103 @@
-//! Shared by HDR merge, focus stacking and panoramas: develops RAW sources to linear
-//! camera RGB with the tiled demosaicer, or takes a rendered photo's linear pixels as
-//! decoded, registers them to a reference frame and writes the master. Source sidecar
-//! edits are deliberately excluded: merging needs linear measurements.
+//! Shared by every merge: develops RAW sources to linear camera RGB with the tiled
+//! demosaicer, or takes a rendered photo's linear pixels as decoded, registers them to a
+//! reference frame and writes the master. Source sidecar edits are deliberately excluded:
+//! merging needs linear measurements.
 use super::export::write_master_tiff_header;
+use super::merge_progress::{MergeStep, PhotoWork};
 use super::*;
 use anyhow::{ensure, Context, Result};
 use calibraw_core::pipeline::alignment::{
     correct_lens_distortion, Alignment, AlignmentReference, Registration,
 };
+use calibraw_core::pipeline::hdr::{ExposureSettings, FrameNoise, PhotoExposure};
 use rayon::prelude::*;
 use std::borrow::Cow;
+use std::collections::HashSet;
+use std::ffi::OsString;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+
+/// The photos of a merge, in the order it takes them: that of their file names. A library
+/// may have to copy a photo out of its store before it can be read as a file, so a merge
+/// that reads each photo once opens one at a time.
+pub trait MergePhotos {
+    fn count(&self) -> usize;
+    /// What tells the file of photo `index` from every other, without reading it.
+    fn identity(&self, index: usize) -> Result<OsString>;
+    /// The file of photo `index`, which must outlive its use: a copy made for the merge may
+    /// be deleted when it drops.
+    fn open(&self, index: usize) -> Result<Box<dyn AsRef<Path> + '_>>;
+}
+
+/// Files on disk.
+impl MergePhotos for Vec<PathBuf> {
+    fn count(&self) -> usize {
+        self.len()
+    }
+
+    fn identity(&self, index: usize) -> Result<OsString> {
+        Ok(std::fs::canonicalize(&self[index])?.into_os_string())
+    }
+
+    fn open(&self, index: usize) -> Result<Box<dyn AsRef<Path> + '_>> {
+        Ok(Box::new(&self[index]))
+    }
+}
+
+/// Photos that stay open together, for a merge that reads each more than once.
+pub(super) struct OpenPhotos<'a>(Vec<Box<dyn AsRef<Path> + 'a>>);
+
+impl<'a> OpenPhotos<'a> {
+    pub(super) fn open(
+        photos: &'a dyn MergePhotos,
+        progress: &mut impl FnMut(MergeStep) -> bool,
+    ) -> Result<Self> {
+        let count = photos.count();
+        (0..count)
+            .map(|index| {
+                let step = MergeStep::Photo {
+                    number: index + 1,
+                    count,
+                    work: PhotoWork::Reading,
+                };
+                ensure!(progress(step), "Merge cancelled");
+                photos.open(index)
+            })
+            .collect::<Result<_>>()
+            .map(Self)
+    }
+
+    pub(super) fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.0.iter().map(|file| (**file).as_ref())
+    }
+}
+
+impl MergePhotos for OpenPhotos<'_> {
+    fn count(&self) -> usize {
+        self.0.len()
+    }
+
+    fn identity(&self, index: usize) -> Result<OsString> {
+        Ok(std::fs::canonicalize((*self.0[index]).as_ref())?.into_os_string())
+    }
+
+    fn open(&self, index: usize) -> Result<Box<dyn AsRef<Path> + '_>> {
+        Ok(Box::new((*self.0[index]).as_ref()))
+    }
+}
+
+/// What every merge works from: its photos, how to develop them and the GPU to do it on.
+pub struct MergeJob<'a, 'd> {
+    pub device: &'a wgpu::Device,
+    pub queue: &'a wgpu::Queue,
+    pub photos: &'a dyn MergePhotos,
+    pub options: MergeOptions,
+    /// AI-denoises every source, when given.
+    pub denoise: Option<&'a mut SourceDenoiser<'d>>,
+    pub program_prewarm: Option<Arc<GpuProgramPrewarm>>,
+}
 
 /// A merged master: linear working Rec.2020, row-major RGB.
 pub struct MergedImage {
@@ -23,6 +107,8 @@ pub struct MergedImage {
     /// Whether a lens profile corrected it: false when lens correction was off or no
     /// profile matched the reference source.
     pub lens_corrected: bool,
+    /// Photos that could not be aligned and are not in the merge.
+    pub left_out: usize,
     sources: MergeSourceKind,
     metadata: ExportMetadata,
 }
@@ -164,12 +250,12 @@ impl Default for MergeOptions {
 pub type SourceDenoiser<'a> = dyn FnMut(&Arc<LoadedRaw>) -> Result<()> + 'a;
 
 /// Requires at least two distinct files.
-pub(super) fn ensure_distinct_sources(paths: &[PathBuf], noun: &str) -> Result<()> {
-    ensure!(paths.len() >= 2, "Select at least two RAW {noun}s");
-    let mut unique = std::collections::HashSet::new();
-    for path in paths {
+pub(super) fn ensure_distinct_sources(photos: &dyn MergePhotos) -> Result<()> {
+    ensure!(photos.count() >= 2, "Select at least two photos");
+    let mut unique = HashSet::new();
+    for index in 0..photos.count() {
         ensure!(
-            unique.insert(std::fs::canonicalize(path)?),
+            unique.insert(photos.identity(index)?),
             "Merge sources must be distinct files"
         );
     }
@@ -252,24 +338,6 @@ impl MergeCamera {
         &self.metadata
     }
 
-    /// The master of merged camera RGB `rgb` (reference units, sensor coordinates):
-    /// distortion corrected when the sources were lens corrected, then converted to
-    /// working Rec.2020 ([`Self::to_working_rec2020`]).
-    pub(super) fn finish(&self, mut rgb: Vec<f32>) -> MergedImage {
-        if let Some(map) = &self.lens_geometry {
-            rgb = correct_lens_distortion(self.width, self.height, &rgb, map);
-        }
-        self.to_working_rec2020(&mut rgb);
-        MergedImage {
-            width: self.width,
-            height: self.height,
-            rgb,
-            lens_corrected: self.lens_corrected(),
-            sources: self.sources,
-            metadata: self.metadata.clone(),
-        }
-    }
-
     /// Converts camera RGB in reference units to working Rec.2020 with the reference's
     /// white balance, camera matrix and profile exposure ([`camera_to_working_rec2020`]).
     pub(super) fn to_working_rec2020(&self, rgb: &mut [f32]) {
@@ -288,13 +356,44 @@ impl MergeCamera {
     }
 }
 
-/// A file to merge.
-pub(super) struct MergeSource<'a> {
-    pub(super) path: &'a Path,
-    /// Exposure (light × sensor gain) in a unit shared by all sources.
-    pub(super) exposure: f32,
-    /// Light collected (shutter × aperture area) in a unit shared by all sources.
-    pub(super) light: f32,
+/// How [`merge_sources`] goes through the photos of one kind of merge.
+pub(super) struct MergePlan {
+    /// The photos in processing order; the first is the reference.
+    pub(super) order: Vec<usize>,
+    pub(super) exposures: Exposures,
+    pub(super) rasters: RasterSources,
+    pub(super) hot_pixels: HotPixelSearch,
+    pub(super) unaligned: Unaligned,
+}
+
+/// Where a merge takes its photos' exposures from.
+pub(super) enum Exposures {
+    /// Measured already, by photo.
+    Known(Vec<PhotoExposure>),
+    /// The settings each RAW records, compared to the reference's as it is developed. A
+    /// raster's brightness is what its camera or editor made of the exposure, so rasters
+    /// count as equal.
+    Recorded,
+    /// The merge does not compare brightness.
+    Equal,
+}
+
+/// Where [`MergeOptions::remove_hot_pixels`] looks for them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HotPixelSearch {
+    /// In each photo by itself.
+    EachPhoto,
+    /// In several photos of the sequence ([`HotPixelSurvey`]), which tells them from stars.
+    Sequence,
+}
+
+/// What becomes of a photo that cannot be aligned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Unaligned {
+    /// It ends the merge, which needs every photo.
+    Fail,
+    /// The merge does without it ([`MergedImage::left_out`]).
+    LeaveOut,
 }
 
 /// One developed source, registered to the reference.
@@ -303,49 +402,85 @@ pub(super) struct MergeFrame<'a> {
     pub(super) rgb: &'a [f32],
     /// As [`DevelopedSource::peak`].
     pub(super) peak: &'a [f32],
-    /// Exposure relative to the reference.
-    pub(super) exposure: f32,
-    /// Collected light relative to the reference.
-    pub(super) light: f32,
+    /// Relative to the reference.
+    pub(super) exposure: PhotoExposure,
     pub(super) registration: Registration,
+    pub(super) noise: FrameNoise,
 }
 
-/// Develops and registers `sources` (in processing order; the first is the reference)
-/// one at a time and hands each to `merge`, so only one developed frame is resident.
-/// `noun` names a source in progress messages ("exposure", "frame"). The progress
-/// callback returns false to cancel between frames and tiles. `options` corrects
-/// and registers each source; `denoise`, when given, AI-denoises it. `rasters` says
-/// whether sources other than RAW files are taken.
+/// What [`merge_sources`] went through.
+pub(super) struct MergedSources {
+    camera: MergeCamera,
+    left_out: usize,
+}
+
+impl MergedSources {
+    /// The master of merged camera RGB `rgb` (reference units, sensor coordinates):
+    /// distortion corrected when the sources were lens corrected, then converted to
+    /// working Rec.2020 ([`MergeCamera::to_working_rec2020`]).
+    pub(super) fn finish(self, mut rgb: Vec<f32>) -> MergedImage {
+        let Self { camera, left_out } = self;
+        if let Some(map) = &camera.lens_geometry {
+            rgb = correct_lens_distortion(camera.width, camera.height, &rgb, map);
+        }
+        camera.to_working_rec2020(&mut rgb);
+        MergedImage {
+            width: camera.width,
+            height: camera.height,
+            rgb,
+            lens_corrected: camera.lens_corrected(),
+            left_out,
+            sources: camera.sources,
+            metadata: camera.metadata,
+        }
+    }
+}
+
+/// Develops and registers the photos of `job` one at a time, as `plan` says, and hands each
+/// to `merge`, so only one photo is open and one developed frame resident. The progress
+/// callback returns false to cancel between frames and tiles.
 ///
 /// A source's frame stays in sensor coordinates, as its saturation peak is
 /// measured: the distortion correction is applied to the merged master
-/// ([`MergeCamera::finish`]), so alignment registers frames that share the lens's
+/// ([`MergedSources::finish`]), so alignment registers frames that share the lens's
 /// distortion and only one resampling corrects it.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn merge_sources(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    sources: &[MergeSource],
-    options: MergeOptions,
-    denoise: Option<&mut SourceDenoiser>,
-    program_prewarm: Option<Arc<GpuProgramPrewarm>>,
-    rasters: RasterSources,
-    noun: &str,
-    progress: &mut impl FnMut(String) -> bool,
+    job: MergeJob,
+    plan: MergePlan,
+    progress: &mut impl FnMut(MergeStep) -> bool,
     mut merge: impl FnMut(&MergeCamera, MergeFrame) -> Result<()>,
-) -> Result<MergeCamera> {
-    let count = sources.len();
-    let mut developer =
-        SourceDeveloper::new(device, queue, options, denoise, program_prewarm, rasters);
+) -> Result<MergedSources> {
+    let (photos, options) = (job.photos, job.options);
+    let order = &plan.order;
+    let count = order.len();
+    let mut developer = SourceDeveloper::new(job, plan.rasters);
+    if options.remove_hot_pixels && plan.hot_pixels == HotPixelSearch::Sequence {
+        developer.hot_pixels = HotPixels::Recurring(survey_hot_pixels(photos, progress)?);
+    }
+    let mut reference_settings = None;
     let mut reference: Option<AlignmentReference> = None;
-    let first = sources.first().context("Nothing to merge")?;
-    let (reference_exposure, reference_light) = (first.exposure, first.light);
-    for (index, source) in sources.iter().enumerate() {
-        let path = source.path;
-        let step = format!("{noun} {}/{count}", index + 1);
-        let developed = developer.develop(path, &step, progress)?;
+    let mut left_out = Vec::new();
+    for (position, &index) in order.iter().enumerate() {
+        let mut report = |work| {
+            progress(MergeStep::Photo {
+                number: position + 1,
+                count,
+                work,
+            })
+        };
+        ensure!(report(PhotoWork::Reading), "Merge cancelled");
+        let file = photos.open(index)?;
+        let path = (*file).as_ref();
+        let developed = developer.develop(path, &mut report)?;
         let camera = developer.camera().context("Nothing to merge")?;
-        let exposure = source.exposure / reference_exposure;
+        let reference_settings = *reference_settings.get_or_insert(developed.settings);
+        let exposure = match &plan.exposures {
+            Exposures::Known(exposures) => exposures[index].relative_to(exposures[order[0]]),
+            Exposures::Recorded if camera.sources == MergeSourceKind::Raw => {
+                developed.settings.relative_to(reference_settings)
+            }
+            Exposures::Recorded | Exposures::Equal => PhotoExposure::EQUAL,
+        };
         let unregistered = Registration {
             alignment: Alignment::default(),
             gain: 1.0,
@@ -353,35 +488,86 @@ pub(super) fn merge_sources(
         let registration = match &reference {
             _ if !options.align => unregistered,
             Some(reference) => {
-                ensure!(progress(format!("Aligning {step}")), "Merge cancelled");
-                reference
-                    .align(&developed.rgb, exposure)
-                    .with_context(|| format!("align {}", path.display()))?
+                ensure!(report(PhotoWork::Aligning), "Merge cancelled");
+                let aligned = reference
+                    .align(&developed.rgb, exposure.exposure)
+                    .with_context(|| format!("align {}", path.display()));
+                match aligned {
+                    Err(error) if plan.unaligned == Unaligned::LeaveOut => {
+                        calibraw_core::diagnostics::record(format!("Merge: left out, {error:#}"));
+                        left_out.push(error);
+                        continue;
+                    }
+                    aligned => aligned?,
+                }
             }
             None => {
-                ensure!(progress(format!("Aligning {step}")), "Merge cancelled");
+                ensure!(report(PhotoWork::Aligning), "Merge cancelled");
                 reference = Some(AlignmentReference::new(
                     camera.width,
                     camera.height,
                     &developed.rgb,
-                    exposure,
+                    exposure.exposure,
                 )?);
                 unregistered
             }
         };
-        ensure!(progress(format!("Merging {step}")), "Merge cancelled");
+        ensure!(report(PhotoWork::Merging), "Merge cancelled");
         merge(
             camera,
             MergeFrame {
                 rgb: &developed.rgb,
                 peak: &developed.peak,
                 exposure,
-                light: source.light / reference_light,
                 registration,
+                noise: developed.noise,
             },
         )?;
     }
-    developer.into_camera().context("Nothing to merge")
+    if left_out.len() + 1 == count {
+        // Only the reference is left, which is no merge.
+        return Err(left_out.swap_remove(0));
+    }
+    Ok(MergedSources {
+        camera: developer.into_camera().context("Nothing to merge")?,
+        left_out: left_out.len(),
+    })
+}
+
+/// Photos of a sequence, spread over it, in which its hot pixels are looked for. They have
+/// to lie far enough apart for a star to have moved on.
+const SURVEYED_PHOTOS: usize = 5;
+
+fn survey_hot_pixels(
+    photos: &dyn MergePhotos,
+    progress: &mut impl FnMut(MergeStep) -> bool,
+) -> Result<RecurringHotPixels> {
+    let last = photos.count() - 1;
+    let surveyed = photos.count().min(SURVEYED_PHOTOS);
+    let mut survey = HotPixelSurvey::default();
+    for position in 0..surveyed {
+        ensure!(
+            progress(MergeStep::Photo {
+                number: position + 1,
+                count: surveyed,
+                work: PhotoWork::FindingHotPixels,
+            }),
+            "Merge cancelled"
+        );
+        let file = photos.open(position * last / (surveyed - 1).max(1))?;
+        let raw = load_source((*file).as_ref())?;
+        if raw.pixel_layout() != PixelLayout::Mosaic {
+            // Neither do the other photos have photosites.
+            break;
+        }
+        survey.add(&raw);
+    }
+    Ok(survey.finish())
+}
+
+/// Decodes a source as every merge reads it: with the camera's matrix, no DCP profile.
+fn load_source(path: &Path) -> Result<LoadedRaw> {
+    load_raw_file_with_profile_config(path, CameraProfileMode::MatrixOnly, None)
 }
 
 /// One source developed by [`SourceDeveloper::develop`], in sensor coordinates.
@@ -399,6 +585,18 @@ pub(super) struct DevelopedSource {
     pub(super) lens_geometry: Option<Arc<LensGeometryMap>>,
     /// Focal length in millimetres from the source's metadata; 0 when unknown.
     pub(super) focal_length_mm: f32,
+    /// The exposure the source's metadata records.
+    settings: ExposureSettings,
+    noise: FrameNoise,
+}
+
+/// How [`SourceDeveloper`] repairs hot pixels.
+enum HotPixels {
+    Keep,
+    /// Those found in each source ([`remove_hot_pixels`]).
+    OfEachSource,
+    /// Those the sources share.
+    Recurring(RecurringHotPixels),
 }
 
 /// Develops merge sources one at a time the way every merge needs them: from the
@@ -407,31 +605,23 @@ pub(super) struct DevelopedSource {
 /// accepts it, is merged as decoded: its tones, noise and lens were developed already.
 /// The first source developed is the reference.
 pub(super) struct SourceDeveloper<'a, 'd> {
-    device: &'a wgpu::Device,
-    queue: &'a wgpu::Queue,
-    options: MergeOptions,
-    denoise: Option<&'a mut SourceDenoiser<'d>>,
-    program_prewarm: Option<Arc<GpuProgramPrewarm>>,
+    job: MergeJob<'a, 'd>,
     rasters: RasterSources,
+    hot_pixels: HotPixels,
     camera: Option<MergeCamera>,
 }
 
 impl<'a, 'd> SourceDeveloper<'a, 'd> {
-    pub(super) fn new(
-        device: &'a wgpu::Device,
-        queue: &'a wgpu::Queue,
-        options: MergeOptions,
-        denoise: Option<&'a mut SourceDenoiser<'d>>,
-        program_prewarm: Option<Arc<GpuProgramPrewarm>>,
-        rasters: RasterSources,
-    ) -> Self {
+    pub(super) fn new(job: MergeJob<'a, 'd>, rasters: RasterSources) -> Self {
+        let hot_pixels = if job.options.remove_hot_pixels {
+            HotPixels::OfEachSource
+        } else {
+            HotPixels::Keep
+        };
         Self {
-            device,
-            queue,
-            options,
-            denoise,
-            program_prewarm,
+            job,
             rasters,
+            hot_pixels,
             camera: None,
         }
     }
@@ -445,22 +635,20 @@ impl<'a, 'd> SourceDeveloper<'a, 'd> {
         self.camera
     }
 
-    /// Develops the photo at `path`. `step` names it in progress messages ("frame
-    /// 2/5"); the callback returns false to cancel between steps and tiles.
+    /// Develops the photo at `path`. The callback returns false to cancel between steps and
+    /// tiles.
     pub(super) fn develop(
         &mut self,
         path: &Path,
-        step: &str,
-        progress: &mut impl FnMut(String) -> bool,
+        report: &mut impl FnMut(PhotoWork) -> bool,
     ) -> Result<DevelopedSource> {
-        ensure!(progress(format!("Decoding {step}")), "Merge cancelled");
-        let mut raw = load_raw_file_with_profile_config(path, CameraProfileMode::MatrixOnly, None)?;
+        let mut raw = load_source(path)?;
         // Linear DNGs merge like sensor RAWs: their pixels are camera RGB
         // before white balance, as `render_camera_rgb` develops a mosaic.
         let kind = MergeSourceKind::of(&raw);
         ensure!(
             kind == MergeSourceKind::Raw || self.rasters == RasterSources::Accept,
-            "HDR merge requires original RAW files, not rendered photos or TIFFs"
+            "This merge requires original RAW files, not rendered photos or TIFFs"
         );
         if let Some(camera) = &self.camera {
             ensure!(
@@ -480,7 +668,7 @@ impl<'a, 'd> SourceDeveloper<'a, 'd> {
                 let catalog = lensfun_catalog(&raw);
                 // Rasters were developed with their own lens corrections, if any, which
                 // a profile cannot tell; their crop factor still sizes a panorama.
-                let lens = if self.options.lens_correction && kind == MergeSourceKind::Raw {
+                let lens = if self.job.options.lens_correction && kind == MergeSourceKind::Raw {
                     if catalog.auto_match.is_none() {
                         calibraw_core::diagnostics::record(format!(
                             "Merge: no Lensfun profile matches {}; not lens corrected",
@@ -494,15 +682,18 @@ impl<'a, 'd> SourceDeveloper<'a, 'd> {
                 (lens, catalog.camera_crop_factor)
             }
         };
-        if lens.is_some() || self.options.remove_hot_pixels {
-            ensure!(progress(format!("Correcting {step}")), "Merge cancelled");
+        if lens.is_some() || !matches!(self.hot_pixels, HotPixels::Keep) {
+            ensure!(report(PhotoWork::Correcting), "Merge cancelled");
         }
         // Before anything reads the mosaic, so neither the developed frame nor
         // its saturation peak sees a hot photosite.
-        if self.options.remove_hot_pixels {
-            if let Some(repaired) = remove_hot_pixels(&raw) {
-                raw = repaired;
-            }
+        let repaired = match &self.hot_pixels {
+            HotPixels::Keep => None,
+            HotPixels::OfEachSource => remove_hot_pixels(&raw),
+            HotPixels::Recurring(hot_pixels) => hot_pixels.repair(&raw),
+        };
+        if let Some(repaired) = repaired {
+            raw = repaired;
         }
         // A sample clips at the sensor, so the peak is measured before the
         // vignetting correction brightens the corners past white. The lens
@@ -518,6 +709,12 @@ impl<'a, 'd> SourceDeveloper<'a, 'd> {
             .get_or_insert_with(|| MergeCamera::new(&raw, lens, crop_factor));
         let lens_geometry = raw.lens_geometry.clone();
         let focal_length_mm = raw.focal_length;
+        let settings = ExposureSettings {
+            shutter_seconds: raw.capture_metadata.shutter_seconds,
+            iso: raw.capture_metadata.iso_speed,
+            aperture: raw.aperture,
+        };
+        let noise = FrameNoise::of_photo(&raw.noise_profile);
         if kind != MergeSourceKind::Raw {
             // The merge owns its frame, which the raster shares with nothing else.
             let rgb = raw
@@ -529,43 +726,39 @@ impl<'a, 'd> SourceDeveloper<'a, 'd> {
                 peak,
                 lens_geometry,
                 focal_length_mm,
+                settings,
+                noise,
             });
         }
         // One white balance for every source, so per-shot auto WB cannot create seams.
         raw.wb_coeffs = camera.wb_coeffs;
         let raw = Arc::new(raw);
-        let denoised = match self.denoise.as_deref_mut() {
+        let denoised = match self.job.denoise.as_deref_mut() {
             Some(denoise) if !raw.is_pre_demosaiced_raster() => {
-                ensure!(progress(format!("Denoising {step}")), "Merge cancelled");
+                ensure!(report(PhotoWork::AiDenoising), "Merge cancelled");
                 denoise(&raw).with_context(|| format!("AI denoise {}", path.display()))?;
                 true
             }
             _ => false,
         };
         let rgb = render_camera_rgb(
-            self.device,
-            self.queue,
+            self.job.device,
+            self.job.queue,
             &raw,
             SourceNoise {
                 ai_denoised: denoised,
-                denoise: self.options.denoise,
+                denoise: self.job.options.denoise,
             },
-            self.program_prewarm.clone(),
-            |development| match development {
-                Development::Developed(percent) => {
-                    progress(format!("Developing {step} ({percent:.0}%)"))
-                }
-                Development::WaitingForGpu(waited) => progress(format!(
-                    "Developing {step}: waiting for the GPU ({} s)",
-                    waited.as_secs()
-                )),
-            },
+            self.job.program_prewarm.clone(),
+            |development| report(PhotoWork::Developing(development)),
         )?;
         Ok(DevelopedSource {
             rgb,
             peak,
             lens_geometry,
             focal_length_mm,
+            settings,
+            noise,
         })
     }
 }
@@ -581,12 +774,12 @@ fn camera_to_working_rec2020(rgb: &mut [f32], color_transform: [[f32; 3]; 3]) {
     });
 }
 
-/// How far [`render_camera_rgb`] has got.
+/// How far developing a photo has got.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Development {
+pub enum Development {
     /// Percent of the image developed.
     Developed(f32),
-    /// A tile has been waiting this long for the GPU, at least [`SLOW_GPU_WAIT`].
+    /// A tile has been waiting this long for the GPU, long enough to say so.
     WaitingForGpu(Duration),
 }
 

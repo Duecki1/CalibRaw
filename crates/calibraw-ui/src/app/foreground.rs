@@ -124,6 +124,9 @@ impl CalibRawApp {
             Some(ForegroundOperationKind::Ai(AiFeature::Object)) => self.poll_object_worker(),
             Some(ForegroundOperationKind::Ai(AiFeature::People)) => self.poll_people_worker(),
             Some(ForegroundOperationKind::Ai(AiFeature::Denoise)) => self.poll_ai_denoise_worker(),
+            Some(ForegroundOperationKind::Ai(AiFeature::AutoWhiteBalance)) => {
+                self.poll_auto_wb_worker()
+            }
             Some(ForegroundOperationKind::LensCorrection) => {
                 self.poll_lens_correction_worker(frame)
             }
@@ -140,14 +143,15 @@ impl CalibRawApp {
     }
 
     /// A long task holds the UI in a dialog where tasks run in a service, so
-    /// input waits until it finishes: exports, merges and foreground
-    /// operations alike. The person may leave the app meanwhile.
+    /// input waits until it finishes: exports, merges, the Library's file
+    /// actions and foreground operations alike. The person may leave the app meanwhile.
     pub(crate) fn android_foreground_task_active(&self) -> bool {
         self.caps().tasks_run_in_service
             && (self.foreground_operation_active()
                 || self.ai.library_mask_refresh.is_some()
                 || self.export_task_active()
                 || self.library.merge_running()
+                || self.library.file_action_running()
                 || self.adjusting_photos())
     }
 

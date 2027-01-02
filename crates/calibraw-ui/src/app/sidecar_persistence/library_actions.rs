@@ -8,22 +8,35 @@ impl CalibRawApp {
     /// `photo`, for a library action on the file, and returns which version
     /// it was.
     pub(crate) fn close_open_version_of(&mut self, photo: &SidecarTarget) -> Option<SidecarTarget> {
-        let open = self
-            .persistence
-            .sidecar_target
-            .clone()
-            .filter(|open| open.same_file(photo))?;
-        self.detach_open_photo();
-        Some(open)
+        self.close_photo(|open| open.same_file(photo))
     }
 
     /// Closes the open photo if it is `photo`, and returns whether it was.
     pub(crate) fn close_if_open(&mut self, photo: &SidecarTarget) -> bool {
-        let is_open = self.photo_is_open(photo);
-        if is_open {
+        self.close_photo(|open| open == photo).is_some()
+    }
+
+    /// Closes the open photo if it `is_meant`, or stops opening it: a load that
+    /// finished after the library action would save edits beside files that are
+    /// gone. Returns which photo it was.
+    fn close_photo(&mut self, is_meant: impl Fn(&SidecarTarget) -> bool) -> Option<SidecarTarget> {
+        let open = self.persistence.sidecar_target.clone();
+        if let Some(open) = open.filter(&is_meant) {
             self.detach_open_photo();
+            return Some(open);
         }
-        is_open
+        let opening = self
+            .develop
+            .running_load
+            .as_ref()
+            // A batch export or a library AI-mask refresh waits for its load.
+            .filter(|load| !load.background() && is_meant(load.target()))?
+            .target()
+            .clone();
+        self.abandon_document_load();
+        self.develop_ui.loading_thumbnail.clear();
+        self.refresh_status();
+        Some(opening)
     }
 
     /// Stops showing a linked folder; its files stay where they are. An open
@@ -58,6 +71,7 @@ impl CalibRawApp {
                     return;
                 }
                 app.library.reload_linked_folders();
+                app.library.forget_pinned_linked_folder(&key);
                 if app.library.android_root() == key {
                     app.select_android_library_root(String::new());
                 }

@@ -1,6 +1,6 @@
 //! iOS startup, asynchronous document imports and sandbox-owned storage.
 
-use super::ios_library::{IosImportStaging, IosLibrary};
+use super::ios_library::{temporary_copy, IosImportStaging, IosLibrary};
 use super::{
     ExportPublishResult, ImportProgress, ImportedLibraryDocument, LibraryDocument, LibraryFolder,
     PickerResult, Platform, PlatformCaps, PublishedExport,
@@ -47,6 +47,8 @@ struct IosState {
     export_results: Mutex<VecDeque<ExportPublishResult>>,
     import_progress: Mutex<Option<ImportProgress>>,
     import_active: AtomicBool,
+    /// Ends the running import before its next photo.
+    import_cancelled: AtomicBool,
     repaint: Mutex<Option<RepaintCallback>>,
 }
 
@@ -87,6 +89,9 @@ impl IosState {
         errors.truncate(16);
         let mut single_document = None;
         for (index, path) in paths.iter().enumerate() {
+            if self.import_cancelled.load(Ordering::Acquire) {
+                break;
+            }
             let name = path.file_name().and_then(|name| name.to_str());
             let result = name
                 .ok_or_else(|| "The selected file has an invalid name".to_owned())
@@ -328,6 +333,7 @@ impl Platform for IosPlatform {
             .import_active
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| "A photo import is already in progress".to_owned())?;
+        self.state.import_cancelled.store(false, Ordering::Release);
         let context = Box::into_raw(Box::new(Arc::clone(&self.state))).cast::<c_void>();
         // SAFETY: UIKit owns this callback context until its exactly-once
         // completion; documents_selected reclaims it. Presentation is dispatched
@@ -343,6 +349,10 @@ impl Platform for IosPlatform {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .pop_front()
+    }
+
+    fn cancel_photo_imports(&self) {
+        self.state.import_cancelled.store(true, Ordering::Release);
     }
 
     fn take_import_progress(&self) -> Option<ImportProgress> {
@@ -386,6 +396,7 @@ impl Platform for IosPlatform {
         self.state
             .library
             .materialize_library_document(uri, display_name)
+            .and_then(|photo| temporary_copy(&photo))
     }
 
     fn open_library_document(&self, uri: &str, display_name: &str) -> Result<(), String> {
@@ -495,7 +506,10 @@ impl Platform for IosPlatform {
     fn materialize_raw_sidecar(&self, photo: &LibraryPhoto) -> Result<Option<PathBuf>, String> {
         self.state
             .library
-            .materialize_raw_sidecar(&photo.raw_uri, &photo.display_name)
+            .materialize_raw_sidecar(&photo.raw_uri, &photo.display_name)?
+            .as_deref()
+            .map(temporary_copy)
+            .transpose()
     }
 
     fn ai_denoise_result_path(&self, photo: &LibraryPhoto) -> Result<PathBuf, String> {
@@ -521,6 +535,19 @@ impl Platform for IosPlatform {
         self.state
             .library
             .load_library_thumbnail(uri, name, bytes, modified_seconds, maximum_edge)
+    }
+
+    fn read_library_photo(
+        &self,
+        uri: &str,
+        display_name: &str,
+        read: &mut dyn FnMut(&Path) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let path = self
+            .state
+            .library
+            .materialize_library_document(uri, display_name)?;
+        read(&path)
     }
 
     fn load_library_display_dimensions(&self, uri: &str) -> Result<[u32; 2], String> {
@@ -686,6 +713,7 @@ pub(crate) fn main() -> eframe::Result {
             export_results: Mutex::new(VecDeque::new()),
             import_progress: Mutex::new(None),
             import_active: AtomicBool::new(false),
+            import_cancelled: AtomicBool::new(false),
             repaint: Mutex::new(None),
         }),
     });

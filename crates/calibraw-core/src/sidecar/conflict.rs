@@ -47,29 +47,50 @@ impl StoredEdits {
 /// The edits the open photo's sidecar held when it was last read or written
 /// for it. Clones share the value: every save of the photo carries one, so a
 /// save knows what the one before it wrote.
-#[derive(Clone, Debug, Default)]
-pub struct KnownEdits(Arc<Mutex<StoredEdits>>);
+#[derive(Clone, Debug)]
+pub struct KnownEdits(Arc<Mutex<SaveOrigin>>);
+
+#[derive(Clone, Copy, Debug)]
+enum SaveOrigin {
+    Known(StoredEdits),
+    IncompleteHistory,
+}
+
+impl Default for KnownEdits {
+    fn default() -> Self {
+        Self::new(StoredEdits::None)
+    }
+}
 
 impl KnownEdits {
     pub fn new(stored: StoredEdits) -> Self {
-        Self(Arc::new(Mutex::new(stored)))
+        Self(Arc::new(Mutex::new(SaveOrigin::Known(stored))))
+    }
+
+    /// Even a photo at its start with no recorded history revision may have
+    /// steps that could not be read. Keep the original on the first save.
+    pub fn incomplete_history() -> Self {
+        Self(Arc::new(Mutex::new(SaveOrigin::IncompleteHistory)))
     }
 
     /// Records that a save of the photo wrote `edits`.
     pub fn wrote(&self, edits: StoredEdits) {
-        *self.stored() = edits;
+        *self.origin() = SaveOrigin::Known(edits);
     }
 
     /// Whether replacing the sidecar `found` with `edits` would lose edits
     /// saved since by someone else. A sidecar at its photo's start, such as
     /// one a rating made, holds none.
     pub fn would_lose(&self, found: &SidecarMetadata, edits: StoredEdits) -> bool {
+        let SaveOrigin::Known(known) = *self.origin() else {
+            return found.stored != StoredEdits::None;
+        };
         (found.edited || matches!(found.stored, StoredEdits::WithHistory(..)))
-            && found.stored != *self.stored()
+            && found.stored != known
             && found.stored != edits
     }
 
-    fn stored(&self) -> MutexGuard<'_, StoredEdits> {
+    fn origin(&self) -> MutexGuard<'_, SaveOrigin> {
         // The value is replaced whole, so a poisoned lock is usable.
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }

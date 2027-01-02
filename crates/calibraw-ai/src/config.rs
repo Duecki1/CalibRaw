@@ -30,9 +30,11 @@ impl Sha256 {
         Ok(Self(hex.to_owned()))
     }
 
-    /// The digest of the file at `path`.
+    /// The digest of the file at `path`. Cancelling a job does not stop it:
+    /// without its answer the WebGPU provider would stay unregistered, and AI
+    /// on the CPU, until CalibRaw restarts.
     pub fn of_file(path: &Path) -> Result<Self> {
-        Ok(Self(sha256_file_hex(path)?))
+        Ok(Self(sha256_file_hex(path, || Ok(()))?))
     }
 
     pub fn as_str(&self) -> &str {

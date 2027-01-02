@@ -5,6 +5,7 @@ use crate::app::{CarouselAction, CarouselView};
 use crate::i18n::tr;
 use crate::pipeline::{Carousel, OutputRatio};
 use crate::ui::components::adjustment_slider::AdjustmentSlider;
+use crate::ui::soft_keyboard::add_number_field;
 use eframe::egui::{self, Ui};
 
 /// The values of [`Carousel::SLIDES`].
@@ -94,13 +95,15 @@ pub(super) fn ratio_picker(ui: &mut Ui, id_prefix: &str, current: OutputRatio) -
     {
         let terms = 1..=OutputRatio::MAX_TERM;
         ui.horizontal(|ui| {
-            ui.add(
+            add_number_field(
+                ui,
                 moduwu_design::NumberField::new(&mut width, terms.clone())
                     .commit_on_finish(true)
                     .id_salt(format!("{id_prefix}-width")),
             );
             ui.label("×");
-            ui.add(
+            add_number_field(
+                ui,
                 moduwu_design::NumberField::new(&mut height, terms)
                     .commit_on_finish(true)
                     .id_salt(format!("{id_prefix}-height")),

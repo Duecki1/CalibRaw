@@ -1,7 +1,9 @@
 //! The bridge between Develop's navigation and the sidecar's two stacks.
 //! Build labels and compare large mask and retouch states on the open worker.
 
-use super::{EditHistory, EditSnapshot, EditStep, LoadedRaw};
+use super::{
+    EditHistory, EditSnapshot, EditStep, LensCorrectionState, LensEditState, LensSource, LoadedRaw,
+};
 use crate::sidecar::{EditState, History, LoadedSidecar};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -15,7 +17,6 @@ pub(in crate::app) struct RestoredHistory {
 impl RestoredHistory {
     pub(in crate::app) fn read(
         loaded: &LoadedSidecar,
-        raw: &LoadedRaw,
         cancelled: impl Fn() -> bool,
     ) -> (Option<Box<Self>>, bool) {
         let (steps, incomplete) = loaded
@@ -24,20 +25,9 @@ impl RestoredHistory {
         if steps.undo.is_empty() && steps.redo.is_empty() {
             return (None, incomplete);
         }
-        let mut current = EditSnapshot::from_saved(loaded.edits.clone());
-        let mut undo = Self::stack(steps.undo, &current);
-        let mut redo = Self::stack(steps.redo, &current);
-        let mut previous = None;
-        for state in undo
-            .iter_mut()
-            .chain(std::iter::once(&mut current))
-            .chain(redo.iter_mut().rev())
-        {
-            if let Some(before) = previous {
-                state.step = EditStep::between(before, state, Some(raw));
-            }
-            previous = Some(&*state);
-        }
+        let current = EditSnapshot::from_saved(loaded.edits.clone());
+        let undo = Self::stack(steps.undo, &current);
+        let redo = Self::stack(steps.redo, &current);
         (
             Some(Box::new(Self {
                 undo,
@@ -46,6 +36,28 @@ impl RestoredHistory {
             })),
             incomplete,
         )
+    }
+
+    /// Library edits may predate the first decode. Use the same photo and
+    /// lens match as the active edit before comparing consecutive steps.
+    pub(in crate::app) fn settle(&mut self, raw: &LoadedRaw, lens: &LensCorrectionState) {
+        let mut previous = None;
+        for state in self
+            .undo
+            .iter_mut()
+            .chain(std::iter::once(&mut self.current))
+            .chain(self.redo.iter_mut().rev())
+        {
+            raw.settle_detail(&mut state.exposure);
+            state.exposure.white_balance = raw.resolve_white_balance(state.exposure.white_balance);
+            if state.lens.source == LensSource::Automatic {
+                state.lens = LensEditState::from_saved(lens.settled(state.lens.to_saved()));
+            }
+            if let Some(before) = previous {
+                state.step = EditStep::between(before, state, Some(raw));
+            }
+            previous = Some(&*state);
+        }
     }
 
     fn stack(states: Vec<EditState>, current: &EditSnapshot) -> VecDeque<EditSnapshot> {

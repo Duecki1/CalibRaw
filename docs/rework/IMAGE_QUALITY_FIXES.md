@@ -938,6 +938,48 @@ renders stayed identical and 12 changed. The mean selected CIEDE2000 went from
 `IMG_9525.CR2`, three skin patches were 7 to 13° off the preview in Lab hue
 and are now within 4°. Colours under 0.5% of the pixels are not protected.
 
+**Red and orange patches on skin (fixed 2027-01).** On `uwu_999_51.CR3`, a
+portrait taken with an RF 50mm F1.8, Camera Match broke skin into red and
+orange patches. The camera brightens the corners of its JPEG by about 1.2 EV
+to undo the lens's vignetting; the RAW render does not. Skin at the centre and
+the shirt at the edge then needed different corrections, and the matrix
+separated them by their small difference in chroma (its green row was −0.53,
+1.18, 0.37). The mean and every group's median hue still improved, so the
+guard accepted it.
+
+The fit now finds the corner exposure first. The correlation of the luminance
+ranks that align the two images peaks at the strength that also gives the
+lowest error: on four photos with that lens, rendered at 0 to 2 EV, both agreed
+to within a step of 0.25 EV. Applying the full Lensfun profile instead
+overcorrects, as the camera corrects only part of the vignetting.
+
+The guard also compares how much a*, b* vary around their local mean (σ of 3
+of the fit's 256 pixels) in each group, and refuses more than 1.4 times the
+larger of the preview's and the canonical render's. Without the corner
+exposure, `uwu_999_51.CR3` reached 2.56, two photos with visible orange
+fringes 1.53 and 1.62 (`IMG_8970.CR3`, `k you ve.CR3`), and every other photo
+at most 1.28.
+
+On 100 distinct RAWs of Demo and TestFiles, of which 95 have a fitted preview,
+the search found brighter corners in 13. In 8 they removed 60 to 95% of the
+brightness disagreement (one minus the correlation), in 5 only 18 to 33%, and
+two of those 5 fit no better with them: `IMG_9525.CR2` and a DNG with extreme
+settings, whose p90 rose from 5.99 to 6.70. Below half, the photo is therefore
+fitted both ways, and the corners stay only for a clearly better look. That
+leaves 11 photos with corners of 0.33 to 1.19 EV. Mean and p90 fell on all of
+them, `uwu_999_51.CR3` from 1.93 / 3.69 to 0.58 / 0.94. The two photos with
+orange fringes now use the tone curve alone, without the fringes, and score
+0.78 / 1.41 to 0.93 / 2.10 and 0.82 / 1.36 to 1.25 / 2.35. The selected renders
+of the other 82 are byte for byte the same. The mean over all went from
+0.981 / 1.782 to 0.911 / 1.668. Every fit makes one more render than before,
+and up to 8 more where the search finds corners.
+
+With the Lensfun vignetting correction on, measured with a temporary build as
+`calibraw-camera-match` applies no lens correction, the four photos of that
+lens score 0.59 to 0.80. This leaves out how far the profile brightens the
+corners beyond the camera, 1.0 to 1.3 EV here, which the look does not undo.
+One of them was refused before.
+
 ### 24. Color Mixer Hue drags neighbouring colours along (fixed)
 
 [GitHub #247](https://github.com/Duecki1/CalibRaw/issues/247) reports that
@@ -1133,7 +1175,8 @@ Paths below refer to `crates/calibraw-core/src/pipeline/` unless stated.
 | `hdr.rs` | If every covered exposure-normalised value equals v, the primary sum is Wv and fallback mean v. The quotient (Wv+εv)/(W+ε) returns v even at W = 0 for positive ε and valid fallback. No moving-scene deghosting conclusion follows. |
 | `focus_stack.rs` | For identical aligned, fully covered inputs every choice of detail gives the same residual I − expand(reduce I). The common base plus residuals reconstructs the signal in pyramid coordinates before final range handling, up to rounding. Focus breathing and moving edges require separate inputs. |
 
-Two fresh cylindrical merges through `calibraw-panorama` verified all
+Two fresh cylindrical merges through `calibraw-panorama` (now
+`calibraw-merge --kind panorama`) verified all
 three pairs in each triplet. Both TIFFs had ICC profiles.
 
 | Input under `TestFiles/panorama/` | Correspondences | Median alignment residual | TIFF |

@@ -1,6 +1,7 @@
 //! The export worker thread: spawning, diagnostics, tile planning and program reuse.
 
 use super::*;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
 pub fn spawn_tiled_export(
     format: ExportFormat,
@@ -15,7 +16,17 @@ pub fn spawn_tiled_export(
         .spawn(move || {
             let worker_started = Instant::now();
             record_export_worker_started(format, &job);
-            let result = run_export_worker(format, &job, &worker_sender);
+            // Unwind safety: a panic goes on below, so nothing uses the job again.
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                run_export_worker(format, &job, &worker_sender)
+            }))
+            .unwrap_or_else(|panic| {
+                // Without its end in the log, the next start takes the export
+                // for one the app closed during.
+                let panicked = Err(anyhow::anyhow!("the worker panicked"));
+                record_export_worker_finished(format, worker_started, &panicked);
+                resume_unwind(panic)
+            });
             record_export_worker_finished(format, worker_started, &result);
             // Programs the export compiled reach the next launch too, whether
             // or not the app compiled them ahead.
@@ -178,6 +189,7 @@ fn run_export_worker(
             masks: &job.masks,
             remove: &job.remove,
             look: job.look.as_ref(),
+            local_white_balance: job.local_white_balance.as_ref(),
             outputs,
             tile_spec,
             window,

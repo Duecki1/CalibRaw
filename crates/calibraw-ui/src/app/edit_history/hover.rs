@@ -1,4 +1,4 @@
-//! Quick preview of a snapshot, or an earlier or undone state of the edit
+//! Hover preview of a snapshot, or an earlier or undone state of the edit
 //! history, while the pointer rests on it in the History panel, as for a
 //! preset or a camera profile. Only the Develop preview reads it, through the
 //! projection in `preview_visibility`; saved edits, history and export never
@@ -14,6 +14,7 @@ use crate::app::CalibRawApp;
 use crate::luts::ResolvedLook;
 use crate::pipeline::{CardSwitch, ExposureParams, MaskStack};
 use crate::sidecar::SnapshotId;
+use std::sync::Arc;
 use std::time::Instant;
 
 /// What a row of the History panel previews.
@@ -134,5 +135,19 @@ impl CalibRawApp {
             .look()
             .filter(|_| exposure.card_on(CardSwitch::CameraMatch));
         Some(ResolvedLook::of_edit(creative, camera))
+    }
+
+    /// The spatial local white-balance map of the previewed history state, if
+    /// any. `None` when no history state is being hovered.
+    pub(in crate::app) fn previewed_edit_state_local_white_balance(
+        &self,
+    ) -> Option<Option<Arc<crate::pipeline::LocalWhiteBalanceMap>>> {
+        let state = self.previewed_edit_state()?;
+        Some(
+            state
+                .local_white_balance
+                .clone()
+                .filter(|_| state.exposure.card_on(CardSwitch::Color)),
+        )
     }
 }

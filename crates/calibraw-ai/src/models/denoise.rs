@@ -1,6 +1,7 @@
 //! Greycard denoising of Bayer and X-Trans RAWs, and the result saved next to
 //! the RAW.
 
+use crate::job_stop::ensure_running;
 use crate::jobs::{spawn_job, AiDownloads, AiJobEvent, JobContext, JobKind, ModelFiles};
 use crate::registry::artifact::install_artifact_from_reader;
 use crate::registry::{
@@ -292,6 +293,8 @@ fn ensure_models(
     {
         return Ok(());
     }
+    // A cancelled check says nothing about the files.
+    job.ensure_not_cancelled()?;
     fs::create_dir_all(model_dir)
         .with_context(|| format!("create AI denoise model cache {}", model_dir.display()))?;
 
@@ -319,6 +322,7 @@ fn extract_model(package: &Path, spec: &ModelSpec, destination: &Path) -> Result
     if spec.is_installed(destination) {
         return Ok(());
     }
+    ensure_running()?;
     let ModelSource::Package { member } = spec.source else {
         anyhow::bail!("{} is not part of the denoise package", spec.artifact.name);
     };
@@ -333,6 +337,6 @@ fn extract_model(package: &Path, spec: &ModelSpec, destination: &Path) -> Result
         "{member} declares {} bytes, expected {expected_bytes}",
         source.size()
     );
-    install_artifact_from_reader(destination, spec.artifact, &mut source, || Ok(()))
+    install_artifact_from_reader(destination, spec.artifact, &mut source, ensure_running)
         .with_context(|| format!("extract {member} from denoise package"))
 }

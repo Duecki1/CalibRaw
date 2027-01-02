@@ -297,7 +297,8 @@ impl InteractiveState {
         self.pending
     }
 
-    fn visible(&self) -> bool {
+    /// Whether the reduced preview shows instead of the sharp one.
+    pub(in crate::app) fn visible(&self) -> bool {
         self.phase != DragPhase::Idle && self.graph.as_ref().is_some_and(|graph| graph.rendered)
     }
 
@@ -400,8 +401,7 @@ impl CalibRawApp {
             // The reduced graph has no AI source.
             && !self.develop.target_exposure.ai_denoise_enabled
             // The clipping overlay is composed from the sharp output.
-            && !self.preview.clipping.shadows
-            && !self.preview.clipping.highlights
+            && !self.preview.clipping.enabled()
             && !self.fitted_mask_capacity_stale()
             && (!self.preview.zoomed_in() || self.sharp_crop_covers_view())
     }
@@ -419,10 +419,7 @@ impl CalibRawApp {
         self.preview.detail.as_ref().is_some_and(|detail| {
             detail.revision == self.preview.revision
                 && (self.preview.interactive.phase != DragPhase::Idle
-                    || (0..2).all(|axis| {
-                        detail.uv_rect.min[axis] <= self.preview.visible_uv.min[axis] + 1e-6
-                            && detail.uv_rect.max[axis] >= self.preview.visible_uv.max[axis] - 1e-6
-                    }))
+                    || detail.uv_rect.covers(self.preview.visible_uv))
         })
     }
 
@@ -865,6 +862,7 @@ impl CalibRawApp {
         GpuParams::new(&self.develop.target_exposure, masks, raw)
             .with_vignette_geometry(self.develop.geometry)
             .with_look_lut(self.develop.target_look.as_ref())
+            .with_local_white_balance(self.develop.target_local_white_balance.as_ref())
             .with_render_tier(RenderTier::Draft)
     }
 

@@ -588,7 +588,8 @@ fn cfa_plane_present(
     })
 }
 
-fn coprime_stride(mut stride: u32, period: u32) -> u32 {
+/// The next stride from `stride` on that meets every phase of a pattern of `period`.
+pub(super) fn coprime_stride(mut stride: u32, period: u32) -> u32 {
     let period = period.max(1);
     while gcd_u32(stride, period) != 1 {
         stride = stride.saturating_add(1);
