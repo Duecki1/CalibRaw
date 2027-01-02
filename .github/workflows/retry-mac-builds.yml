@@ -1,0 +1,82 @@
+name: Retry Mac builds
+
+# GitHub drops a job that no hosted runner takes ("The job was not acquired by
+# Runner of type hosted even after multiple attempts"), after 15 minutes or
+# several hours, and fails its run although nothing was built. That is common
+# for the macos-15 runners, so this looks for such runs and re-runs them.
+# Failures of the build itself are left alone.
+#
+# It only calls the API and never checks out or executes pull request code.
+on:
+  schedule:
+    - cron: "13,43 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: retry-mac-builds
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: Re-run jobs that never got a runner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Re-run dropped jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          MAX_ATTEMPTS: "6"
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          api="repos/$REPOSITORY"
+          since="$(date -u -d '2 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+
+          # A failed request skips the run or workflow; the next sweep asks again.
+          for workflow in build-ios.yml build-macos.yml; do
+            runs="$(gh api --method GET "$api/actions/workflows/$workflow/runs" \
+              -f status=failure -f "created=>=$since" -f per_page=100 \
+              --jq ".workflow_runs[] | select(.run_attempt < $MAX_ATTEMPTS)
+                | [.id, .event, .head_sha, .head_repository.owner.login // \"-\", .head_branch]
+                | @tsv")" || { echo "::warning::Could not list $workflow"; continue; }
+
+            while IFS=$'\t' read -r id event sha owner branch; do
+              [ -n "$id" ] || continue
+
+              # A job without a runner is cancelled before its first step.
+              built="$(gh api "$api/actions/runs/$id/jobs?per_page=100" --jq '.jobs[]
+                | select(.conclusion != "success" and .conclusion != "skipped")
+                | select(.conclusion != "cancelled" or (.steps | length) > 0)
+                | .name')" || { echo "::warning::Could not read run $id"; continue; }
+              if [ -n "$built" ]; then
+                echo "$workflow $id: left alone, a job that had a runner failed"
+                continue
+              fi
+
+              # A re-run of an outdated commit would cancel the newer commit's
+              # build, which shares its concurrency group. A deleted branch has
+              # no commit to ask for.
+              if [ "$event" = pull_request ]; then
+                tip="$(gh api --method GET "$api/pulls" -f state=open \
+                  -f "head=$owner:$branch" --jq '.[0].head.sha')" || tip=
+              else
+                tip="$(gh api --method GET "$api/commits" -f "sha=$branch" \
+                  -f per_page=1 --jq '.[0].sha')" || tip=
+              fi
+              if [ "$tip" != "$sha" ]; then
+                echo "$workflow $id: left alone, $sha is not the latest commit"
+                continue
+              fi
+
+              echo "$workflow $id: re-running, no runner took it"
+              gh api --method POST "$api/actions/runs/$id/rerun-failed-jobs" \
+                || echo "::warning::Could not re-run $id"
+            done <<< "$runs"
+          done

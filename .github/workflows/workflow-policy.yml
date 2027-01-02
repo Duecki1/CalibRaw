@@ -1,9 +1,12 @@
 name: Workflow policy
 
-# This runs the version already on the base branch. It inspects PR filenames
-# through the API and never checks out or executes pull request code.
+# It inspects PR filenames through the API and never checks out or executes pull
+# request code. GitHub blocks pull_request_target in public repositories by
+# default, so this runs the pull request's own version of this file: a pull
+# request that edits the file can also disable the check, which review must
+# catch (https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target).
 on:
-  pull_request_target:
+  pull_request:
     branches:
       - main
     types:

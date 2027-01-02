@@ -25,22 +25,27 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # MSYS2 is removing its MINGW64 packages, so x86_64 builds in UCRT64
+          # (https://www.msys2.org/news/#2026-10-24-mingw64-deprecation-update).
+          # Its cache key names the C runtime: C objects compiled against
+          # MINGW64's msvcrt headers must not be linked with ucrt.
           - name: x86_64 (GNU + LibRaw)
             runner: windows-latest
             target: x86_64-pc-windows-gnu
-            msystem: MINGW64
-            msys_prefix: /mingw64
-            toolchain_package: mingw-w64-x86_64-toolchain
-            clang_package: mingw-w64-x86_64-clang
-            autotools_package: mingw-w64-x86_64-autotools
+            cache_key: windows-x86_64-pc-windows-gnu-ucrt
+            msystem: UCRT64
+            msys_prefix: /ucrt64
+            toolchain_package: mingw-w64-ucrt-x86_64-toolchain
+            clang_package: mingw-w64-ucrt-x86_64-clang
+            autotools_package: mingw-w64-ucrt-x86_64-autotools
             libraw_deps: >-
-              mingw-w64-x86_64-lcms2
-              mingw-w64-x86_64-libjpeg-turbo
-              mingw-w64-x86_64-zlib
+              mingw-w64-ucrt-x86_64-lcms2
+              mingw-w64-ucrt-x86_64-libjpeg-turbo
+              mingw-w64-ucrt-x86_64-zlib
             lensfun_deps: >-
-              mingw-w64-x86_64-cmake
-              mingw-w64-x86_64-glib2
-              mingw-w64-x86_64-ninja
+              mingw-w64-ucrt-x86_64-cmake
+              mingw-w64-ucrt-x86_64-glib2
+              mingw-w64-ucrt-x86_64-ninja
             compiler: x86_64-w64-mingw32-gcc
             cxx_compiler: x86_64-w64-mingw32-g++
             artifact_arch: x86_64
@@ -50,6 +55,7 @@ jobs:
           - name: ARM64 (GNU LLVM + LibRaw)
             runner: windows-11-arm
             target: aarch64-pc-windows-gnullvm
+            cache_key: windows-aarch64-pc-windows-gnullvm
             msystem: CLANGARM64
             msys_prefix: /clangarm64
             toolchain_package: mingw-w64-clang-aarch64-toolchain
@@ -134,7 +140,7 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
         with:
-          shared-key: windows-${{ matrix.target }}
+          shared-key: ${{ matrix.cache_key }}
 
       - name: Install MSYS2 build dependencies
         uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
