@@ -1609,7 +1609,55 @@ fn capture_review(root: &Path, output_dir: &Path) {
                         rays.set_style(EffectStyle::light_shafts(LightShaftsMode::Flat));
                         app.masks.stack.masks[1].effect_components.push(rays);
                     }
-                    Setup::EditHistory => make_edit_history(&mut app),
+                    Setup::EditHistory => {
+                        // Show a reopened photo. Leave while the last step is
+                        // undone, then finish its queued write as on shutdown.
+                        let photo = PhotoFile::original(root.join("history.raf"));
+                        let target = SidecarTarget::Desktop(photo.clone());
+                        let path = crate::sidecar::sidecar_path_for_raw(&photo);
+                        app.persistence.sidecar_target = Some(target.clone());
+                        make_edit_history(&mut app);
+                        let exposure = app.develop.exposure;
+                        if docked {
+                            // Simulate an unwritable destination on the first attempt.
+                            std::fs::create_dir(&path).unwrap();
+                        }
+                        app.begin_sidecar_open();
+                        app.reset_edit_history();
+                        let reopening = app.wait_for_photo_save(&target).unwrap();
+                        if docked {
+                            wait_for(&name, || {
+                                app.poll_sidecar_save();
+                                app.persistence.sidecar_recovery.is_some()
+                            });
+                            assert!(matches!(
+                                reopening.try_recv(),
+                                Err(std::sync::mpsc::TryRecvError::Empty)
+                            ));
+                            std::fs::remove_dir(&path).unwrap();
+                            app.retry_sidecar_request(false);
+                            app.ui.notice = None;
+                        }
+                        app.flush_sidecar_on_exit();
+                        app.poll_sidecar_save();
+                        assert!(matches!(
+                            reopening.try_recv(),
+                            Err(std::sync::mpsc::TryRecvError::Disconnected)
+                        ));
+                        let saved = crate::sidecar::load_desktop(&photo).unwrap().unwrap();
+                        let (history, incomplete) = super::edit_history::RestoredHistory::read(
+                            &saved,
+                            app.develop.loaded_raw.as_ref().unwrap(),
+                            || false,
+                        );
+                        assert!(!incomplete);
+                        app.persistence.history.install_saved(history.unwrap());
+                        app.redo_edit();
+                        assert_ne!(app.develop.exposure.clarity, exposure.clarity);
+                        app.undo_edit();
+                        assert_eq!(app.develop.exposure, exposure);
+                        std::fs::remove_file(path).unwrap();
+                    }
                     Setup::Snapshots | Setup::SnapshotName => {
                         make_edit_history(&mut app);
                         app.persistence.sidecar_target = Some(SidecarTarget::Desktop(

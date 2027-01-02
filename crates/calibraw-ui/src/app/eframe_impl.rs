@@ -415,6 +415,9 @@ impl CalibRawApp {
         self.observe_edit_history(ctx);
         self.schedule_sidecar_autosave(ctx, edit_interaction_active);
         self.poll_sidecar_save();
+        if self.caps().has_folders() {
+            self.finish_saves_before_close(ctx);
+        }
         self.poll_developed_thumbnail(frame);
     }
 }

@@ -118,6 +118,8 @@ pub(crate) fn show_history(ui: &mut Ui, app: &mut CalibRawApp) {
     let mut jump = None;
     let mut hovered = None;
     let mut snapshot_of = None;
+    let mut clear = false;
+    let can_clear = !restoring && (app.can_undo_edit() || app.can_redo_edit());
     moduwu_design::tree(ui, |ui| {
         for entry in app.edit_history_entries().rev() {
             let current = entry.position == EditStepPosition::Current;
@@ -129,6 +131,14 @@ pub(crate) fn show_history(ui: &mut Ui, app: &mut CalibRawApp) {
                     if ui.add(item).clicked() {
                         snapshot_of = Some(entry.id);
                         ui.close();
+                    }
+                    if can_clear {
+                        let item = moduwu_design::MenuItem::new(tr("Clear history…"))
+                            .icon(egui_phosphor::bold::TRASH);
+                        if ui.add(item).clicked() {
+                            clear = true;
+                            ui.close();
+                        }
                     }
                 });
             }
@@ -147,7 +157,9 @@ pub(crate) fn show_history(ui: &mut Ui, app: &mut CalibRawApp) {
             }
         }
     });
-    if let Some(step) = snapshot_of {
+    if clear {
+        app.ask_to_clear_history();
+    } else if let Some(step) = snapshot_of {
         app.name_snapshot_of_step(step);
     } else if let Some(step) = jump {
         app.dispatch_action(AppAction::JumpToEditStep(step));

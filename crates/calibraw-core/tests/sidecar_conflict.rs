@@ -41,6 +41,48 @@ fn kept_copies(folder: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Two windows can arrive at the same active edit by different paths.
+/// Replacing one of those histories must keep the other's redo steps.
+#[test]
+fn concurrent_histories_at_the_same_edit() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("history-conflict");
+    fs::create_dir_all(&folder).unwrap();
+    let a = PhotoFile::original(folder.join("A.CR3"));
+    let b = PhotoFile::original(folder.join("B.CR3"));
+    let (_, mut here) = open(&a);
+    here.history = sidecar::History {
+        undo: vec![edits(0.5), edits(0.0)],
+        redo: vec![edits(1.5), edits(2.0)],
+    }
+    .into();
+    save(&a, 1.0, Some(&here));
+    save(&b, -1.0, None);
+    let loaded = sidecar::load_desktop(&a).unwrap().unwrap();
+    let (steps, incomplete) = loaded
+        .history
+        .restore(&loaded.edits, loaded.stored, || false);
+    assert!(!incomplete);
+    assert_eq!(steps.undo, here.history.undo);
+    assert_eq!(steps.redo, here.history.redo);
+    assert_eq!(open(&b).0, -1.0);
+    let (_, mut there) = open(&a);
+    there.history = sidecar::History {
+        undo: vec![edits(-1.0)],
+        redo: vec![edits(3.0)],
+    }
+    .into();
+    assert!(save(&a, 1.0, Some(&there)).kept.is_none());
+    let kept = save(&a, 1.0, Some(&here)).kept.unwrap();
+    let copy = EditPackage::read_path(Path::new(&kept))
+        .unwrap()
+        .into_sidecar();
+    let (steps, incomplete) = copy.history.restore(&copy.edits, copy.stored, || false);
+    assert!(!incomplete);
+    assert_eq!(steps.redo, there.history.redo);
+    assert!(save(&a, 1.0, Some(&here)).kept.is_none());
+    fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn saving_an_open_photo_keeps_edits_saved_over_it() {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sidecar-conflict");

@@ -212,6 +212,9 @@ pub fn reset_android_adjustments(
         && review == calibraw_core::sidecar::PhotoReview::default()
         && editing_time_ms == 0
         && edits.camera_match.is_off()
+        && previous
+            .as_ref()
+            .is_none_or(|loaded| !loaded.edited && loaded.history.is_empty())
         && !has_snapshots
     {
         return remove_raw_sidecar(app, photo);
@@ -481,6 +484,7 @@ pub fn save_android(
         calibraw_core::sidecar::SidecarStart::Keep,
         Some(&replaced),
         None,
+        load_android(app, photo)?.as_ref(),
     )?;
     publish_save(app, photo, &edits, save)
 }
@@ -524,6 +528,12 @@ pub fn save_android_with_review_and_editing_time(
         start,
         replaced.as_ref(),
         open,
+        if open.is_none() {
+            load_android(app, photo)?
+        } else {
+            None
+        }
+        .as_ref(),
     )?;
     let kept = match (open, &stored) {
         (Some(open), Some(stored)) => replaced
@@ -531,14 +541,14 @@ pub fn save_android_with_review_and_editing_time(
             // Not readable by this version, so it may hold any edits.
             .is_none_or(|replaced| {
                 open.known
-                    .would_lose(&replaced.metadata, save.sidecar.edits)
+                    .would_lose(&replaced.metadata, save.sidecar.stored)
             })
             .then(|| keep_sidecar_copy(app, stored, photo))
             .transpose()?,
         _ => None,
     };
     drop(stored);
-    let written = save.sidecar.edits;
+    let written = save.sidecar.stored;
     let saved = publish_save(app, photo, &edits, save)?;
     if let Some(open) = open {
         open.known.wrote(written);
@@ -586,6 +596,7 @@ fn publish_save(
         kept: None,
         snapshots: save.snapshots,
         refused: save.refused,
+        history_trimmed: save.sidecar.history_trimmed,
     })
 }
 
@@ -610,7 +621,7 @@ pub(super) fn copy_edits(
         .map_err(|error| error.to_string())?;
     let (stored, review) = stored.unzip();
     let review = resolve_android_review(app, source, review, None);
-    let bytes = calibraw_core::sidecar::replace_review(stored, review, None)
+    let bytes = calibraw_core::sidecar::copy_with_review(stored, review)
         .map_err(|error| error.to_string())?;
     for companion in [PhotoCompanion::AiDenoise, PhotoCompanion::PeopleAnalysis] {
         if photo_companion_exists(app, source, companion)? {

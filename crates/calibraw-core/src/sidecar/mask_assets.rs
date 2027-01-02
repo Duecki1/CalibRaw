@@ -296,6 +296,16 @@ pub(super) struct RestoredSceneDepth {
     pub(super) normals_migrated: bool,
 }
 
+/// Used by the per-edit and aggregate history budgets. Disparity takes
+/// two bytes per pixel and derives a two-byte selection map at its size.
+pub(super) fn decoded_mask_bytes_per_pixel(index: usize, disparity_asset: Option<usize>) -> u64 {
+    if Some(index) == disparity_asset {
+        4
+    } else {
+        1
+    }
+}
+
 /// Restores the generated masks of a sidecar in the current layout from its
 /// asset table, and returns its scene depth; every asset must be referenced.
 pub(super) fn restore_mask_assets(
@@ -335,9 +345,7 @@ pub(super) fn restore_mask_assets(
             .ok_or(SidecarError::TooLarge(u64::MAX))?;
         let pixels_usize = usize::try_from(pixels).map_err(|_| SidecarError::TooLarge(pixels))?;
         validate_image(asset.width, asset.height, pixels_usize, 1)?;
-        // Disparity takes two bytes per pixel, and the scene depth derives a
-        // two-byte selection map at its size.
-        let bytes_per_pixel = if Some(index) == disparity_asset { 4 } else { 1 };
+        let bytes_per_pixel = decoded_mask_bytes_per_pixel(index, disparity_asset);
         checked_add(&mut decoded_bytes, pixels * bytes_per_pixel)?;
         if decoded_bytes > MAX_DECODED_ASSET_BYTES {
             return invalid("compressed mask assets exceed the decoded memory safety limit");

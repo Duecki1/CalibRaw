@@ -163,6 +163,13 @@ pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut CalibRawApp) {
             &tr_fmt("“{name}” will be deleted.", &[("name", &info.name)]),
             tr("Delete"),
         ),
+        Some(SnapshotDialog::ClearHistory) => show_confirmation(
+            ctx,
+            "history-clear-confirmation",
+            tr("Clear history?"),
+            tr("This removes all undo and redo steps for this photo. Current edits and snapshots are kept."),
+            tr("Delete"),
+        ),
         Some(SnapshotDialog::OtherProfile(info)) => show_confirmation(
             ctx,
             "snapshot-profile-confirmation",

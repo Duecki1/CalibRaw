@@ -210,19 +210,38 @@ fn saved_sidecar(loaded: sidecar::LoadedSidecar) -> Result<Value, String> {
         .fingerprint(loaded.start)
         .map_err(|error| error.to_string())?;
     let snapshots = read_snapshots(&loaded.snapshots);
-    let saved = sidecar::encode_with_review_and_editing_time(
-        loaded.edits,
+    let (history, incomplete) = loaded
+        .history
+        .restore(&loaded.edits, loaded.stored, || false);
+    let open = sidecar::OpenPhoto {
+        history: history.into(),
+        snapshots: loaded.snapshots,
+        ..sidecar::OpenPhoto::default()
+    };
+    let saved = sidecar::encode_save(
+        &loaded.edits,
         loaded.review,
         loaded.editing_time_ms,
-        start,
-        loaded.snapshots,
+        sidecar::SidecarStart::Set(start),
+        None,
+        Some(&open),
+        None,
     )
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| error.to_string())?
+    .sidecar;
     let mut read = json!({
         "migrated": loaded.migrated,
         "edited": loaded.edited,
         "saved": parse(&saved.bytes),
     });
+    if !loaded.history.is_empty() {
+        let again = sidecar::decode(&saved.bytes).map_err(|error| error.to_string())?;
+        let (restored, lost) = again.history.restore(&again.edits, again.stored, || false);
+        assert!(!lost && !saved.history_trimmed);
+        assert_eq!(restored.undo, open.history.undo);
+        assert_eq!(restored.redo, open.history.redo);
+        read["history_incomplete"] = incomplete.into();
+    }
     if !snapshots.is_empty() {
         read["snapshots"] = snapshots.into();
     }
@@ -549,7 +568,12 @@ fn read_review(path: &Path) -> Result<Value, String> {
         let folder = photo.path().parent().unwrap().display().to_string();
         let result = sidecar::save_photo_review(&photo, review)
             // Messages name the file; the folder differs between machines.
-            .map_err(|error| error.to_string().replace(&folder, "<folder>"))
+            .map_err(|error| {
+                error
+                    .to_string()
+                    .replace(&folder, "<folder>")
+                    .replace("<folder>\\", "<folder>/")
+            })
             .and_then(|()| {
                 let xmp = fs::read_to_string(sidecar::xmp_sidecar_path_for_raw(photo.path()))
                     .map_err(|error| error.to_string())?;

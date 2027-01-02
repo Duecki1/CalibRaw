@@ -26,12 +26,21 @@ pub enum StoredEdits {
     /// apart.
     Unrecorded,
     Recorded(EditFingerprint),
+    WithHistory(EditFingerprint, u64),
 }
 
 impl StoredEdits {
     /// What a sidecar whose header has `edit_fingerprint` holds.
-    pub(super) fn in_sidecar(edit_fingerprint: Option<EditFingerprint>) -> Self {
-        edit_fingerprint.map_or(Self::Unrecorded, Self::Recorded)
+    pub(super) fn in_sidecar(edit: Option<EditFingerprint>, history: Option<u64>) -> Self {
+        match (edit, history) {
+            (Some(edit), Some(revision)) => Self::WithHistory(edit, revision),
+            (Some(edit), None) => Self::Recorded(edit),
+            (None, _) => Self::Unrecorded,
+        }
+    }
+
+    pub(super) fn matches_edit(self, edit: EditFingerprint) -> bool {
+        matches!(self, Self::Recorded(value) | Self::WithHistory(value, _) if value == edit)
     }
 }
 
@@ -47,17 +56,17 @@ impl KnownEdits {
     }
 
     /// Records that a save of the photo wrote `edits`.
-    pub fn wrote(&self, edits: EditFingerprint) {
-        *self.stored() = StoredEdits::Recorded(edits);
+    pub fn wrote(&self, edits: StoredEdits) {
+        *self.stored() = edits;
     }
 
     /// Whether replacing the sidecar `found` with `edits` would lose edits
     /// saved since by someone else. A sidecar at its photo's start, such as
     /// one a rating made, holds none.
-    pub fn would_lose(&self, found: &SidecarMetadata, edits: EditFingerprint) -> bool {
-        found.edited
+    pub fn would_lose(&self, found: &SidecarMetadata, edits: StoredEdits) -> bool {
+        (found.edited || matches!(found.stored, StoredEdits::WithHistory(..)))
             && found.stored != *self.stored()
-            && found.stored != StoredEdits::Recorded(edits)
+            && found.stored != edits
     }
 
     fn stored(&self) -> MutexGuard<'_, StoredEdits> {

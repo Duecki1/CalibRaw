@@ -129,6 +129,31 @@ change that establishes a boundary, not in advance.
   Which photo and version Develop has open is
   `PersistenceState::sidecar_target`; `DevelopState::current_path` is only
   the file it was read from.
+- Develop saves the history of each version inside its sidecar
+  (`sidecar::history`, schema 19 when present). Older versions reject that
+  schema. `edits` remains the current state. Undo and redo both begin at the
+  step next to it. Each step is a sidecar without history or snapshots and
+  inherits unchanged masks and retouch data from the nearer state. Snapshots
+  remain separate. A new virtual copy starts at the copied edit with a fresh
+  history. Sharing an edit package excludes history. Sharing the sidecar
+  itself includes earlier edits, even retouches later removed.
+- The save worker records at most 256 steps. A new edit on a constrained
+  device retains up to 128, but simply navigating a longer history keeps it.
+  The nearer steps on each side take priority within 64 MiB of history,
+  128 MiB for its decoded images and the remaining space up to 128 MiB for
+  the file. Current edits and named snapshots take precedence. A missing or
+  unusable step cuts off that side at the gap. Both truncation on save and
+  incomplete recovery are reported. Clear history in a step's context menu
+  removes both stacks after confirmation and keeps the active edit and all
+  named snapshots. The history revision participates in
+  conflict checks independently of the edit fingerprint.
+- A document load waits off the UI thread for any previous save of that
+  version. The load worker restores the steps and computes their labels.
+  Installing the photo also installs its history before a migration can
+  queue another save. Switching profiles still starts a new history. A
+  desktop close with writes pending defers closing until those writes finish.
+  A failed write retains its revision and pauses the queue until resolved.
+  Reopening that version waits for a successful retry or explicit discard.
 - Snapshots, states of an edit the user saved by name, are a section of the
   sidecar (`sidecar::snapshots`), so they go where the photo's edit goes. Each
   holds a complete sidecar document, which is validated and migrated like one
@@ -450,7 +475,7 @@ about 33 ms each (`PREVIEW_CHUNK_TARGET`), an export's for 100 ms.
 | Linked LUT folder scan (`app/luts/folder.rs`) | one receiver in `LinkedLutFolder`, at start-up, on Refresh and after an import into it; lists names, sizes and dates and opens no file. The LUTs of the last scan show from its saved index meanwhile; a refresh during a scan scans again after it | the folder's `closed` flag, set when another folder is linked or none, checked between folders; bounded by the limits in `calibraw_core::luts` | the flag also keeps an abandoned scan from saving its index | shown under Settings › LUT folder; the LUTs found last stay listed |
 | LUT of the linked folder: hover, choice, search (`app/luts/`) | one receiver each: hover reads one file at a time and the newest row wins; a choice reads the file and keeps a copy in the LUT store; Search LUT folder reads every file not read yet to find the photo's LUT under another name | a newer choice replaces the older one; the search has a Cancel button and a flag checked between files | a choice belongs to the open photo or to the export dialog, a search to the LUT id it looks for; both end when the photo closes or changes its LUT | error dialog for a choice or search; a hover shows no preview |
 | Export watermark image | one receiver in `WatermarkState`: the saved image read at start-up, or a newly chosen one decoded and kept as `watermark.png` beside the settings | none; the card cannot choose another image while a load runs, and a picker result that arrives meanwhile replaces it | none; the watermark is an app setting, not part of a document, and each export takes the image it holds when it starts | error dialog; a saved image that cannot be read turns an image watermark off |
-| Sidecar save | `VecDeque` of requests, one write in flight | none; writes are short | requests carry `generation` and `revision`; stale completions are ignored | failure shows a dialog and, where the sidecar on disk cannot be read, keeps a request the dialog can queue again to back it up and save a new one; edits found in the sidecar that the photo was not opened with are kept in a copy and reported; a snapshot it could not save is reported |
+| Sidecar save | One write in flight. Pending requests carry the full history of their latest revision. | Writes run to completion. Reopening the same target waits on the load worker, which checks cancellation. | Generation and revision identify the document and save. A stale completion cannot mark a new document saved. | Failure shows a dialog. An unreadable sidecar can be backed up and replaced on request. Conflicting edits or histories are kept in a copy. Skipped snapshots and lost history steps are reported. |
 | Snapshot read (`app/edit_history/snapshots.rs`) | one receiver in `SnapshotState`: the snapshot under the pointer, or the one being restored, is decoded and compared with the current state of the history, whose equal parts it shares. The one read last is kept | none; another one wanted meanwhile is read after it | dropped as the photo closes; a result counts only while its snapshot has not been updated or deleted | error dialog for a restore; a hover shows no preview |
 | Mask export (`app/processing_export/mask_export.rs`) | one `ExportTask` of kind `Masks` on a `calibraw-mask-export` thread, from a snapshot of the open photo's source, geometry and applied masks; on Android the files are then published like carousel slides (`SlidePublish`) | the task's `AtomicBool`, checked between strips | none; the snapshot is exported whatever opens next | staged files are discarded; error notice |
 | Photo import (`ui/library/folders/local.rs`; on Android `StorageManager.importDocuments`) | one `calibraw-library-drop-import` thread copies the chosen or dropped photos and folders. A photo brings the files beside it that belong to it (`raw_companion_paths`, and the XMP sidecar named after its stem), or chosen ones of that name kept elsewhere; all take one new name where the photo's is taken or edits of another photo of that name are there, so an import never replaces edits. Android and the Flatpak file chooser grant the chosen files only, so there a sidecar is chosen together with its photo and matched by name | none; other library file actions are refused while one runs | the destination folder is checked again before the copy, and the library refreshes when it ends | a photo whose sidecar cannot be copied is not imported; the status line, on Android an error dialog, names it and any sidecar chosen without its photo |

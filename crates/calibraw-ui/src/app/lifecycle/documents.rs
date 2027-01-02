@@ -329,6 +329,7 @@ impl CalibRawApp {
         let (running_load, cancelled) =
             RunningLoad::new(receiver, source.sidecar_target.clone(), background);
         let job = DocumentLoadJob {
+            wait_for_save: self.wait_for_photo_save(&source.sidecar_target),
             decoded_raws: self.develop.decoded_raws.clone(),
             decode_gate: self.library.decode_gate(),
             document_generation,
@@ -660,6 +661,9 @@ impl CalibRawApp {
                 self.report_camera_profile_limit();
                 crate::app::preview_visibility::PreviewVisibility::edit_installed(&self.egui_ctx);
                 self.reset_edit_history();
+                if let Some(history) = loaded.history {
+                    self.persistence.history.install_saved(history);
+                }
                 if let Some(start) = loaded.start {
                     self.persistence.document_start = start;
                 }

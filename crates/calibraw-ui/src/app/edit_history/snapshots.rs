@@ -64,8 +64,13 @@ impl SnapshotSave {
         }
     }
 
-    pub(in crate::app) fn open_photo(self, known: KnownEdits) -> OpenPhoto {
+    pub(in crate::app) fn open_photo(
+        self,
+        known: KnownEdits,
+        history: Arc<crate::sidecar::History>,
+    ) -> OpenPhoto {
         OpenPhoto {
+            history,
             known,
             snapshots: self.stored,
             snapshot_changes: self
@@ -187,6 +192,7 @@ enum SnapshotProfile {
 pub(crate) enum SnapshotDialog {
     Name(SnapshotNameEditor),
     Delete(SnapshotInfo),
+    ClearHistory,
     /// Restoring it changes the camera profile, which clears the history.
     OtherProfile(SnapshotInfo),
 }
@@ -372,10 +378,12 @@ impl LensEditState {
 }
 
 impl EditSnapshot {
-    fn from_saved(edits: EditState) -> Self {
+    pub(super) fn from_saved(edits: EditState) -> Self {
         let mut masks = edits.masks;
         let mask_selection = MaskSelection::capture(&masks, &masks);
-        MaskSelection::default().apply_to(Arc::make_mut(&mut masks));
+        if masks.selected_mask.is_some() || masks.selected_component.is_some() {
+            MaskSelection::default().apply_to(Arc::make_mut(&mut masks));
+        }
         Self {
             // Both are set as the history takes the state (`EditHistory::advance`).
             id: EditStepId(0),
@@ -392,15 +400,20 @@ impl EditSnapshot {
     }
 
     /// The state as a sidecar holds it, with what the history does not hold.
-    fn to_saved(&self, camera_profile: Option<PathBuf>, ai_masks_need_update: bool) -> EditState {
-        let refinement = &self.masks.subject_refinement;
+    pub(super) fn to_saved(
+        &self,
+        camera_profile: Option<PathBuf>,
+        ai_masks_need_update: bool,
+    ) -> EditState {
         EditState {
             exposure: self.exposure,
             geometry: self.geometry,
             camera_profile,
             look_lut: self.look_lut.clone(),
             camera_match: self.camera_match.clone(),
-            subject_refinement: (!refinement.is_empty()).then(|| refinement.clone()),
+            // Already in masks. The encoder fills the wire field on the
+            // worker, so capturing a stack does not duplicate brush strokes.
+            subject_refinement: None,
             masks: Arc::clone(&self.masks),
             lens: self.lens.to_saved(),
             remove: Arc::clone(&self.remove),
@@ -546,6 +559,12 @@ impl CalibRawApp {
         self.ui.notice = Some(notice);
     }
 
+    pub(crate) fn ask_to_clear_history(&mut self) {
+        if self.can_save_edits() && self.snapshot_being_restored().is_none() {
+            self.persistence.snapshots.dialog = Some(SnapshotDialog::ClearHistory);
+        }
+    }
+
     /// Does what the open snapshot dialog asks about.
     pub(crate) fn confirm_snapshot_dialog(&mut self) {
         match self.persistence.snapshots.dialog.take() {
@@ -562,6 +581,15 @@ impl CalibRawApp {
                     },
                     NamePurpose::Rename(id) => SnapshotChange::Rename { id, name },
                 });
+            }
+            Some(SnapshotDialog::ClearHistory) => {
+                self.commit_edit_history_now();
+                let history = &mut self.persistence.history;
+                history.undo.clear();
+                history.redo.clear();
+                history.current.step = EditStep::Opened;
+                history.note_unsaved();
+                self.queue_explicit_sidecar_save();
             }
             Some(SnapshotDialog::Delete(info)) => {
                 self.change_snapshots(SnapshotChange::Delete(info.id));

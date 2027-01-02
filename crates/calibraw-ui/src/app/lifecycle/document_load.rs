@@ -79,6 +79,7 @@ pub(super) struct PreviewProgramSources {
 
 /// Everything the decode worker needs, captured on the UI thread.
 pub(super) struct DocumentLoadJob {
+    pub(super) wait_for_save: Option<mpsc::Receiver<()>>,
     pub(super) source: DocumentSource,
     pub(super) profile_reload: Option<ProfileReload>,
     /// Editing time carried over when a profile reload replaces the sidecar
@@ -161,6 +162,7 @@ type SidecarLookup = Result<Option<crate::sidecar::LoadedSidecar>, crate::sideca
 pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, LoadFailure> {
     let open_started = Instant::now();
     let DocumentLoadJob {
+        wait_for_save,
         source,
         profile_reload,
         editing_time_override_ms,
@@ -189,6 +191,18 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         return Err(replaced_before_decode_finished(source, open_started));
     }
 
+    if let Some(wait) = wait_for_save {
+        while let Err(mpsc::RecvTimeoutError::Timeout) =
+            wait.recv_timeout(Duration::from_millis(50))
+        {
+            if cancelled() {
+                return Err(replaced_before_decode_finished(source, open_started));
+            }
+        }
+        if cancelled() {
+            return Err(replaced_before_decode_finished(source, open_started));
+        }
+    }
     let sidecar_started = Instant::now();
     let loaded_sidecar = load_sidecar_for_target(&source.sidecar_target, &*platform);
     calibraw_core::diagnostics::record(format!(
@@ -306,6 +320,12 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
         Ok(Some(loaded)) => loaded.snapshots.clone(),
         Ok(None) | Err(_) => crate::sidecar::Snapshots::default(),
     });
+    let (history, history_incomplete) = match (&loaded_sidecar, &decoded) {
+        (Ok(Some(loaded)), Ok(decoded)) if reload_edits.is_none() && !loaded.history.is_empty() => {
+            crate::app::edit_history::RestoredHistory::read(loaded, &decoded.original, cancelled)
+        }
+        _ => (None, false),
+    };
     let sidecar_unreadable = loaded_sidecar
         .as_ref()
         .err()
@@ -342,6 +362,12 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             start,
             mut camera_match,
         } = edits;
+        if history_incomplete {
+            append_notice(
+                &mut sidecar_warning,
+                tr("Some history steps could not be restored."),
+            );
+        }
         original_raw.settle_detail(&mut exposure);
         // The form this photo keeps (`LoadedRaw::resolve_white_balance`): as
         // shot without a white-balance model, where older versions left pasted
@@ -650,6 +676,7 @@ pub(super) fn run_document_load(job: DocumentLoadJob) -> Result<LoadedPreview, L
             starts_unedited,
             start,
             known_edits,
+            history,
             snapshots,
         })
     })();
@@ -759,13 +786,18 @@ impl CameraProfileRequest {
             };
         }
         match sidecar {
-            Ok(Some(loaded)) if crate::sidecar::edit_state_has_adjustments(&loaded.edits) => Self {
-                choice: CameraProfileChoice::from_saved(
-                    loaded.edits.camera_profile.as_deref(),
-                    folder,
-                ),
-                from_sidecar: loaded.edits.camera_profile.is_some(),
-            },
+            Ok(Some(loaded))
+                if !loaded.history.is_empty()
+                    || crate::sidecar::edit_state_has_adjustments(&loaded.edits) =>
+            {
+                Self {
+                    choice: CameraProfileChoice::from_saved(
+                        loaded.edits.camera_profile.as_deref(),
+                        folder,
+                    ),
+                    from_sidecar: loaded.edits.camera_profile.is_some(),
+                }
+            }
             // No sidecar, or one without adjustments: start like a first import.
             Ok(_) => Self {
                 choice: CameraProfileChoice::from_saved(settings.last_used.as_deref(), folder),
@@ -959,7 +991,10 @@ impl InitialEdits {
             // A sidecar without adjustments (written by a rating or a reset)
             // opens like a first import, so per-camera defaults still apply.
             // It keeps the Camera match such a sidecar may hold (a reset's).
-            Ok(Some(loaded)) if !crate::sidecar::edit_state_has_adjustments(&loaded.edits) => {
+            Ok(Some(loaded))
+                if loaded.history.is_empty()
+                    && !crate::sidecar::edit_state_has_adjustments(&loaded.edits) =>
+            {
                 Self {
                     editing_time_ms: loaded.editing_time_ms,
                     sidecar_needs_rewrite: loaded.migrated,

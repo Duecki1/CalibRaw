@@ -403,7 +403,7 @@ fn for_each_string(value: &mut Value, visit: &mut impl FnMut(&mut String)) {
     }
 }
 
-fn serialized_bytes(value: &impl Serialize) -> serde_json::Result<u64> {
+pub(super) fn serialized_bytes(value: &impl Serialize) -> serde_json::Result<u64> {
     struct Count(u64);
     impl Write for Count {
         fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
@@ -449,6 +449,7 @@ pub fn decode_replaced_sidecar(bytes: &[u8]) -> Result<ReplacedSidecar, SidecarE
 #[derive(Clone, Debug, Default)]
 pub struct OpenPhoto {
     pub known: KnownEdits,
+    pub history: Arc<History>,
     /// The snapshots the photo's sidecar held when it was last read or
     /// written for it. They are saved again where the sidecar is gone or
     /// cannot be read.
@@ -476,15 +477,23 @@ pub fn encode_save(
     start: SidecarStart,
     replaced: Option<&ReplacedSidecar>,
     open: Option<&OpenPhoto>,
+    library_previous: Option<&LoadedSidecar>,
 ) -> Result<EncodedSave, SidecarError> {
+    let library_history = open
+        .is_none()
+        .then(|| History::after_library_edit(library_previous, edits));
+    let history = open
+        .map(|open| open.history.as_ref())
+        .or(library_history.as_ref());
     let start = start.fingerprint(replaced.and_then(|replaced| replaced.metadata.start))?;
     let encode = |(snapshots, refused): (Snapshots, Vec<RefusedSnapshot>)| {
-        encode_with_review_and_editing_time(
+        encode_document(
             edits.clone(),
             review,
             editing_time_ms,
             start,
             snapshots.clone(),
+            history,
         )
         .map(|sidecar| EncodedSave {
             sidecar,
