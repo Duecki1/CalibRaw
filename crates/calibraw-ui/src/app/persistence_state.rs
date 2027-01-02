@@ -9,6 +9,7 @@ pub(crate) struct SidecarSaveRequest {
     pub(super) revision: u64,
     pub(super) explicit: bool,
     pub(super) edits: SidecarEditState,
+    pub(super) history: Arc<crate::sidecar::History>,
     pub(super) editing_time_ms: u64,
     /// Media-library sidecars carry the review; folder sidecars keep theirs on disk.
     pub(super) review: crate::sidecar::PhotoReview,
@@ -42,9 +43,14 @@ pub(crate) struct SidecarSaveEvent {
     pub(super) job: SidecarSaveJob,
     pub(super) target: crate::sidecar::SidecarTarget,
     pub(super) result: Result<crate::sidecar::SavedSidecar, crate::sidecar::SidecarError>,
-    /// The failed save, when a backup and a new sidecar can still save it:
-    /// the sidecar in the way cannot be read.
-    pub(super) recovery: Option<SidecarSaveRequest>,
+    pub(super) recovery: Option<FailedSidecarSave>,
+}
+
+/// A previous photo no longer has a live editor to retry its failed write from.
+pub(crate) struct FailedSidecarSave {
+    pub(super) request: SidecarSaveRequest,
+    /// Only offer backup and replacement for a confirmed unreadable sidecar.
+    pub(super) unreadable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,9 +107,12 @@ pub(crate) struct PersistenceState {
     pub(crate) sidecar_failed_revision: Option<u64>,
     pub(crate) sidecar_pending: VecDeque<SidecarSaveRequest>,
     pub(crate) sidecar_in_flight: Option<SidecarSaveJob>,
+    pub(super) writing_target: Option<crate::sidecar::SidecarTarget>,
+    pub(super) waiting_open: Option<(crate::sidecar::SidecarTarget, mpsc::Sender<()>)>,
+    pub(super) close_after_save: bool,
     pub(crate) sidecar_receiver: Option<mpsc::Receiver<SidecarSaveEvent>>,
     pub(crate) sidecar_save_error_dialog: Option<String>,
-    pub(crate) sidecar_recovery: Option<SidecarSaveRequest>,
+    pub(crate) sidecar_recovery: Option<FailedSidecarSave>,
     /// The open document's generation when a failed save of its changed
     /// review may not have brought it to its XMP. Its next saves carry the
     /// review to XMP again until one succeeds; otherwise they would put the

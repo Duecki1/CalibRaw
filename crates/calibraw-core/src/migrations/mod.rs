@@ -138,6 +138,7 @@ pub(crate) mod negative_dehaze;
 pub(crate) mod negative_highlights;
 pub(crate) mod older_readers;
 pub mod onnx_runtime_selection;
+pub(crate) mod persistent_history;
 pub(crate) mod point_curve_slots;
 mod profile_tone_curves;
 mod scene_depth_controls;

@@ -58,6 +58,7 @@ pub struct SavedSidecar {
     pub snapshots: Snapshots,
     /// The open photo's snapshots that could not be saved.
     pub refused: Vec<RefusedSnapshot>,
+    pub history_trimmed: bool,
 }
 
 /// Saves `edits`, keeping the rest of the sidecar.
@@ -103,6 +104,11 @@ fn save_desktop_locked(
     let path = sidecar_path_for_raw(photo);
     let replaced = load_replaced_sidecar(photo)?;
     let metadata = &replaced.metadata;
+    let previous = if open.is_none() {
+        load_desktop(photo)?
+    } else {
+        None
+    };
     let save = encode_save(
         &edits,
         metadata.review,
@@ -110,16 +116,17 @@ fn save_desktop_locked(
         start,
         Some(&replaced),
         open,
+        previous.as_ref(),
     )?;
     let kept = match open {
-        Some(open) if open.known.would_lose(metadata, save.sidecar.edits) => {
+        Some(open) if open.known.would_lose(metadata, save.sidecar.stored) => {
             keep_sidecar_copy(photo)?
         }
         _ => None,
     };
     atomic_write(&path, &save.sidecar.bytes)?;
     if let Some(open) = open {
-        open.known.wrote(save.sidecar.edits);
+        open.known.wrote(save.sidecar.stored);
     }
     remove_unused_companions(photo, CompanionUse::of(&edits));
     Ok(SavedSidecar {
@@ -128,6 +135,7 @@ fn save_desktop_locked(
         kept: kept.map(|copy| copy.display().to_string()),
         snapshots: save.snapshots,
         refused: save.refused,
+        history_trimmed: save.sidecar.history_trimmed,
     })
 }
 
@@ -167,10 +175,11 @@ pub fn backup_and_replace_desktop_sidecar(
         start,
         None,
         Some(open),
+        None,
     )?;
     let backup = create_backup_copy(&path)?;
     atomic_write(&path, &save.sidecar.bytes)?;
-    open.known.wrote(save.sidecar.edits);
+    open.known.wrote(save.sidecar.stored);
     remove_unused_companions(photo, CompanionUse::of(&edits));
     Ok(SavedSidecar {
         location: path.display().to_string(),
@@ -178,6 +187,7 @@ pub fn backup_and_replace_desktop_sidecar(
         kept: Some(backup.display().to_string()),
         snapshots: save.snapshots,
         refused: save.refused,
+        history_trimmed: save.sidecar.history_trimmed,
     })
 }
 
@@ -278,6 +288,7 @@ pub fn reset_desktop_adjustments(
     let ReplacedSidecar {
         metadata,
         snapshots,
+        ..
     } = load_replaced_sidecar(photo).map_err(|error| error.to_string())?;
     let review = metadata.review;
     let editing_time_ms = editing_time_override_ms.unwrap_or(metadata.editing_time_ms);
@@ -287,6 +298,9 @@ pub fn reset_desktop_adjustments(
     let nothing_to_keep = review == PhotoReview::default()
         && editing_time_ms == 0
         && edits.camera_match.is_off()
+        && previous
+            .as_ref()
+            .is_none_or(|loaded| !loaded.edited && loaded.history.is_empty())
         && snapshots.is_none_or(|snapshots| snapshots.is_empty());
     if nothing_to_keep && photo.copy().is_none() {
         return remove_desktop_edits(photo);
@@ -340,6 +354,8 @@ pub fn decode_sidecar_metadata(bytes: &[u8]) -> Result<SidecarMetadata, SidecarE
         edit_fingerprint: Option<EditFingerprint>,
         #[serde(default)]
         start_fingerprint: Option<EditFingerprint>,
+        #[serde(default)]
+        history_revision: Option<u64>,
     }
     let header: MetadataHeader =
         serde_json::from_slice(bytes).map_err(|error| SidecarError::Invalid(error.to_string()))?;
@@ -365,7 +381,7 @@ pub fn decode_sidecar_metadata(bytes: &[u8]) -> Result<SidecarMetadata, SidecarE
         editing_time_ms: header.editing_time_ms,
         start,
         edited,
-        stored: StoredEdits::in_sidecar(header.edit_fingerprint),
+        stored: StoredEdits::in_sidecar(header.edit_fingerprint, header.history_revision),
     })
 }
 
@@ -493,7 +509,30 @@ pub(super) fn sidecar_with_review(
     photo: &PhotoFile,
     review: PhotoReview,
 ) -> Result<Vec<u8>, SidecarError> {
-    replace_review(read_sidecar(photo)?, review, None)
+    copy_with_review(read_sidecar(photo)?, review)
+}
+
+/// A virtual copy takes the source's appearance and named snapshots. Its
+/// history begins here, independently of the source's pending redo steps.
+pub fn copy_with_review(
+    stored: Option<Vec<u8>>,
+    review: PhotoReview,
+) -> Result<Vec<u8>, SidecarError> {
+    if let Some(bytes) = &stored {
+        let loaded = decode(bytes)?;
+        if !loaded.history.is_empty() {
+            let start = SidecarStart::Keep.fingerprint(loaded.start)?;
+            return encode_with_review_and_editing_time(
+                loaded.edits,
+                review,
+                loaded.editing_time_ms,
+                start,
+                loaded.snapshots,
+            )
+            .map(|sidecar| sidecar.bytes);
+        }
+    }
+    replace_review(stored, review, None)
 }
 
 /// `stored`, the bytes of a sidecar, or one at the defaults for `None`, with
@@ -564,6 +603,8 @@ pub fn render_fingerprint(bytes: &[u8]) -> Result<u64, String> {
                 "edit_fingerprint",
                 "start_fingerprint",
                 "snapshots",
+                "history",
+                "history_revision",
             ] {
                 object.remove(field);
             }

@@ -22,6 +22,7 @@ mod conflict;
 mod edit_fingerprint;
 mod files;
 mod hex_u64;
+mod history;
 mod mask_assets;
 pub mod package;
 mod remove_assets;
@@ -34,6 +35,7 @@ pub use conflict::{conflict_copy_suffix, KnownEdits, StoredEdits};
 use edit_fingerprint::Fnv1a;
 pub use edit_fingerprint::{EditFingerprint, SidecarStart};
 pub use files::*;
+pub use history::{History, StoredHistory, MAX_HISTORY_STEPS};
 pub(crate) use mask_assets::decode_mask_png;
 use mask_assets::*;
 use remove_assets::*;
@@ -73,9 +75,10 @@ pub use virtual_copy::{
 // Schema 20 adds the Surface effect.
 // Schema 21 adds the spatial mixed-light white-balance map (`local_white_balance`).
 // Schema 22 adds the exposure a Camera match look gives the corners.
+// Schema 23 adds per-photo undo and redo. Older editors would drop them on save.
 // A sidecar uses the oldest schema that holds its edits, and at least 17 with snapshots
 // (`migrations::older_readers`).
-pub const SIDECAR_SCHEMA_VERSION: u32 = 22;
+pub const SIDECAR_SCHEMA_VERSION: u32 = 23;
 /// Mixed into a developed thumbnail's saved fingerprint. Changing it renders
 /// every edited thumbnail again, so a rendering change that is slight at
 /// thumbnail size, or limited to some photos, keeps it and decides per photo
@@ -667,6 +670,10 @@ struct SidecarDocument {
     remove_asset_refs: Vec<SidecarRemoveAssetRef>,
     #[serde(default, skip_serializing_if = "Snapshots::is_empty")]
     snapshots: Snapshots,
+    #[serde(default, skip_serializing_if = "StoredHistory::is_empty")]
+    history: StoredHistory,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    history_revision: Option<u64>,
 }
 
 const fn is_zero_u64(value: &u64) -> bool {
@@ -774,6 +781,7 @@ pub struct LoadedSidecar {
     /// Which edits it holds, to tell later whether it still does.
     pub stored: StoredEdits,
     pub snapshots: Snapshots,
+    pub history: StoredHistory,
     pub migrated: bool,
 }
 
@@ -783,6 +791,8 @@ pub struct EncodedSidecar {
     pub bytes: Vec<u8>,
     /// The edits it holds.
     pub edits: EditFingerprint,
+    pub stored: StoredEdits,
+    pub history_trimmed: bool,
     /// Whether its edits differ from the photo's start.
     pub edited: bool,
 }
@@ -862,22 +872,39 @@ fn encode_with_snapshots(edits: EditState, snapshots: Snapshots) -> Result<Vec<u
 
 /// `edits` with the photo's review, editing time, `start` and `snapshots`.
 pub fn encode_with_review_and_editing_time(
+    edits: EditState,
+    review: PhotoReview,
+    editing_time_ms: u64,
+    start: EditFingerprint,
+    snapshots: Snapshots,
+) -> Result<EncodedSidecar, SidecarError> {
+    encode_document(edits, review, editing_time_ms, start, snapshots, None)
+}
+
+fn encode_document(
     mut edits: EditState,
     review: PhotoReview,
     editing_time_ms: u64,
     start: EditFingerprint,
     snapshots: Snapshots,
+    history: Option<&History>,
 ) -> Result<EncodedSidecar, SidecarError> {
     if review.rating > 5 {
         return Err(SidecarError::Invalid(
             "rating must be between 0 and 5".to_owned(),
         ));
     }
+    // Keep the original shared masks and retouch data for inheritance:
+    // extracting assets below replaces both in the serialized active edit.
+    let history = history.filter(|steps| !steps.undo.is_empty() || !steps.redo.is_empty());
+    let current = history.map(|_| edits.clone());
     synchronize_subject_refinement(&mut edits);
     validate_edit_state(&edits)?;
     let edit_fingerprint = EditFingerprint::of(&edits)?;
     let edits_schema = migrations::older_readers::schema_version(&edits);
-    let schema_version = if snapshots.is_empty() {
+    let schema_version = if history.is_some() {
+        SIDECAR_SCHEMA_VERSION
+    } else if snapshots.is_empty() {
         edits_schema
     } else {
         edits_schema.max(migrations::older_readers::V17_SCHEMA_VERSION)
@@ -885,7 +912,7 @@ pub fn encode_with_review_and_editing_time(
     migrations::mixer_hue::leave_out_wide(&mut edits, schema_version);
     let mask_assets = extract_mask_assets(&mut edits)?;
     let (remove_assets, remove_asset_refs) = extract_remove_assets(&mut edits)?;
-    let document = SidecarDocument {
+    let mut document = SidecarDocument {
         format: SIDECAR_FORMAT.to_owned(),
         schema_version,
         edits,
@@ -900,7 +927,30 @@ pub fn encode_with_review_and_editing_time(
         remove_assets,
         remove_asset_refs,
         snapshots,
+        history: StoredHistory::default(),
+        history_revision: None,
     };
+    let mut history_trimmed = false;
+    if let Some((steps, current)) = history.zip(current) {
+        let base = snapshots::serialized_bytes(&document)
+            .map_err(|error| SidecarError::Invalid(error.to_string()))?;
+        let room = (128 * 1024 * 1024_u64).saturating_sub(base + 128);
+        (document.history, history_trimmed) =
+            steps.store(&current, edit_fingerprint, room as usize);
+        document.history_revision = document.history.revision();
+        if document.history.is_empty() {
+            let mut saved = encode_document(
+                current,
+                review,
+                editing_time_ms,
+                start,
+                document.snapshots,
+                None,
+            )?;
+            saved.history_trimmed = true;
+            return Ok(saved);
+        }
+    }
     let mut writer = CappedVec::new(MAX_SIDECAR_BYTES);
     serde_json::to_writer(&mut writer, &document).map_err(|error| {
         if writer.limit_reached {
@@ -912,6 +962,8 @@ pub fn encode_with_review_and_editing_time(
     Ok(EncodedSidecar {
         bytes: writer.bytes,
         edits: edit_fingerprint,
+        stored: StoredEdits::in_sidecar(Some(edit_fingerprint), document.history_revision),
+        history_trimmed,
         edited: edit_fingerprint != start,
     })
 }
@@ -957,6 +1009,7 @@ fn decode_versioned_document(
         | migrations::older_readers::V19_SCHEMA_VERSION
         | migrations::older_readers::V20_SCHEMA_VERSION
         | migrations::older_readers::V21_SCHEMA_VERSION
+        | migrations::older_readers::V22_SCHEMA_VERSION
         | SIDECAR_SCHEMA_VERSION => Ok((document()?, None)),
         version if version > SIDECAR_SCHEMA_VERSION => Err(SidecarError::Unsupported(format!(
             "sidecar schema {version} is newer than supported schema {SIDECAR_SCHEMA_VERSION}"
@@ -1039,6 +1092,10 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
         Some(_) => Some(EditFingerprint::of(&document.edits)?),
         None => None,
     };
+    let history_migrated = migrations::persistent_history::needs_rewrite(
+        header.schema_version,
+        !document.history.is_empty(),
+    );
     Ok(LoadedSidecar {
         edits: document.edits,
         review: PhotoReview {
@@ -1048,9 +1105,11 @@ pub fn decode(bytes: &[u8]) -> Result<LoadedSidecar, SidecarError> {
         editing_time_ms: document.editing_time_ms,
         start,
         edited,
-        stored: StoredEdits::in_sidecar(document.edit_fingerprint),
+        stored: StoredEdits::in_sidecar(document.edit_fingerprint, document.history_revision),
+        history: document.history,
         snapshots: document.snapshots,
-        migrated: depth_migrated
+        migrated: history_migrated
+            || depth_migrated
             || depth_model_migrated
             || restored_depth.normals_migrated
             || edits_migrated

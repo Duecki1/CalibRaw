@@ -17,6 +17,8 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 mod hover;
+mod persistence;
+pub(super) use persistence::RestoredHistory;
 mod snapshots;
 mod step_changes;
 mod steps;
@@ -28,7 +30,7 @@ pub(crate) use steps::EditStep;
 const EDIT_HISTORY_LIMIT: usize = if crate::platform::PlatformCaps::CURRENT.constrained_memory() {
     128
 } else {
-    256
+    crate::sidecar::MAX_HISTORY_STEPS
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -312,12 +314,17 @@ impl EditHistory {
         next.step = EditStep::between(&self.current, &next, raw);
         let previous = std::mem::replace(&mut self.current, next);
         Self::push_bounded(&mut self.undo, previous);
+        // Opening or navigating a desktop history on a phone keeps all its
+        // steps. Only a new edit applies the local retention limit.
+        while self.undo.len() > EDIT_HISTORY_LIMIT {
+            self.undo.pop_front();
+        }
         self.redo.clear();
         self.committed_revision = self.committed_revision.wrapping_add(1);
     }
 
     fn push_bounded(history: &mut VecDeque<EditSnapshot>, snapshot: EditSnapshot) {
-        if history.len() == EDIT_HISTORY_LIMIT {
+        if history.len() >= crate::sidecar::MAX_HISTORY_STEPS {
             history.pop_front();
         }
         history.push_back(snapshot);
@@ -400,7 +407,7 @@ impl EditHistory {
         lacks: impl Fn(&EditSnapshot) -> bool,
         give: impl Fn(&mut MaskStack),
     ) {
-        let current = self.current.id;
+        let mut changed = false;
         let mut given: Option<(Arc<MaskStack>, Arc<MaskStack>)> = None;
         let states = self
             .undo
@@ -421,9 +428,10 @@ impl EditHistory {
                 }
             };
             given = Some((before, Arc::clone(&state.masks)));
-            if state.id == current {
-                self.committed_revision = self.committed_revision.wrapping_add(1);
-            }
+            changed = true;
+        }
+        if changed {
+            self.note_unsaved();
         }
     }
 

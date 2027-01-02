@@ -239,6 +239,7 @@ impl CalibRawApp {
             generation,
             revision,
             explicit,
+            history: Arc::new(self.persistence.history.for_save(&edits)),
             edits,
             editing_time_ms: self.raw_editing_time_ms(),
             review: self.develop.review,
@@ -395,7 +396,11 @@ impl CalibRawApp {
     }
 
     pub(super) fn start_next_sidecar_save(&mut self) {
-        if self.persistence.sidecar_in_flight.is_some() {
+        // A second failure must not replace the only remaining copy of a
+        // previous photo's edits while its retry dialog is open.
+        if self.persistence.sidecar_in_flight.is_some()
+            || self.persistence.sidecar_recovery.is_some()
+        {
             return;
         }
         if self
@@ -418,6 +423,7 @@ impl CalibRawApp {
         // Also when it was queued before the save that failed to reach XMP
         // finished.
         request.review_changed |= self.persistence.review_xmp_unsaved == Some(request.generation);
+        let writing_target = request.target.clone();
         let job = SidecarSaveJob {
             generation: request.generation,
             revision: request.revision,
@@ -436,8 +442,10 @@ impl CalibRawApp {
                 let recovery = request.clone();
                 let target = request.target.clone();
                 let result = save_sidecar_request(request, &*platform);
-                let recovery = (result.is_err() && sidecar_unreadable(&target, &*platform))
-                    .then_some(recovery);
+                let recovery = result.is_err().then(|| FailedSidecarSave {
+                    request: recovery,
+                    unreadable: sidecar_unreadable(&target, &*platform),
+                });
                 let _ = sender.send(SidecarSaveEvent {
                     job,
                     target,
@@ -450,6 +458,7 @@ impl CalibRawApp {
         match spawn {
             Ok(_) => {
                 self.persistence.sidecar_in_flight = Some(job);
+                self.persistence.writing_target = Some(writing_target);
                 self.persistence.sidecar_receiver = Some(receiver);
             }
             Err(error) => {
@@ -512,6 +521,73 @@ impl CalibRawApp {
         }
 
         self.start_next_sidecar_save();
+        if self
+            .persistence
+            .waiting_open
+            .as_ref()
+            .is_some_and(|(target, _)| !self.saving_target(target))
+        {
+            self.persistence.waiting_open = None;
+        }
+    }
+
+    fn saving_target(&self, target: &SidecarTarget) -> bool {
+        (self.persistence.sidecar_in_flight.is_some()
+            && self.persistence.writing_target.as_ref() == Some(target))
+            || self
+                .persistence
+                .sidecar_recovery
+                .as_ref()
+                .is_some_and(|failed| &failed.request.target == target)
+            || self
+                .persistence
+                .sidecar_pending
+                .iter()
+                .any(|request| request.target == *target)
+    }
+
+    /// On a quick A -> B -> A, only A's decode worker waits. Dropping
+    /// the sender releases it after the last write or a replacement open.
+    pub(super) fn wait_for_photo_save(
+        &mut self,
+        target: &SidecarTarget,
+    ) -> Option<mpsc::Receiver<()>> {
+        self.persistence.waiting_open = None;
+        if !self.saving_target(target) {
+            return None;
+        }
+        let (sender, receiver) = mpsc::channel();
+        self.persistence.waiting_open = Some((target.clone(), sender));
+        Some(receiver)
+    }
+
+    /// A normal desktop close can wait over multiple frames, unlike the
+    /// bounded last-chance flush in on_exit. A failure leaves the window open.
+    pub(super) fn finish_saves_before_close(&mut self, ctx: &egui::Context) {
+        let requested = ctx.input(|input| input.viewport().close_requested());
+        if !requested && !self.persistence.close_after_save {
+            return;
+        }
+        if self.persistence.sidecar_save_error_dialog.is_none() {
+            self.save_open_photo();
+        }
+        let pending = self.persistence.sidecar_in_flight.is_some()
+            || !self.persistence.sidecar_pending.is_empty();
+        let failed = self.persistence.sidecar_save_error_dialog.is_some();
+        if requested && (pending || failed) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        if failed {
+            if !self.persistence.close_after_save {
+                self.persistence.close_after_save = true;
+                ctx.request_repaint();
+            }
+        } else if pending {
+            self.persistence.close_after_save = true;
+            ctx.request_repaint_after(SIDECAR_AUTOSAVE_ACTIVE_POLL);
+        } else if std::mem::take(&mut self.persistence.close_after_save) && !requested {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
 
     /// Keeps a changed review the failed `job` carried due for XMP, while its
@@ -534,7 +610,15 @@ impl CalibRawApp {
                 self.persistence.review_xmp_unsaved = None;
             }
             Ok(_) => {}
-            Err(_) => self.note_sidecar_save_failed(event.job),
+            Err(_) => {
+                self.note_sidecar_save_failed(event.job);
+                // A newer queued revision already includes this one's edits.
+                if self.persistence.sidecar_pending.iter().any(|pending| {
+                    pending.generation == event.job.generation && pending.target == event.target
+                }) {
+                    return;
+                }
+            }
         }
         // Also for a photo opened before: the library shows every saved edit.
         if let Ok(saved) = &event.result {
@@ -551,6 +635,9 @@ impl CalibRawApp {
                 None => {}
             }
             self.finish_snapshot_save(event.job.snapshots, saved);
+            if saved.history_trimmed {
+                self.announce(tr("Some history steps could not be saved.").to_owned());
+            }
         }
         if event.job.generation == self.persistence.document_generation {
             match event.result {
@@ -564,7 +651,10 @@ impl CalibRawApp {
                     );
                     // A replaced sidecar's notice names its backup instead.
                     let backed_up = event.job.replace_unreadable && saved.kept.is_some();
-                    if !backed_up && (event.job.explicit || recovered_from_failure) {
+                    if !backed_up
+                        && !saved.history_trimmed
+                        && (event.job.explicit || recovered_from_failure)
+                    {
                         self.ui.notice = Some(tr_fmt(
                             "Edits saved to {location}.",
                             &[("location", &saved.location)],
@@ -615,6 +705,9 @@ impl CalibRawApp {
 
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
+            if self.persistence.sidecar_recovery.is_some() {
+                break;
+            }
             self.start_next_sidecar_save();
             if self.persistence.sidecar_in_flight.is_none()
                 && self.persistence.sidecar_pending.is_empty()
@@ -647,8 +740,9 @@ impl CalibRawApp {
                 Err(mpsc::RecvTimeoutError::Timeout) => break,
             }
         }
-        if self.persistence.sidecar_in_flight.is_some()
-            || !self.persistence.sidecar_pending.is_empty()
+        if self.persistence.sidecar_recovery.is_none()
+            && (self.persistence.sidecar_in_flight.is_some()
+                || !self.persistence.sidecar_pending.is_empty())
         {
             let revision = self
                 .persistence
@@ -699,7 +793,7 @@ pub(super) fn save_sidecar_request(
     } else {
         request.start
     };
-    let open = request.snapshots.open_photo(request.known);
+    let open = request.snapshots.open_photo(request.known, request.history);
     match request.target {
         SidecarTarget::Desktop(photo) if request.replace_unreadable => {
             crate::sidecar::backup_and_replace_desktop_sidecar(

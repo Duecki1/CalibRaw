@@ -121,6 +121,7 @@ impl CalibRawApp {
         let away = !self.platform.is_visible();
         if away != std::mem::replace(&mut self.task_service.away, away) {
             if away {
+                self.save_open_photo();
                 self.free_memory_for_background_task();
             } else {
                 self.return_to_front();

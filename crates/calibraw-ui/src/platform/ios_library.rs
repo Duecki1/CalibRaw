@@ -554,12 +554,18 @@ impl IosLibrary {
             start,
             replaced.as_ref(),
             open,
+            if open.is_none() {
+                sidecar::load_desktop(&raw)?
+            } else {
+                None
+            }
+            .as_ref(),
         )?;
         // An unreadable sidecar may hold any edits.
         let loses_edits = open.is_some_and(|open| {
             replaced.as_ref().is_none_or(|replaced| {
                 open.known
-                    .would_lose(&replaced.metadata, save.sidecar.edits)
+                    .would_lose(&replaced.metadata, save.sidecar.stored)
             })
         });
         let kept = loses_edits
@@ -571,7 +577,7 @@ impl IosLibrary {
                 .map_err(SidecarError::Io)
         })?;
         if let Some(open) = open {
-            open.known.wrote(save.sidecar.edits);
+            open.known.wrote(save.sidecar.stored);
         }
         if !edits.exposure.ai_denoise_enabled {
             remove_optional(&sidecar::ai_denoise_path_for_raw(&raw)).map_err(sidecar_error)?;
@@ -591,6 +597,7 @@ impl IosLibrary {
             }),
             snapshots: save.snapshots,
             refused: save.refused,
+            history_trimmed: save.sidecar.history_trimmed,
         })
     }
 
@@ -608,7 +615,12 @@ impl IosLibrary {
         let has_snapshots = replaced
             .snapshots
             .is_some_and(|snapshots| !snapshots.is_empty());
-        if metadata.review == PhotoReview::default() && time == 0 && !has_snapshots {
+        if metadata.review == PhotoReview::default()
+            && time == 0
+            && !has_snapshots
+            && !metadata.edited
+            && !matches!(metadata.stored, sidecar::StoredEdits::WithHistory(..))
+        {
             remove_optional(&sidecar::sidecar_path_for_raw(&raw))?;
         } else {
             // Reset, the photo is back at a start: the defaults.

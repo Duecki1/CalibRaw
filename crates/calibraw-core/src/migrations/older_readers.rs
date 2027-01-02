@@ -145,7 +145,7 @@ pub(crate) const V20_SCHEMA_VERSION: u32 = 20;
 pub(crate) const V21_SCHEMA_VERSION: u32 = 21;
 /// The newest schema an edit needs: the first with Camera match looks that
 /// brighten the corners.
-const V22_SCHEMA_VERSION: u32 = 22;
+pub(crate) const V22_SCHEMA_VERSION: u32 = 22;
 
 /// Serializes `exposure` with the chromatic-aberration shift and the
 /// Effects-card sliders at rest.

@@ -484,6 +484,7 @@ pub(crate) struct LoadedPreview {
     /// The snapshots its sidecar held; `None` for a reload, which keeps the
     /// open photo's.
     pub(super) snapshots: Option<crate::sidecar::Snapshots>,
+    pub(super) history: Option<Box<super::edit_history::RestoredHistory>>,
 }
 
 pub(crate) struct PreparedPreviewRebuild {
